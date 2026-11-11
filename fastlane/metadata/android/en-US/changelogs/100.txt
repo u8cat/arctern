@@ -1,0 +1,1 @@
+Initial release of Arctern, based on Flybook 1.0.5. Log and enrich your flights, explore your dashboard, 3D globe, map, stats and achievements, and export your logbook anytime.
