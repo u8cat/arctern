@@ -287,9 +287,9 @@ private fun DelayGroupPanel(title: String, groups: List<TimeStats.DelayGroup>, o
             for (g in visible) {
                 InfoRow(
                     g.label,
-                    Format.duration(g.delays.averageLateMinutes.toInt()).let { if (it == "—") "0m" else it } + " avg",
+                    Format.duration(g.delays.averageLateMinutes.toInt()).let { if (it == "—") "0${Format.UNIT_SPACE}m" else it } + " avg",
                     note = "${g.delays.count} flight${if (g.delays.count == 1) "" else "s"} · ${Format.percent(g.delays.onTimeShare)} on time · " +
-                        Format.longDuration(g.delays.totalLateMinutes.toLong()).let { if (it == "—") "0m" else it } + " in all",
+                        Format.longDuration(g.delays.totalLateMinutes.toLong()).let { if (it == "—") "0${Format.UNIT_SPACE}m" else it } + " in all",
                     onClick = { onClick(g) },
                 )
             }
@@ -461,7 +461,7 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         StatTile(Format.distance(avgDistance), "Avg distance", Icons.Default.Public, MaterialTheme.colorScheme.tertiary, Modifier.weight(1f))
                         StatTile(
-                            (if (air.estimatedFlights > 0) "~" else "") + Format.duration(if (air.flights == 0) 0 else (air.minutes / air.flights).toInt()),
+                            Format.duration(if (air.flights == 0) 0 else (air.minutes / air.flights).toInt()),
                             "Avg time in air", Icons.Default.Schedule, MaterialTheme.colorScheme.primary, Modifier.weight(1f),
                         )
                     }

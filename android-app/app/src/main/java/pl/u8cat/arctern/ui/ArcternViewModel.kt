@@ -91,8 +91,9 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
 
     /**
      * Converts local times kept while an airport's time zone was unknown (and all times after the v2 migration) to
-     * UTC, now that the reference data may know the zone, and brings distances up to date (WGS-84 geodesic since
-     * app 0.1.1). A no-op for flights that are already up to date.
+     * UTC, now that the reference data may know the zone, brings distances up to date (WGS-84 geodesic since app
+     * 0.1.1), and airport names and cities to the ones the reference data has for each flight's date (see
+     * [Enricher.refreshDerived]). A no-op for flights that are already up to date.
      */
     private suspend fun resolvePendingTimes(ref: ReferenceData) {
         val changed = withContext(Dispatchers.Default) {

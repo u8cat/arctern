@@ -100,18 +100,18 @@ fun DashboardScreen(vm: ArcternViewModel = viewModel()) {
                 val km = stats.totalDistanceKm
                 CyclingStatTile(
                     listOf(
-                        Format.distanceOneLine(km) to "Distance",
-                        Format.times(km / Milestones.EARTH_KM) to "Round the Earth",
-                        Format.times(km / Milestones.MOON_KM) to "To the Moon",
-                        Format.times(km / SUN_KM) to "To the Sun",
+                        Format.distance(km) to "Distance",
+                        Format.times(km / Milestones.EARTH_KM) to "round the Earth",
+                        Format.times(km / Milestones.MOON_KM) to "to the Moon",
+                        Format.times(km / SUN_KM) to "to the Sun",
                     ),
                     Icons.Default.Timeline, MaterialTheme.colorScheme.tertiary, Modifier.weight(1f),
                 )
             }
             Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 StatTile(
-                    (if (air.estimatedFlights > 0) "~" else "") + Format.longDuration(air.minutes),
-                    "Time in the air", Icons.Default.Schedule, MaterialTheme.colorScheme.secondary, Modifier.weight(1f),
+                    Format.longDuration(air.minutes), // totals carry no "~"; the note below says what was estimated
+                    "in the air", Icons.Default.Schedule, MaterialTheme.colorScheme.secondary, Modifier.weight(1f),
                 )
                 StatTile("${stats.uniqueAirlines}", "Airlines", Icons.Default.Public, MaterialTheme.colorScheme.primary, Modifier.weight(1f))
             }
@@ -122,7 +122,7 @@ fun DashboardScreen(vm: ArcternViewModel = viewModel()) {
             if (air.estimatedFlights > 0 || air.withoutTime > 0) {
                 FinePrint(
                     listOfNotNull(
-                        if (air.estimatedFlights > 0) "~ Time in the air is estimated for ${air.estimatedFlights} flights." else null,
+                        if (air.estimatedFlights > 0) "Time in the air is estimated for ${air.estimatedFlights} flights." else null,
                         if (air.withoutTime > 0) "${air.withoutTime} flights without times are left out." else null,
                     ).joinToString(" ")
                 )

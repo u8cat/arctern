@@ -43,6 +43,10 @@ class ReferenceDataTest {
         assertEquals("BER", ref.airportOn("EDDB", day("2021-06-01"))!!.iata)
         assertEquals("Qingdao Jiaodong International Airport", ref.airportOn("TAO", day("2022-06-01"))!!.name)
         assertEquals("Berlin-Tegel Airport", ref.airport("TXL")!!.name) // closed airports stay for old flights
+        // Renamed at the same site: the old name and city until the rename (1995-10-31).
+        assertEquals("Dayong", ref.airportOn("DYG", day("1995-06-01"))!!.city)
+        assertEquals("Zhangjiajie Hehua International Airport", ref.airportOn("ZGDY", day("1995-10-31"))!!.name)
+        assertEquals("Zhangjiajie", ref.airport("DYG")!!.city)
     }
 
     @Test

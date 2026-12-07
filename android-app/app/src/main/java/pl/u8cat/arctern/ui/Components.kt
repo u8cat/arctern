@@ -48,7 +48,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 
 /**
  * Premium rounded card with hairline border and soft elevation.
@@ -136,16 +135,11 @@ fun StatTile(
     }
 }
 
-/** A tile's value (shrunk to fit one line) and its label below. */
+/** A tile's value and its label below, as written ("Time in the air", not capitals), each shrunk to fit one line. */
 @Composable
 private fun StatValue(value: String, label: String) {
     FitText(value, MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum", fontWeight = FontWeight.Bold))
-    Text(
-        label.uppercase(),
-        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.6.sp),
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 1,
-    )
+    FitText(label, MaterialTheme.typography.labelSmall.copy(color = MaterialTheme.colorScheme.onSurfaceVariant))
 }
 
 /** One line of text, made smaller until it fits the width. */

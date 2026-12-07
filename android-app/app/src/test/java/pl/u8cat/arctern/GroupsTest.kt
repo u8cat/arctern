@@ -139,6 +139,10 @@ class GroupsTest {
         val later = flight("e", "LHR", "DUB", "2025-03-10T09:00:00Z", "2025-03-10T10:20:00Z")
         val between = Groups.merge(tripOne + home + later, setOf("a", "e")).first!!
         assertEquals(Groups.MergeProblem.Kind.BETWEEN to "c", between.kind to between.flight?.id)
+        // Flying straight back to where the trip came from is a return flight, not a connection.
+        val back = flight("r", "FRA", "LHR", "2025-03-01T18:00:00Z", "2025-03-01T19:45:00Z")
+        val returning = Groups.merge(listOf(first, back), setOf("a", "r")).first!!
+        assertEquals(listOf("RETURN", "a", "r"), listOf(returning.kind.name, returning.flight?.id, returning.next?.id))
         // The first trip lands in Singapore; a flight leaving London can't continue it.
         val airport = Groups.merge(tripOne + later, setOf("b", "e")).first!!
         assertEquals(listOf("AIRPORT", "b", "e"), listOf(airport.kind.name, airport.flight?.id, airport.next?.id))

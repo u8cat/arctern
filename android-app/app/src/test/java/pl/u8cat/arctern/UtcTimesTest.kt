@@ -203,22 +203,32 @@ class UtcTimesTest {
 
     @Test
     fun distances_followTheChosenUnit() {
-        assertEquals("1,000 km", Format.distance(1000.0))
-        assertEquals("10,000+ km", Format.distance(10_000.0, plus = true))
+        assertEquals("1,000\u202Fkm", Format.distance(1000.0))
+        assertEquals("10,000+\u202Fkm", Format.distance(10_000.0, plus = true))
         Units.distance = DistanceUnit.MI
-        assertEquals("1,000 mi", Format.distance(1609.344))
+        assertEquals("1,000\u202Fmi", Format.distance(1609.344))
         Units.distance = DistanceUnit.NM
-        assertEquals("1,000 nm", Format.distance(1852.0))
+        assertEquals("1,000\u202Fnm", Format.distance(1852.0))
         assertEquals("—", Format.distance(0.0))
     }
 
     @Test
+    fun numbersAndUnits_areSetApartByANarrowNoBreakSpace() {
+        // SI style: a space between a number and its unit symbol; narrow, as siunitx sets it, and never broken.
+        assertEquals("8\u202Fh\u00A051\u202Fm", Format.duration(531))
+        assertEquals("45\u202Fm", Format.duration(45))
+        assertEquals("850\u202Fkg", Format.mass(850.0))
+        assertEquals("12.4\u202Ft", Format.mass(12_400.0))
+        assertEquals("37\u202F%", Format.percent(0.37))
+    }
+
+    @Test
     fun speeds_followTheChosenUnit() {
-        assertEquals("900 km/h", Format.speed(900.0))
+        assertEquals("900\u202Fkm/h", Format.speed(900.0))
         Units.speed = SpeedUnit.MPH
-        assertEquals("1,000 mph", Format.speed(1609.344))
+        assertEquals("1,000\u202Fmph", Format.speed(1609.344))
         Units.speed = SpeedUnit.KN
-        assertEquals("1,000 kn", Format.speed(1852.0))
+        assertEquals("1,000\u202Fkn", Format.speed(1852.0))
     }
 
     @Test

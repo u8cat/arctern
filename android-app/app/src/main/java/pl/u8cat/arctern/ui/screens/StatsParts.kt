@@ -21,6 +21,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import pl.u8cat.arctern.ui.FitText
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontWeight
@@ -35,35 +38,45 @@ import pl.u8cat.arctern.util.Milestones
 import pl.u8cat.arctern.util.Stats
 import pl.u8cat.arctern.util.TimeStats
 
-/** Bars with the count above and a label below each (months, weekdays, years). */
+/**
+ * Bars with the count above and a label below each (months, weekdays, years). The bars stand on one baseline in an
+ * area [height] tall, the tallest reaching its top under its count; counts and labels shrink to fit narrow columns.
+ */
 @Composable
 internal fun ColumnChart(counts: List<Int>, labels: List<String>, height: Dp = 128.dp) {
     val max = counts.maxOrNull()?.coerceAtLeast(1) ?: 1
-    val gradient = Brush.verticalGradient(listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)))
-    val barSpace = height.value - 32
-    Row(modifier = Modifier.fillMaxWidth().height(height), verticalAlignment = Alignment.Bottom) {
-        counts.forEachIndexed { index, count ->
-            val h = (count.toFloat() / max * barSpace).coerceAtLeast(if (count > 0) 6f else 3f)
-            Column(
-                modifier = Modifier.weight(1f).height(height),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Bottom,
-            ) {
-                Text(
-                    "$count",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (count > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontWeight = if (count > 0) FontWeight.SemiBold else FontWeight.Normal,
-                )
-                Box(
-                    modifier = Modifier
-                        .padding(horizontal = 3.dp, vertical = 3.dp)
-                        .fillMaxWidth(0.75f)
-                        .height(h.dp)
-                        .clip(RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp))
-                        .background(gradient),
-                )
-                Text(labels.getOrElse(index) { "" }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+    val colors = MaterialTheme.colorScheme
+    val gradient = Brush.verticalGradient(listOf(colors.primary, colors.primary.copy(alpha = 0.35f)))
+    val textStyle = MaterialTheme.typography.labelSmall.copy(textAlign = TextAlign.Center)
+    // Room left for the tallest bar: the area less its count (at the user's font size) and the gap under it.
+    val countHeight = with(LocalDensity.current) { textStyle.lineHeight.toDp() }
+    val barSpace = (height - countHeight - 3.dp).coerceAtLeast(12.dp)
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().height(height), verticalAlignment = Alignment.Bottom) {
+            counts.forEach { count ->
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    FitText(
+                        "$count",
+                        textStyle.copy(
+                            color = if (count > 0) colors.onSurface else colors.onSurfaceVariant,
+                            fontWeight = if (count > 0) FontWeight.SemiBold else FontWeight.Normal,
+                        ),
+                        Modifier.fillMaxWidth(),
+                    )
+                    Box(
+                        Modifier
+                            .padding(top = 3.dp)
+                            .fillMaxWidth(0.75f)
+                            .height(if (count > 0) (barSpace * (count.toFloat() / max)).coerceAtLeast(6.dp) else 3.dp)
+                            .clip(RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp))
+                            .background(gradient),
+                    )
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+            counts.indices.forEach { i ->
+                FitText(labels.getOrElse(i) { "" }, textStyle.copy(color = colors.onSurfaceVariant), Modifier.weight(1f))
             }
         }
     }
@@ -162,10 +175,10 @@ internal fun DelayPanel(delays: TimeStats.Delays, onFlightClick: ((Flight) -> Un
                 FinePrint("Add the actual arrival or landing time to your flights to see their delays.")
                 return@Column
             }
-            InfoRow("Average delay", Format.duration(delays.averageLateMinutes.toInt()).let { if (it == "—") "0m" else it })
-            InfoRow("Total delay", Format.longDuration(delays.totalLateMinutes.toLong()).let { if (it == "—") "0m" else it })
+            InfoRow("Average delay", Format.duration(delays.averageLateMinutes.toInt()).let { if (it == "—") "0${Format.UNIT_SPACE}m" else it })
+            InfoRow("Total delay", Format.longDuration(delays.totalLateMinutes.toLong()).let { if (it == "—") "0${Format.UNIT_SPACE}m" else it })
             InfoRow("On time", "${Format.percent(delays.onTimeShare)} (${delays.onTimeCount} of ${delays.count})",
-                note = "Arrived less than ${TimeStats.ON_TIME_MINUTES} min late")
+                note = "Arrived less than ${TimeStats.ON_TIME_MINUTES} minutes late")
             delays.worst?.let { w ->
                 InfoRow("Worst delay", "${if (w.estimated) "~" else ""}${Format.duration(w.minutes)}",
                     note = flightLabel(w.flight), onClick = onFlightClick?.let { { it(w.flight) } })
@@ -197,10 +210,12 @@ internal fun EmissionsPanel(amount: Emissions.Amount, flights: Int) {
                 return@Column
             }
             InfoRow("Carbon dioxide (CO₂)", Format.mass(amount.co2))
-            InfoRow("Methane (CH₄)", Format.mass(amount.ch4) + " CO₂e")
-            InfoRow("Nitrous oxide (N₂O)", Format.mass(amount.n2o) + " CO₂e")
+            // The gases' own masses (methane's is rough: two digits); the climate impact adds them all up as CO₂e.
+            InfoRow("Methane (CH₄)", Format.mass(amount.ch4Mass, significant = 2))
+            InfoRow("Nitrous oxide (N₂O)", Format.mass(amount.n2oMass, significant = 3))
             InfoRow("Climate impact", Format.mass(amount.withNonCo2) + " CO₂e",
-                note = "Including the warming effect of contrails and other emissions at altitude")
+                note = "CO₂e: the CO₂ that would warm the climate as much. Includes the warming effect of contrails " +
+                    "and other emissions at altitude")
             FinePrint(
                 "Your share as a passenger, by distance and class, estimated with the UK government's emission factors" +
                     (if (amount.flights < flights) "; ${flights - amount.flights} flights without a distance are left out" else "") + "."

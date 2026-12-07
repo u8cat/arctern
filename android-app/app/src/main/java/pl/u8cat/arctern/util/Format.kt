@@ -56,26 +56,33 @@ object Format {
         Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = millis }
             .get(Calendar.MONTH)
 
+    /**
+     * Between a number and its unit symbol: a narrow no-break space, as SI style asks for a space there and siunitx
+     * sets a narrow one ("6,197 km", "8 h 51 m", "37 %"). It never breaks a line.
+     */
+    const val UNIT_SPACE = "\u202F"
+
     /** A distance in the user's unit (see [Units]), from kilometres; [plus] gives "10,000+ km". */
     fun distance(km: Double, plus: Boolean = false): String {
         if (km <= 0) return "—"
         val unit = Units.distance
-        return "%,d%s %s".format(Locale.getDefault(), Math.round(km * unit.perKm), if (plus) "+" else "", unit.short)
+        return "%,d%s%s%s".format(Locale.getDefault(), Math.round(km * unit.perKm), if (plus) "+" else "", UNIT_SPACE, unit.short)
     }
 
     /** A speed in the user's unit (see [Units]), from km/h. */
     fun speed(kmh: Double): String {
         if (kmh <= 0 || kmh.isNaN()) return "—"
-        if (kmh.isInfinite()) return "\u221E ${Units.speed.short}"
+        if (kmh.isInfinite()) return "\u221E$UNIT_SPACE${Units.speed.short}"
         val unit = Units.speed
-        return "%,d %s".format(Locale.getDefault(), Math.round(kmh * unit.perKmh), unit.short)
+        return "%,d%s%s".format(Locale.getDefault(), Math.round(kmh * unit.perKmh), UNIT_SPACE, unit.short)
     }
 
     fun duration(minutes: Int): String {
         if (minutes <= 0) return "—"
         val h = minutes / 60
         val m = minutes % 60
-        return if (h == 0) "${m}m" else if (m == 0) "${h}h" else "${h}h ${m}m"
+        // "8 h 51 m": hours and minutes kept together on one line too.
+        return if (h == 0) "$m${UNIT_SPACE}m" else if (m == 0) "$h${UNIT_SPACE}h" else "$h${UNIT_SPACE}h\u00A0$m${UNIT_SPACE}m"
     }
 
     fun time(hour: Int, minute: Int): String =
@@ -104,7 +111,7 @@ object Format {
         return if (text != "—" && FlightTimes.durationEstimated(f)) "~$text" else text
     }
 
-    /** "25m late", "10m early", "on time". */
+    /** "25 m late", "10 m early", "on time". */
     fun delay(minutes: Int): String = when {
         minutes > 0 -> duration(minutes) + " late"
         minutes < 0 -> duration(-minutes) + " early"
@@ -195,21 +202,40 @@ object Format {
 
     /** A mass from kg: "850 kg", "12.4 t". */
     fun mass(kg: Double): String = when {
-        kg < 1000 -> "%,d kg".format(Locale.getDefault(), Math.round(kg))
-        kg < 100_000 -> "%,.1f t".format(Locale.getDefault(), kg / 1000)
-        else -> "%,d t".format(Locale.getDefault(), Math.round(kg / 1000))
+        kg < 1000 -> "%,d${UNIT_SPACE}kg".format(Locale.getDefault(), Math.round(kg))
+        kg < 100_000 -> "%,.1f${UNIT_SPACE}t".format(Locale.getDefault(), kg / 1000)
+        else -> "%,d${UNIT_SPACE}t".format(Locale.getDefault(), Math.round(kg / 1000))
     }
 
-    /** A long duration from minutes: "312h 5m" style for under 2 days, else "18.4 days". */
+    /**
+     * A mass from kg with [significant] digits, in the unit that keeps it at 1 or more: "12 t", "1.2 kg", "573 g",
+     * "54 g", "380 mg" (for small amounts such as a flight's methane).
+     */
+    fun mass(kg: Double, significant: Int): String {
+        if (kg <= 0 || kg.isNaN()) return "0${UNIT_SPACE}g"
+        val (value, unit) = when {
+            kg >= 1000 -> kg / 1000 to "t"
+            kg >= 1 -> kg to "kg"
+            kg >= 0.001 -> kg * 1000 to "g"
+            else -> kg * 1_000_000 to "mg"
+        }
+        val rounded = java.math.BigDecimal(value).round(java.math.MathContext(significant))
+        val decimals = (significant - 1 - kotlin.math.floor(kotlin.math.log10(rounded.toDouble())).toInt()).coerceAtLeast(0)
+        val number = java.text.NumberFormat.getNumberInstance(Locale.getDefault())
+            .apply { minimumFractionDigits = decimals; maximumFractionDigits = decimals }.format(rounded)
+        return number + UNIT_SPACE + unit
+    }
+
+    /** A long duration from minutes: "312 h 5 m" style for under 2 days, else "18.4 days". */
     fun longDuration(minutes: Long): String =
         if (minutes < 2 * 1440) duration(minutes.toInt()) else "%,.1f days".format(Locale.getDefault(), minutes / 1440.0)
 
-    /** A share as a percentage: "37%", "0.4%", "<0.1%". */
+    /** A share as a percentage: "37 %", "0.4 %", "<0.1 %". */
     fun percent(share: Double): String = when {
-        share <= 0.0 -> "0%"
-        share < 0.001 -> "<0.1%"
-        share < 0.1 -> "%.1f%%".format(Locale.getDefault(), share * 100)
-        else -> "%.0f%%".format(Locale.getDefault(), share * 100)
+        share <= 0.0 -> "0$UNIT_SPACE%"
+        share < 0.001 -> "<0.1$UNIT_SPACE%"
+        share < 0.1 -> "%.1f$UNIT_SPACE%%".format(Locale.getDefault(), share * 100)
+        else -> "%.0f$UNIT_SPACE%%".format(Locale.getDefault(), share * 100)
     }
 
     /** How many times, always as "×" with three significant digits: "×3.62", "×384", "×0.000937". */
@@ -219,9 +245,6 @@ object Format {
         return "×" + java.text.NumberFormat.getNumberInstance(Locale.getDefault())
             .apply { minimumFractionDigits = decimals; maximumFractionDigits = decimals }.format(ratio)
     }
-
-    /** A distance with its unit kept on one line ("140,000 km" with a no-break space). */
-    fun distanceOneLine(km: Double): String = distance(km).replace(' ', '\u00A0')
 
     /** An amount as plain text for files and fields: "1234.5", without grouping or trailing zeros. */
     fun plainAmount(amount: Double): String = java.math.BigDecimal.valueOf(amount).stripTrailingZeros().toPlainString()

@@ -184,22 +184,31 @@ object Enricher {
     }
 
     /**
-     * Only the derived values of [enrich]: converts kept local times to UTC where the airports' zones are now known,
-     * and recomputes duration and distance (e.g. after a reference data update or the v2 migration), leaving names
-     * and other fields alone.
+     * Only the derived values of [enrich], for flights already saved (e.g. after a reference data update or the v2
+     * migration): converts kept local times to UTC where the airports' zones are now known, recomputes duration and
+     * distance, and takes each airport's name, city and country from the record that clearly applied on the flight
+     * date, as [enrich] does (so a renamed airport shows the name it had then). Without a clear record the stored
+     * names stay; other fields are left alone.
      */
     fun refreshDerived(flight: Flight, ref: ReferenceData): Flight {
-        val dep = datedAirport(flight.departureIata.ifEmpty { flight.departureIcao }, flight.flightDate, ref)
-        val arr = datedAirport(flight.arrivalIata.ifEmpty { flight.arrivalIcao }, flight.flightDate, ref)
+        val depCode = flight.departureIata.ifEmpty { flight.departureIcao }
+        val arrCode = flight.arrivalIata.ifEmpty { flight.arrivalIcao }
+        val depOn = ref.airportOn(depCode, flight.flightDate)
+        val arrOn = ref.airportOn(arrCode, flight.flightDate)
+        val dep = depOn ?: ref.airport(depCode)
+        val arr = arrOn ?: ref.airport(arrCode)
         val timed = FlightTimes.resolve(flight, dep, arr)
         return timed.copy(
+            departureName = depOn?.name ?: timed.departureName,
+            departureCity = depOn?.city ?: timed.departureCity,
+            departureCountry = depOn?.country ?: timed.departureCountry,
+            arrivalName = arrOn?.name ?: timed.arrivalName,
+            arrivalCity = arrOn?.city ?: timed.arrivalCity,
+            arrivalCountry = arrOn?.country ?: timed.arrivalCountry,
             durationMinutes = FlightTimes.minutesBetween(timed) ?: timed.durationMinutes,
             distance = timed.trackDistance ?: airportDistanceKm(dep, arr) ?: timed.distance,
         )
     }
-
-    private fun datedAirport(code: String, date: Long, ref: ReferenceData): Airport? =
-        ref.airportOn(code, date) ?: ref.airport(code)
 
     /**
      * Duration from the UTC times when both are known (they are the source of truth), else the stored or imported

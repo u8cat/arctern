@@ -21,6 +21,14 @@ import java.util.Locale
  */
 object Emissions {
     const val DOMESTIC_KM = 500.0
+
+    /**
+     * The 100-year global warming potentials DESNZ gives methane and N2O as CO2 equivalents with (IPCC AR5; 2026
+     * methodology paper, section 1.9). Dividing by them gives the gases' own masses. DESNZ rounds most methane factors
+     * to 0.00001 kg CO2e, so methane's own mass is only a rough figure; N2O's is good to about half a percent.
+     */
+    const val GWP_CH4 = 28.0
+    const val GWP_N2O = 265.0
     const val SHORT_HAUL_KM = 3700.0
 
     /** kg per passenger-km: CO2, CH4 (as CO2e), N2O (as CO2e), and the total with the non-CO2 allowance. */
@@ -68,9 +76,11 @@ object Emissions {
         }
     }
 
-    /** kg; methane and N2O as CO2 equivalents. */
+    /** kg; methane and N2O as CO2 equivalents ([ch4Mass] and [n2oMass]: the gases' own masses). */
     data class Amount(val co2: Double, val ch4: Double, val n2o: Double, val withNonCo2: Double, val flights: Int) {
         val direct: Double get() = co2 + ch4 + n2o
+        val ch4Mass: Double get() = ch4 / GWP_CH4
+        val n2oMass: Double get() = n2o / GWP_N2O
         operator fun plus(o: Amount) = Amount(co2 + o.co2, ch4 + o.ch4, n2o + o.n2o, withNonCo2 + o.withNonCo2, flights + o.flights)
     }
 

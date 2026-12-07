@@ -108,13 +108,16 @@ object Groups {
             BETWEEN,
             /** [flight] lands somewhere other than where [next] leaves from. */
             AIRPORT,
+            /** [next] flies back to where [flight] came from: a return flight, which starts a trip of its own. */
+            RETURN,
         }
     }
 
     /**
      * Merging the trips that hold the flights [ids] (a whole trip joins when any of its flights is chosen): the
      * problem, or the flights whose flag changes — each later trip's first flight, now grouped. The trips must follow
-     * one another, each leaving from the airport the one before landed at; the gap between them may be any length.
+     * one another, each leaving from the airport the one before landed at, and not flying straight back to where that
+     * flight came from (a return flight, as in [connects]); the gap between them may be any length.
      */
     fun merge(logbook: List<Flight>, ids: Set<String>): Pair<MergeProblem?, List<Flight>> {
         logbook.firstOrNull { it.id in ids && it.cancelled }?.let { return MergeProblem(MergeProblem.Kind.CANCELLED, it) to emptyList() }
@@ -127,6 +130,9 @@ object Groups {
             val next = all[b].first()
             if (!FlightMerge.sameAirport(prev.arrivalIata, prev.arrivalIcao, next.departureIata, next.departureIcao)) {
                 return MergeProblem(MergeProblem.Kind.AIRPORT, prev, next) to emptyList()
+            }
+            if (FlightMerge.sameAirport(next.arrivalIata, next.arrivalIcao, prev.departureIata, prev.departureIcao)) {
+                return MergeProblem(MergeProblem.Kind.RETURN, prev, next) to emptyList()
             }
         }
         return null to chosen.drop(1).map { all[it].first().copy(grouped = true) }

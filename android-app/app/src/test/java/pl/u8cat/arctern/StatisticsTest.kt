@@ -84,6 +84,14 @@ class StatisticsTest {
         assertEquals(0.9, e.n2o, 1e-9)
         assertEquals(125.76, e.withNonCo2, 1e-9) // DESNZ's "with RF" total ≈ CO2 × 1.7 + CH4 + N2O
         assertEquals(e.co2 * 1.7 + e.ch4 + e.n2o, e.withNonCo2, 0.05)
+        // The gases' own masses, back from CO2e with DESNZ's AR5 warming potentials (CH4 28, N2O 265).
+        assertEquals(0.9 / 265, e.n2oMass, 1e-12)
+        assertEquals(0.01 / 28, e.ch4Mass, 1e-12)
+        assertEquals("3.40\u202Fg", Format.mass(e.n2oMass, significant = 3))
+        assertEquals("360\u202Fmg", Format.mass(e.ch4Mass, significant = 2))
+        assertEquals("57\u202Fg", Format.mass(0.0567, significant = 2))
+        assertEquals("1.2\u202Fkg", Format.mass(1.234, significant = 2))
+        assertEquals("120\u202Ft", Format.mass(123_456.0, significant = 2))
         assertEquals(0.13395, Emissions.factor(300.0, "Business").co2, 0.0) // short hops: the domestic factor
         assertEquals(0.19795, Emissions.factor(8000.0, "Business").co2, 0.0)
         assertEquals(0.10922, Emissions.factor(8000.0, "Premium Economy").co2, 0.0)

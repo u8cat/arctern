@@ -433,8 +433,8 @@ fun FlightsScreen(vm: ArcternViewModel = viewModel()) {
         }
     }
 
-    // Jump to the top so the new order is immediately visible
-    LaunchedEffect(sortKey, selectedYear, query, flights) {
+    // Jump to the top so the new order is immediately visible; a split, merge or edit keeps the place in the list.
+    LaunchedEffect(sortKey, selectedYear, query) {
         listState.scrollToItem(0)
         searchVisible = true
     }
@@ -772,6 +772,12 @@ private fun mergeProblemText(p: Groups.MergeProblem, selectedCount: Int): String
             val next = p.next!!
             "$flight lands at ${Format.code(prev.arrivalIata, prev.arrivalIcao)}, but ${flightLabel(next)} leaves from " +
                 "${Format.code(next.departureIata, next.departureIcao)}. A trip's flights connect at the same airport."
+        }
+        Groups.MergeProblem.Kind.RETURN -> {
+            val prev = p.flight!!
+            val next = p.next!!
+            "${flightLabel(next)} flies back to ${Format.code(prev.departureIata, prev.departureIcao)}, where $flight " +
+                "came from. A return flight starts a trip of its own."
         }
     }
 }

@@ -43,13 +43,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.FlightTimes
 import pl.u8cat.arctern.data.TaxiTimes
-import pl.u8cat.arctern.ui.FitText
 import pl.u8cat.arctern.ui.statusColors
 import pl.u8cat.arctern.util.Connections
 import pl.u8cat.arctern.util.FlightMerge
@@ -76,7 +77,7 @@ internal fun tripMinutes(trip: List<Flight>): Int? =
     else FlightTimes.span(FlightTimes.effectiveDeparture(trip.first()), FlightTimes.effectiveArrival(trip.last()))
 
 /**
- * "Trip 19h 35m · EUR 1,240": the trip's time and its price, which is on its first flight (a price on a later flight
+ * "Trip 19 h 35 m · EUR 1,240": the trip's time and its price, which is on its first flight (a price on a later flight
  * is marked ⚠️ there), or null when neither is known.
  */
 private fun tripSummary(trip: List<Flight>): String? {
@@ -96,7 +97,7 @@ private class Pill(val text: String, val kind: PillKind)
 
 /**
  * What the pill on a flight says: cancelled or diverted; for a flight still to come, when it leaves; otherwise how
- * late it arrived ("~" when estimated from its landing, as in the statistics).
+ * late it arrived ("~" when estimated from its landing, as in the statistics, but never "~On time").
  */
 private fun pillFor(f: Flight, now: Long, taxi: TaxiTimes?): Pill? {
     if (f.cancelled) return Pill("Cancelled", PillKind.BAD)
@@ -107,11 +108,11 @@ private fun pillFor(f: Flight, now: Long, taxi: TaxiTimes?): Pill? {
     return when {
         delay.minutes >= TimeStats.ON_TIME_MINUTES -> Pill(sign + Format.duration(delay.minutes) + " late", PillKind.LATE)
         delay.minutes < 0 -> Pill(sign + Format.duration(-delay.minutes) + " early", PillKind.GOOD)
-        else -> Pill(sign + "On time", PillKind.GOOD)
+        else -> Pill("On time", PillKind.GOOD) // never "~On time", estimated or not
     }
 }
 
-/** "In 3h 20m" within half a day, then "Today", "Tomorrow", "In 12 days" by the flight date. */
+/** "In 3 h 20 m" within half a day, then "Today", "Tomorrow", "In 12 days" by the flight date. */
 private fun countdown(f: Flight, now: Long): String {
     val minutes = ((FlightTimes.leavesAt(f) - now) / 60_000L).toInt()
     if (minutes < 12 * 60) return "In " + Format.duration(minutes.coerceAtLeast(1))
@@ -156,6 +157,7 @@ internal fun TripCard(
                 f,
                 marker = Connections.marker(f, issues[f.id]),
                 pill = pillFor(f, now, taxi),
+                taxi = taxi,
                 selecting = selected.isNotEmpty(),
                 selected = f.id in selected,
                 onClick = { onClick(f) },
@@ -166,13 +168,14 @@ internal fun TripCard(
     }
 }
 
-/** One flight in full: date, flight and airline; the route; each end's city, times, terminal and gate. */
+/** One flight in full: date, flight and airline; the route and cities; each end's times, terminal and gate. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FlightSection(
     f: Flight,
     marker: Connections.Level?,
     pill: Pill?,
+    taxi: TaxiTimes?,
     selecting: Boolean,
     selected: Boolean,
     onClick: () -> Unit,
@@ -196,11 +199,16 @@ private fun FlightSection(
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Header(f, marker, pill, selecting, selected)
-        val faded = Modifier.alpha(if (f.cancelled) 0.55f else 1f)
-        Route(f, faded)
-        Row(faded.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            End(f, departure = true, Modifier.weight(1f))
-            End(f, departure = false, Modifier.weight(1f))
+        Column(
+            Modifier.alpha(if (f.cancelled) 0.55f else 1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Route(f)
+            Cities(f)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                End(f, departure = true, taxi, Modifier.weight(1f))
+                End(f, departure = false, taxi, Modifier.weight(1f))
+            }
         }
     }
 }
@@ -263,29 +271,48 @@ private fun StatusPill(p: Pill) {
     )
 }
 
-private val codeStyle = TextStyle(fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
+// The codes' line is no taller than the letters, so the city sits right under its code.
+private val codeStyle = TextStyle(
+    fontSize = 30.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp,
+    lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.Both),
+)
 
-/** "FRA ---✈--- JFK" with the flight time and distance under the plane. */
+/** "FRA ---✈--- JFK". */
 @Composable
-private fun Route(f: Flight, modifier: Modifier = Modifier) {
+private fun Route(f: Flight) {
     val colors = MaterialTheme.colorScheme
-    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(Format.code(f.departureIata, f.departureIcao), style = codeStyle, color = colors.onSurface)
-        Column(
-            Modifier.weight(1f).padding(top = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                DashedLine(colors.outline, Modifier.weight(1f))
-                Icon(Icons.Filled.Flight, contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(18.dp).rotate(90f))
-                DashedLine(colors.outline, Modifier.weight(1f))
-            }
-            val middle = listOf(Format.flightDuration(f), if (f.distance > 0) Format.distance(f.distance) else "—")
-                .filter { it != "—" }.joinToString(" · ")
-            if (middle.isNotEmpty()) FitText(middle, TextStyle(fontSize = 12.sp, color = colors.onSurfaceVariant))
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            DashedLine(colors.outline, Modifier.weight(1f))
+            Icon(Icons.Filled.Flight, contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(18.dp).rotate(90f))
+            DashedLine(colors.outline, Modifier.weight(1f))
         }
         Text(Format.code(f.arrivalIata, f.arrivalIcao), style = codeStyle, color = colors.onSurface)
+    }
+}
+
+/** Each code's city right under it, and the flight time and distance between them, under the plane. */
+@Composable
+private fun Cities(f: Flight) {
+    val colors = MaterialTheme.colorScheme
+    val middle = listOf(Format.flightDuration(f), if (f.distance > 0) Format.distance(f.distance) else "—")
+        .filter { it != "—" }.joinToString(" · ")
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+        Text(
+            f.departureCity.ifEmpty { f.departureName },
+            Modifier.weight(1f),
+            style = headerStyle, color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis,
+        )
+        if (middle.isNotEmpty()) {
+            Text(middle, Modifier.padding(horizontal = 8.dp), style = TextStyle(fontSize = 12.sp), color = colors.onSurfaceVariant, maxLines = 1)
+        }
+        Text(
+            f.arrivalCity.ifEmpty { f.arrivalName },
+            Modifier.weight(1f),
+            style = headerStyle.copy(textAlign = TextAlign.End), color = colors.onSurfaceVariant, maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -300,11 +327,10 @@ private fun DashedLine(color: Color, modifier: Modifier = Modifier) {
     }
 }
 
-/** One end of the flight: the city, the times, terminal and gate. The arrival is aligned to the right. */
+/** One end of the flight: the times, terminal and gate. The arrival is aligned to the right. */
 @Composable
-private fun End(f: Flight, departure: Boolean, modifier: Modifier) {
+private fun End(f: Flight, departure: Boolean, taxi: TaxiTimes?, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
-    val city = if (departure) f.departureCity.ifEmpty { f.departureName } else f.arrivalCity.ifEmpty { f.arrivalName }
     val place = if (departure) listOf("Terminal" to f.depTerminal, "Gate" to f.depGate)
     else listOf("Terminal" to f.arrTerminal, "Gate" to f.arrGate)
     val placeText = place.filter { it.second.isNotBlank() }.joinToString(" · ") { Format.labelled(it.first, it.second) }
@@ -313,10 +339,7 @@ private fun End(f: Flight, departure: Boolean, modifier: Modifier) {
         horizontalAlignment = if (departure) Alignment.Start else Alignment.End,
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        if (city.isNotEmpty()) {
-            Text(city, style = headerStyle, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Times(f, departure)
+        Times(f, departure, taxi)
         if (placeText.isNotEmpty()) {
             Text(placeText, style = TextStyle(fontSize = 12.sp), color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
@@ -326,14 +349,21 @@ private fun End(f: Flight, departure: Boolean, modifier: Modifier) {
 /**
  * The scheduled time and the actual one. When they differ, the scheduled time is struck through, before the actual
  * departure and after the actual arrival; the actual time is red when 15 minutes or more late and green when early.
+ * Without the actual gate time, it is estimated from the takeoff or landing with the airport's usual taxi time and
+ * shown with "~" (one that comes out at the scheduled time shows just the schedule).
  */
 @Composable
-private fun Times(f: Flight, departure: Boolean) {
+private fun Times(f: Flight, departure: Boolean, taxi: TaxiTimes?) {
     val inUtc = Units.time == TimeMode.UTC
     val scheduledKind = if (departure) FlightTimes.Kind.SCHEDULED_DEPARTURE else FlightTimes.Kind.SCHEDULED_ARRIVAL
+    val gateKind = if (departure) FlightTimes.Kind.ACTUAL_DEPARTURE else FlightTimes.Kind.ACTUAL_ARRIVAL
     val scheduled = FlightTimes.clock(f, scheduledKind, inUtc)
-    val actual = FlightTimes.clock(f, if (departure) FlightTimes.Kind.ACTUAL_DEPARTURE else FlightTimes.Kind.ACTUAL_ARRIVAL, inUtc)
-    val delay = FlightTimes.delayMinutes(f, departure)
+    val known = FlightTimes.clock(f, gateKind, inUtc)
+    val estimatedGate = if (known == null && taxi != null) estimatedGateTime(f, departure, taxi) else null
+    // The flight as if the estimate were its gate time, so it is shown and compared like one.
+    val timed = estimatedGate?.let { if (departure) f.copy(actualDepUtc = it) else f.copy(actualArrUtc = it) } ?: f
+    val actual = FlightTimes.clock(timed, gateKind, inUtc)
+    val delay = FlightTimes.delayMinutes(timed, departure)
     val status = statusColors
     val colors = MaterialTheme.colorScheme
     val actualColor = when {
@@ -345,19 +375,32 @@ private fun Times(f: Flight, departure: Boolean) {
     val sameTime = scheduled != null && actual != null &&
         scheduled.hour == actual.hour && scheduled.minute == actual.minute && scheduled.dayShift == actual.dayShift
     val struck = scheduled.takeIf { actual != null && !sameTime }
-    val main = actual ?: scheduled
+    val estimated = estimatedGate != null && !sameTime
+    val main = if (estimatedGate != null && sameTime) scheduled else actual ?: scheduled
     val big = TextStyle(fontSize = 18.sp, fontWeight = FontWeight.Medium)
     val small = TextStyle(fontSize = 14.sp, color = colors.onSurfaceVariant, textDecoration = TextDecoration.LineThrough)
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         if (departure && struck != null) Text(clockText(struck, false, inUtc), Modifier.alignByBaseline(), style = small)
         Text(
-            if (main == null) AnnotatedString("—") else clockText(main, actual == null && FlightTimes.isEstimated(f, scheduledKind), inUtc),
+            if (main == null) AnnotatedString("—")
+            else clockText(main, estimated || (actual == null && FlightTimes.isEstimated(f, scheduledKind)), inUtc),
             Modifier.alignByBaseline(),
             style = big,
-            color = if (actual != null) actualColor else colors.onSurface,
+            color = if (actual != null && !sameTime) actualColor else colors.onSurface,
         )
         if (!departure && struck != null) Text(clockText(struck, false, inUtc), Modifier.alignByBaseline(), style = small)
     }
+}
+
+/**
+ * The gate time estimated from the takeoff (less the usual taxi-out) or the landing (plus the usual taxi-in), as the
+ * delay statistics estimate it; null without those, or for a cancelled or diverted flight's arrival.
+ */
+private fun estimatedGateTime(f: Flight, departure: Boolean, taxi: TaxiTimes): Long? = when {
+    f.cancelled -> null
+    departure -> f.takeoffUtc?.let { it - taxi.outMinutes(f.departureIata.ifEmpty { f.departureIcao }) * 60_000L }
+    f.divertedTo.isNotEmpty() -> null
+    else -> f.landingUtc?.let { it + taxi.inMinutes(f.arrivalIata.ifEmpty { f.arrivalIcao }) * 60_000L }
 }
 
 /**
@@ -382,7 +425,7 @@ private fun clockText(c: FlightTimes.Clock, estimated: Boolean, inUtc: Boolean) 
 }
 
 /**
- * Between two connected flights: "5h 27m at HEL · Helsinki". Flights that don't meet at one airport say so (a trip's
+ * Between two connected flights: "5 h 27 m at HEL · Helsinki". Flights that don't meet at one airport say so (a trip's
  * flights should). A tap offers to split the trip here.
  */
 @Composable
