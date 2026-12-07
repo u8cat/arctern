@@ -89,7 +89,14 @@ internal object Legal {
         ),
     )
 
-    val data = emptyList<Notice>()
+    val data = listOf(
+        Notice("mwgg/Airports", "MIT License", "licenses/mwgg-Airports.txt", "Airport time zones."),
+        Notice(
+            "UK greenhouse gas conversion factors", "Open Government Licence v3.0", null,
+            "Emission estimates. Contains public sector information licensed under the Open Government Licence v3.0.",
+            link = "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+        ),
+    )
 
     /**
      * A licence text as paragraphs that wrap to the screen: the lines of a paragraph are joined, except after a short

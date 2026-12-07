@@ -55,6 +55,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import pl.u8cat.arctern.ui.ArcternTheme
+import pl.u8cat.arctern.ui.screens.WelcomeScreen
+import pl.u8cat.arctern.util.Online
 import pl.u8cat.arctern.ui.screens.DashboardScreen
 import pl.u8cat.arctern.ui.screens.FlightsScreen
 import pl.u8cat.arctern.ui.screens.MapScreen
@@ -70,7 +72,9 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             ArcternTheme {
-                ArcternRoot()
+                // First launch (and once after updating to 0.1.1): what Arctern does, and the online services choice.
+                if (Online.chosen) ArcternRoot()
+                else WelcomeScreen(onDone = { services -> Online.choose(this, services) })
             }
         }
     }

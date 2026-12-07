@@ -1,0 +1,6 @@
+- New fields: seat type, flight reason, actual times, takeoff/landing, terminal, gate, runway, belt, booking ref., price, purchase date, operating airline, cancelled or diverted
+- Stats: delays, emissions, records, milestones, spending; only flights that have left count
+- Units, UTC times, GPX/KML tracks, ZIP backups, connections
+- Import merges flights; data checks
+- Welcome screen: stay offline or pick online services
+- Updated airport and airline data; Flight Story removed

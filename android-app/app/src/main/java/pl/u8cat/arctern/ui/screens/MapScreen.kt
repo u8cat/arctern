@@ -61,6 +61,7 @@ import pl.u8cat.arctern.ui.ArcternViewModel
 import pl.u8cat.arctern.ui.ScreenTopBar
 import pl.u8cat.arctern.ui.globe.GlobeView
 import pl.u8cat.arctern.util.FlightRoute
+import pl.u8cat.arctern.util.Online
 import pl.u8cat.arctern.util.Stats
 import org.osmdroid.config.Configuration
 import org.osmdroid.events.MapEventsReceiver
@@ -139,8 +140,9 @@ private object MapPrefs {
 
 @Composable
 fun MapScreen(vm: ArcternViewModel = viewModel()) {
-    val flights by vm.flights.collectAsStateWithLifecycle()
+    val flights by vm.flownFlights.collectAsStateWithLifecycle() // cancelled flights are left out
     val ref by vm.refData.collectAsStateWithLifecycle()
+    val issues by vm.flightIssues.collectAsStateWithLifecycle()
     val routes = remember(flights, ref) { ref?.let { Stats.mapRoutes(flights, it) } ?: emptyList() }
     val loading = ref == null
 
@@ -214,7 +216,7 @@ fun MapScreen(vm: ArcternViewModel = viewModel()) {
                 }
             }
         }
-        detail?.let { FlightDetailScreen(flight = it, onBack = { detailId = null }) }
+        detail?.let { FlightDetailScreen(flight = it, issues = issues[it.id].orEmpty(), onBack = { detailId = null }) }
     }
 }
 
@@ -241,6 +243,13 @@ private fun MapSettingsPanel(
             Text("View", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
             listOf("globe" to "3D globe (offline)", "map" to "2D map (online tiles)").forEach { (id, name) ->
                 OptionRow(name, selected = viewId == id) { onView(id) }
+            }
+            if (viewId == "map" && !Online.isOn(Online.Service.MAP_TILES)) {
+                Text(
+                    "Map tiles are off: the 2D map shows only areas you have viewed before. Turn them on in Settings → Online services.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
 
             if (viewId == "map") {
@@ -325,7 +334,7 @@ private fun OsmdroidMap(
     val context = LocalContext.current
     val airportByPos = remember(ref) {
         HashMap<Pair<Double, Double>, Airport>().apply {
-            ref?.airports?.values?.forEach { put(it.lat to it.lon, it) }
+            ref?.allAirports?.forEach { put(it.lat to it.lon, it) }
         }
     }
     val mapView = remember {
@@ -361,6 +370,8 @@ private fun OsmdroidMap(
                 resumed = true
             }
             val style = tileStyles.first { it.id == tileId }
+            // Settings → Online services: without map tiles, only tiles saved before are shown.
+            it.setUseDataConnection(Online.isOn(Online.Service.MAP_TILES))
             if (appliedTile != tileId) {
                 it.setTileSource(style.source)
                 appliedTile = tileId
@@ -442,8 +453,8 @@ private fun updateRoutes(
         val arrCode = airportLabel(arr)
 
         val line = Polyline(map).apply {
+            isGeodesic = true // before setPoints: osmdroid adds the great-circle points as each point is added
             setPoints(listOf(GeoPoint(r.depLat, r.depLon), GeoPoint(r.arrLat, r.arrLon)))
-            isGeodesic = true
             outlinePaint.color = lineColor
             outlinePaint.strokeWidth = 3f
             val key = "${r.depLat},${r.depLon}|${r.arrLat},${r.arrLon}"
