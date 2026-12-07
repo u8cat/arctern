@@ -77,6 +77,16 @@ class StatisticsTest {
     }
 
     @Test
+    fun amounts_showTheCurrencysSign_andItsUsualDecimals() {
+        assertEquals("$1,000.00", Format.money(1000.0, "USD", sign = true))
+        assertEquals("\u00A51,000.00", Format.money(1000.0, "CNY", sign = true))
+        assertEquals("\u00A51,235", Format.money(1234.6, "JPY", sign = true)) // yen have no decimals
+        assertEquals("CHF 1,000.00", Format.money(1000.0, "CHF", sign = true)) // no well-known sign: the code
+        assertEquals("KWD 10.000", Format.money(10.0, "KWD"))
+        assertEquals("EUR 860.00", Format.money(860.0, "EUR")) // without sign: the code, as on flight cards
+    }
+
+    @Test
     fun emissions_followTheDesnzFactors_byDistanceBandAndClass() {
         val short = Flight(id = "s", flightDate = 0L, distance = 1000.0, cabinClass = "Economy")
         val e = Emissions.of(short)!!
@@ -87,11 +97,11 @@ class StatisticsTest {
         // The gases' own masses, back from CO2e with DESNZ's AR5 warming potentials (CH4 28, N2O 265).
         assertEquals(0.9 / 265, e.n2oMass, 1e-12)
         assertEquals(0.01 / 28, e.ch4Mass, 1e-12)
-        assertEquals("3.40\u202Fg", Format.mass(e.n2oMass, significant = 3))
-        assertEquals("360\u202Fmg", Format.mass(e.ch4Mass, significant = 2))
-        assertEquals("57\u202Fg", Format.mass(0.0567, significant = 2))
-        assertEquals("1.2\u202Fkg", Format.mass(1.234, significant = 2))
-        assertEquals("120\u202Ft", Format.mass(123_456.0, significant = 2))
+        assertEquals("3.40\u2006\u2060g", Format.mass(e.n2oMass, significant = 3))
+        assertEquals("360\u2006\u2060mg", Format.mass(e.ch4Mass, significant = 2))
+        assertEquals("57\u2006\u2060g", Format.mass(0.0567, significant = 2))
+        assertEquals("1.2\u2006\u2060kg", Format.mass(1.234, significant = 2))
+        assertEquals("120\u2006\u2060t", Format.mass(123_456.0, significant = 2))
         assertEquals(0.13395, Emissions.factor(300.0, "Business").co2, 0.0) // short hops: the domestic factor
         assertEquals(0.19795, Emissions.factor(8000.0, "Business").co2, 0.0)
         assertEquals(0.10922, Emissions.factor(8000.0, "Premium Economy").co2, 0.0)

@@ -117,8 +117,14 @@ class ReferenceData(
                 instance ?: load(context).also { instance = it }
             }
 
+        /**
+         * A text field, "" when missing or JSON null. Android's org.json returns the text "null" from optString for a
+         * JSON null (the JVM library used in unit tests returns the fallback), which would make "null" an airport code.
+         */
+        private fun JSONObject.text(key: String): String = if (isNull(key)) "" else optString(key, "")
+
         private fun JSONObject.dateMillis(key: String): Long? =
-            optString(key, "").takeIf { it.isNotEmpty() && it != "null" }
+            text(key).takeIf { it.isNotEmpty() && it != "null" }
                 ?.let { LocalDate.parse(it).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli() }
 
         /** Adds [item] under its non-empty codes: to [history] if it has an end date, else to [current]. */
@@ -141,18 +147,18 @@ class ReferenceData(
             val arr = JSONArray(json)
             for (i in 0 until arr.length()) {
                 val o: JSONObject = arr.getJSONObject(i)
-                val iata = o.optString("iata", "")
-                val icao = o.optString("icao", "")
+                val iata = o.text("iata")
+                val icao = o.text("icao")
                 if (iata.isEmpty() && icao.isEmpty()) continue
                 val a = Airport(
                     iata = iata,
                     icao = icao,
-                    name = o.optString("name", ""),
-                    city = o.optString("city", ""),
-                    country = o.optString("country", ""),
+                    name = o.text("name"),
+                    city = o.text("city"),
+                    country = o.text("country"),
                     lat = o.optDouble("latitude", 0.0),
                     lon = o.optDouble("longitude", 0.0),
-                    tz = if (o.isNull("tzDatabase")) "" else o.optString("tzDatabase", ""),
+                    tz = o.text("tzDatabase"),
                     tzOffset = if (o.isNull("timezone")) null else o.optDouble("timezone").takeIf { !it.isNaN() },
                     validFrom = o.dateMillis("validFrom"),
                     validTo = o.dateMillis("validTo"),
@@ -168,11 +174,11 @@ class ReferenceData(
             val arr = JSONArray(json)
             for (i in 0 until arr.length()) {
                 val o: JSONObject = arr.getJSONObject(i)
-                val iata = o.optString("iata", "")
-                val icao = o.optString("icao", "")
+                val iata = o.text("iata")
+                val icao = o.text("icao")
                 if (iata.isEmpty() && icao.isEmpty()) continue
                 val a = Airline(
-                    iata = iata, icao = icao, name = o.optString("name", ""),
+                    iata = iata, icao = icao, name = o.text("name"),
                     validFrom = o.dateMillis("validFrom"), validTo = o.dateMillis("validTo"),
                 )
                 index(a, listOf(iata, icao), map, history)
@@ -191,10 +197,10 @@ class ReferenceData(
             val arr = JSONArray(json)
             for (i in 0 until arr.length()) {
                 val o: JSONObject = arr.getJSONObject(i)
-                val iata = o.optString("iata", "")
-                val icao = o.optString("icao", "")
+                val iata = o.text("iata")
+                val icao = o.text("icao")
                 if (iata.isEmpty() && icao.isEmpty()) continue
-                all += Plane(iata = iata, icao = icao, name = o.optString("name", ""))
+                all += Plane(iata = iata, icao = icao, name = o.text("name"))
             }
             val map = HashMap<String, Plane>()
             for ((code, planes) in all.filter { it.iata.isNotEmpty() }.groupBy { it.iata.uppercase(Locale.ROOT) }) {

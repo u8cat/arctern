@@ -52,6 +52,7 @@ import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.FlightTimes
 import pl.u8cat.arctern.data.TaxiTimes
 import pl.u8cat.arctern.ui.statusColors
+import pl.u8cat.arctern.util.AirlineNames
 import pl.u8cat.arctern.util.Connections
 import pl.u8cat.arctern.util.FlightMerge
 import pl.u8cat.arctern.util.Format
@@ -215,7 +216,7 @@ private fun FlightSection(
 
 private val headerStyle = TextStyle(fontSize = 13.sp)
 
-/** The date with its weekday on a line of its own, then "LH400 · [icon] Lufthansa", the problem marker and the pill. */
+/** The date with its weekday on a line of its own, then "[icon] Lufthansa · LH400", the problem marker and the pill. */
 @Composable
 private fun Header(f: Flight, marker: Connections.Level?, pill: Pill?, selecting: Boolean, selected: Boolean) {
     val colors = MaterialTheme.colorScheme
@@ -231,19 +232,21 @@ private fun Header(f: Flight, marker: Connections.Level?, pill: Pill?, selecting
         Text(Format.dateWithWeekday(f.flightDate), style = headerStyle, color = colors.onSurfaceVariant, maxLines = 1)
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-        val airline = f.airlineName.ifEmpty { f.airlineIata }
-        if (f.flightNumber.isNotEmpty()) {
-            Text(
-                if (airline.isEmpty()) f.flightNumber else "${f.flightNumber} ·",
-                style = headerStyle,
-                color = colors.onSurfaceVariant,
-                maxLines = 1,
-            )
-        }
+        val airline = AirlineNames.short(f.airlineName.ifEmpty { f.airlineIata }) // "China Southern", not "… Airlines"
+        // "[icon] Airline · LH400": the name gives way ("…") before the flight number does.
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             if (airline.isNotEmpty()) {
                 AirlineIcon(f)
-                Text(airline, style = headerStyle, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    airline, Modifier.weight(1f, fill = false),
+                    style = headerStyle, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (f.flightNumber.isNotEmpty()) {
+                Text(
+                    if (airline.isEmpty()) f.flightNumber else "· ${f.flightNumber}",
+                    style = headerStyle, color = colors.onSurfaceVariant, maxLines = 1,
+                )
             }
         }
         marker?.let { IssueMarker(it, size = 18.dp) }

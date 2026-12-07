@@ -1,9 +1,12 @@
 package pl.u8cat.arctern
 
+import pl.u8cat.arctern.data.Airport
+import pl.u8cat.arctern.data.Enricher
 import pl.u8cat.arctern.data.ReferenceData
 import pl.u8cat.arctern.util.Format
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.time.ZoneId
@@ -44,10 +47,94 @@ class ReferenceDataTest {
         assertEquals("Qingdao Jiaodong International Airport", ref.airportOn("TAO", day("2022-06-01"))!!.name)
         assertEquals("Berlin-Tegel Airport", ref.airport("TXL")!!.name) // closed airports stay for old flights
         // Renamed at the same site: the old name and city until the rename (1995-10-31).
-        assertEquals("Dayong", ref.airportOn("DYG", day("1995-06-01"))!!.city)
+        assertEquals("Dayong Zhangjiajie Airport", ref.airportOn("DYG", day("1995-06-01"))!!.name)
         assertEquals("Zhangjiajie Hehua International Airport", ref.airportOn("ZGDY", day("1995-10-31"))!!.name)
         assertEquals("Zhangjiajie", ref.airport("DYG")!!.city)
     }
+
+    @Test
+    fun airportsShowTheCityTheyAreSoldUnder() {
+        // A city with several airports (IATA city code): every airport shows that city.
+        assertEquals("New York", ref.airport("EWR")!!.city)             // NYC: JFK, LGA, EWR
+        assertEquals("New York", ref.airport("JFK")!!.city)
+        assertEquals("Reykjavik", ref.airport("KEF")!!.city)            // REK: KEF, RKV
+        assertEquals("Reykjavik", ref.airport("RKV")!!.city)
+        assertEquals("Paris", ref.airport("BVA")!!.city)
+        assertEquals("Newark Liberty International Airport", ref.airport("EWR")!!.name) // names stay
+        // Left alone: an airport with its own city code that is also listed under another city.
+        assertEquals("Fort Lauderdale", ref.airport("FLL")!!.city)      // FLL and MIA
+        assertEquals("Ontario", ref.airport("ONT")!!.city)              // ONT and LAX
+        assertEquals("Baltimore", ref.airport("BWI")!!.city)            // a big city's own airport, also under WAS
+    }
+
+    @Test
+    fun airportsAreListedWhereTheyAre() {
+        // These carried another place's city and country with their own name and position.
+        listOf(
+            Triple("BPE", "Qinhuangdao", "China"),          // was Bagan, Burma (Bagan is NYU)
+            Triple("EMP", "Emporia", "United States"),
+            Triple("LND", "Lander", "United States"),
+            Triple("AMN", "Alma", "United States"),
+            Triple("HLE", "Jamestown", "Saint Helena"),
+            Triple("OEL", "Oryol", "Russia"),
+            Triple("OCN", "Oceanside", "United States"),
+            Triple("FTX", "Owando", "Congo (Brazzaville)"),
+            Triple("OUE", "Ouesso", "Congo (Brazzaville)"),
+            Triple("TZR", "Taszár", "Hungary"),
+            Triple("MAK", "Malakal", "South Sudan"),
+            Triple("NMT", "Namtu", "Burma"),
+            Triple("KSLI", "Los Alamitos", "United States"),  // no IATA code: found by ICAO
+            Triple("PABV", "Chugiak", "United States"),
+            Triple("EGCS", "Gainsborough", "United Kingdom"),
+        ).forEach { (code, city, country) ->
+            val a = ref.airport(code)!!
+            assertEquals(code, city to country, a.city to a.country)
+        }
+        assertEquals("America/Detroit" to -5.0, ref.airport("AMN")!!.let { it.tz to it.tzOffset })
+        assertEquals("VYNU", ref.airport("NMT")!!.icao)
+        // These had another airfield's name and position: now the airport their codes belong to.
+        assertNear(ref.airport("TDK")!!, 45.12, 78.44)    // Taldykorgan, not an airfield in Kyrgyzstan
+        assertNear(ref.airport("LGR")!!, -47.24, -72.59)  // Cochrane, Chile, not a field in Arkansas
+        assertNear(ref.airport("IAQ")!!, 29.84, 50.27)    // Bahregan, not Bastak
+        assertEquals("Iran", ref.airport("IAQ")!!.country)
+    }
+
+    @Test
+    fun codesPassedToNewAirportsResolveByFlightDate() {
+        // code, a date and country of its old holder, a date and country of its holder since
+        listOf(
+            listOf("AVR", "2020-06-01", "Portugal", "2025-06-01", "India"),
+            listOf("ACF", "2020-06-01", "Australia", "2023-06-01", "China"),
+            listOf("HEW", "2010-06-01", "Greece", "2020-06-01", "China"),
+            listOf("CGX", "2000-06-01", "United States", "2024-06-01", "Zambia"),
+            listOf("KTI", "2020-06-01", "Cambodia", "2025-10-01", "Cambodia"),
+            listOf("AAP", "1995-06-01", "United States", "2020-06-01", "Indonesia"),
+            listOf("BOR", "2020-06-01", "France", "2024-06-01", "Laos"),
+            listOf("BTZ", "2020-06-01", "Turkey", "2023-06-01", "Thailand"),
+            listOf("HGI", "2020-06-01", "South Sudan", "2023-06-01", "India"),
+            listOf("BKA", "2005-06-01", "Russia", "2024-06-01", "Russia"),
+        ).forEach { (code, oldDate, oldCountry, newDate, newCountry) ->
+            assertEquals("$code on $oldDate", oldCountry, ref.airportOn(code, day(oldDate))!!.country)
+            assertEquals("$code on $newDate", newCountry, ref.airportOn(code, day(newDate))!!.country)
+            assertEquals("$code today", newCountry, ref.airport(code)!!.country)
+        }
+        assertEquals("Kratie Airport", ref.airportOn("KTI", day("2020-06-01"))!!.name)
+        assertEquals("Techo International Airport", ref.airport("KTI")!!.name)
+        assertEquals("Bykovo Airport", ref.airportOn("BKA", day("2005-06-01"))!!.name)
+        assertEquals("Baykit Airport", ref.airport("BKA")!!.name)
+        // The old airport keeps its ICAO code.
+        assertEquals("Brisbane Archerfield Airport", ref.airportOn("YBAF", day("2024-06-01"))!!.name)
+        assertEquals("Brisbane Archerfield Airport", ref.airportOn("ACF", day("2020-06-01"))!!.name)
+        // GYO was never Padang's Tabing (WIMG).
+        assertEquals("Blangkejeren" to "Indonesia", ref.airport("GYO")!!.let { it.city to it.country })
+        assertEquals("Tabing Airport", ref.airport("WIMG")!!.name)
+        // Humera's airport moved in July 2009 and kept its code.
+        assertNear(ref.airportOn("HUE", day("2005-06-01"))!!, 14.25, 36.58)
+        assertNear(ref.airport("HUE")!!, 13.83, 36.88)
+    }
+
+    private fun assertNear(a: Airport, lat: Double, lon: Double) =
+        assertTrue("${a.name} at ${a.lat}, ${a.lon}", Enricher.haversine(a.lat, a.lon, lat, lon) < 5.0)
 
     @Test
     fun airlineCodesResolveByFlightDate() {
@@ -89,5 +176,16 @@ class ReferenceDataTest {
         val f = pl.u8cat.arctern.util.Csv.parseFlights(csv).map { pl.u8cat.arctern.data.Enricher.enrich(it, ref) }
         assertEquals(listOf("Boeing 767-300ER", "Airbus A321LR", "Airbus A320", "Airbus A330-300"), f.map { it.aircraftName })
         assertEquals(listOf("B763", "A21N", "A320", "A333"), f.map { it.aircraftType })
+    }
+
+    @Test
+    fun jsonNull_isNoCode() {
+        // Android's org.json gives the text "null" for JSON null; it must not become an airport code or name.
+        val (airports, _) = ReferenceData.parseAirportsWithHistory(
+            """[{"name":"Somewhere Field","city":null,"country":"Nowhere","iata":null,"icao":"ZZZZ","latitude":1.0,"longitude":2.0}]"""
+        )
+        val a = airports.getValue("ZZZZ")
+        assertEquals("" to "", a.iata to a.city)
+        assertEquals(setOf("ZZZZ"), airports.keys)
     }
 }

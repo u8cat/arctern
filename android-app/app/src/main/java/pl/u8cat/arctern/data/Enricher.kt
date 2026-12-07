@@ -168,8 +168,9 @@ object Enricher {
     }
 
     /**
-     * The airline the flight's codes clearly meant on its date. When both codes are known they must agree;
-     * otherwise there is no clear record and the name from the import file is kept.
+     * The flight's airline: the one its codes clearly meant on its date (when both codes are known they must agree),
+     * else, when it has no codes, the one its flight number's code meant then ("UO" of "UO123"; codes pass to other
+     * airlines), else the one with its name. Without any, the name from the import file is kept.
      */
     private fun airlineOn(flight: Flight, ref: ReferenceData): Airline? {
         val iata = flight.airlineIata
@@ -180,17 +181,44 @@ object Enricher {
             byIata != null && (icao.isEmpty() || byIata.icao.isEmpty() || byIata.icao.equals(icao, true)) -> byIata
             byIcao != null && (iata.isEmpty() || byIcao.iata.isEmpty() || byIcao.iata.equals(iata, true)) -> byIcao
             else -> null
-        } ?: ref.airlineByName(flight.airlineName)
+        } ?: designator(flight.flightNumber)?.takeIf { iata.isEmpty() && icao.isEmpty() } // codes that disagree: none
+            ?.let { ref.airlineOn(it, flight.flightDate) }
+            ?: ref.airlineByName(flight.airlineName)
+    }
+
+    /**
+     * The codes, with the text "null" cleared: before app 0.1.2 the reference data read JSON null as "null" on devices,
+     * and enriching copied it into flights (e.g. the ICAO code of an old airport that has none).
+     */
+    private fun Flight.withoutNullCodes(): Flight {
+        fun clean(code: String) = if (code.equals("null", ignoreCase = true)) "" else code
+        val cleaned = copy(
+            departureIata = clean(departureIata), departureIcao = clean(departureIcao),
+            arrivalIata = clean(arrivalIata), arrivalIcao = clean(arrivalIcao),
+            airlineIata = clean(airlineIata), airlineIcao = clean(airlineIcao),
+        )
+        return if (cleaned == this) this else cleaned
+    }
+
+    private val DESIGNATOR_ICAO = Regex("""^([A-Z]{3})\s?\d""")
+    private val DESIGNATOR_IATA = Regex("""^([A-Z][A-Z0-9]|[0-9][A-Z])\s?\d""")
+
+    /** The airline code a flight number starts with: "UO" of "UO123", "3U" of "3U1234", "CSN" of "CSN1234"; else null. */
+    fun designator(flightNumber: String): String? {
+        val n = flightNumber.trim().uppercase(Locale.ROOT)
+        return (DESIGNATOR_ICAO.find(n) ?: DESIGNATOR_IATA.find(n))?.groupValues?.get(1)
     }
 
     /**
      * Only the derived values of [enrich], for flights already saved (e.g. after a reference data update or the v2
      * migration): converts kept local times to UTC where the airports' zones are now known, recomputes duration and
      * distance, and takes each airport's name, city and country from the record that clearly applied on the flight
-     * date, as [enrich] does (so a renamed airport shows the name it had then). Without a clear record the stored
-     * names stay; other fields are left alone.
+     * date, as [enrich] does (so a renamed airport shows the name it had then), and fills missing airline codes
+     * from the flight number or the airline's name. Without a clear record the stored names stay; other fields are
+     * left alone.
      */
-    fun refreshDerived(flight: Flight, ref: ReferenceData): Flight {
+    fun refreshDerived(stored: Flight, ref: ReferenceData): Flight {
+        val flight = stored.withoutNullCodes()
         val depCode = flight.departureIata.ifEmpty { flight.departureIcao }
         val arrCode = flight.arrivalIata.ifEmpty { flight.arrivalIcao }
         val depOn = ref.airportOn(depCode, flight.flightDate)
@@ -198,7 +226,11 @@ object Enricher {
         val dep = depOn ?: ref.airport(depCode)
         val arr = arrOn ?: ref.airport(arrCode)
         val timed = FlightTimes.resolve(flight, dep, arr)
+        // Missing airline codes, from the flight number or the name (flights imported without them).
+        val airline = if (flight.airlineIata.isEmpty() || flight.airlineIcao.isEmpty()) airlineOn(flight, ref) else null
         return timed.copy(
+            airlineIata = timed.airlineIata.ifEmpty { airline?.iata.orEmpty() },
+            airlineIcao = timed.airlineIcao.ifEmpty { airline?.icao.orEmpty() },
             departureName = depOn?.name ?: timed.departureName,
             departureCity = depOn?.city ?: timed.departureCity,
             departureCountry = depOn?.country ?: timed.departureCountry,
@@ -260,6 +292,9 @@ object Enricher {
             arrivalCity = arrOn?.city ?: flight.arrivalCity.ifEmpty { arr?.city.orEmpty() },
             arrivalCountry = arrOn?.country ?: flight.arrivalCountry.ifEmpty { arr?.country.orEmpty() },
             airlineName = airline?.name ?: flight.airlineName,
+            // Codes found from the flight number or the name fill missing ones (icons and lookups go by code).
+            airlineIata = flight.airlineIata.ifEmpty { airline?.iata.orEmpty() },
+            airlineIcao = flight.airlineIcao.ifEmpty { airline?.icao.orEmpty() },
             operatingAirlineName = operating?.name ?: flight.operatingAirlineName,
             divertedTo = flight.divertedTo.trim().uppercase(Locale.ROOT),
             aircraftType = a220?.second ?: flight.aircraftType.ifEmpty { plane?.icao.orEmpty() },

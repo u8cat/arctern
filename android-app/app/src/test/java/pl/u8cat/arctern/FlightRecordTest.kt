@@ -57,7 +57,7 @@ class FlightRecordTest {
         assertEquals("23:20 · UTC+02:00", Format.timeDetail(f, FlightTimes.Kind.ACTUAL_DEPARTURE))
         assertEquals("01:44+1 · UTC−04:00", Format.timeDetail(f, FlightTimes.Kind.ACTUAL_ARRIVAL))
         assertEquals("23:20", Format.departureShort(f)) // lists show the actual departure
-        assertEquals("50\u202Fm late", Format.delay(50))
+        assertEquals("50\u2006\u2060m late", Format.delay(50))
     }
 
     private val paris = java.time.ZoneId.of("Europe/Paris")

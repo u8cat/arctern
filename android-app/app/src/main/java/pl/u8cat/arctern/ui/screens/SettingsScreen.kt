@@ -388,7 +388,8 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel()) {
                     Text(
                         "Your logbook stays on this device; there is no account. Data: emission factors from the UK government " +
                             "(contains public sector information licensed under the Open Government Licence v3.0), taxi times " +
-                            "from the US Bureau of Transportation Statistics, exchange rates from Frankfurter, continents from OurAirports.",
+                            "from the US Bureau of Transportation Statistics, exchange rates from Frankfurter, continents from OurAirports; " +
+                            "OpenTravelData (CC BY 4.0, adapted) gives the city each airport is sold under.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

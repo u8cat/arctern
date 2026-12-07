@@ -253,12 +253,13 @@ private fun SpendingPanel(spend: Money.Spend) {
     PanelCard {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SectionHeader("Spending")
-            for ((code, sum) in spend.byCurrency) InfoRow(if (code == "?") "No currency given" else code, Format.money(sum, if (code == "?") "" else code))
+            // Each row names its currency, so the amounts show its sign ("¥1,000.00") and its usual decimals.
+            for ((code, sum) in spend.byCurrency) InfoRow(if (code == "?") "No currency given" else code, Format.money(sum, if (code == "?") "" else code, sign = true))
             if (spend.total != null) {
                 val unit = Units.distance
-                InfoRow("Total in ${spend.target}", Format.money(spend.total, spend.target))
-                spend.perTrip?.let { InfoRow("Per trip", Format.money(it, spend.target)) }
-                spend.perKm?.let { InfoRow("Per ${unit.short}", Format.money(it / unit.perKm, spend.target, decimals = 2)) }
+                InfoRow("Total in ${spend.target}", Format.money(spend.total, spend.target, sign = true))
+                spend.perTrip?.let { InfoRow("Per trip", Format.money(it, spend.target, sign = true)) }
+                spend.perKm?.let { InfoRow("Per ${unit.short}", Format.money(it / unit.perKm, spend.target, sign = true)) }
             }
             FinePrint(buildString {
                 append("${spend.trips} trip${if (spend.trips == 1) "" else "s"} with a price.")

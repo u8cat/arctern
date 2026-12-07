@@ -88,21 +88,34 @@ internal fun AirlineIcon(f: Flight, size: Dp = 20.dp) {
     }
 }
 
+/**
+ * A bundled icon in its own colours. In the dark theme it sits on a small light disc (the theme's text colour), as many
+ * logos have dark navy or black parts that would vanish on a dark card.
+ */
 @Composable
 private fun BundledIcon(icon: AirlineIcons.Bundled, size: Dp) {
-    val surface = MaterialTheme.colorScheme.surface
-    val ink = MaterialTheme.colorScheme.onSurface
-    val vector = remember(icon, surface, ink) { vectorOf(icon, surface, ink) }
-    Image(rememberVectorPainter(vector), contentDescription = null, modifier = Modifier.size(size), contentScale = ContentScale.Fit)
+    val colors = MaterialTheme.colorScheme
+    val dark = colors.surface.luminance() < 0.5f
+    val behind = if (dark) colors.onSurface else colors.surface
+    val ink = if (dark) colors.surface else colors.onSurface
+    val vector = remember(icon, behind, ink) { vectorOf(icon, behind, ink) }
+    val painter = rememberVectorPainter(vector)
+    if (dark) {
+        Box(Modifier.size(size).clip(CircleShape).background(behind), contentAlignment = Alignment.Center) {
+            Image(painter, contentDescription = null, modifier = Modifier.size(size * 0.68f), contentScale = ContentScale.Fit)
+        }
+    } else {
+        Image(painter, contentDescription = null, modifier = Modifier.size(size), contentScale = ContentScale.Fit)
+    }
 }
 
 /**
- * A bundled icon as a vector in its own colours. A one-colour icon that would hardly show on [surface] (a dark logo
- * in the dark theme) is drawn in [ink], the text colour, instead.
+ * A bundled icon as a vector in its own colours. A one-colour icon that would hardly show on [behind] is drawn in
+ * [ink] instead.
  */
-private fun vectorOf(icon: AirlineIcons.Bundled, surface: Color, ink: Color): ImageVector {
+private fun vectorOf(icon: AirlineIcons.Bundled, behind: Color, ink: Color): ImageVector {
     val colors = icon.shapes.flatMap { listOfNotNull(it.fill, it.stroke) }.distinct().map { Color(it) }
-    val recolor = colors.size == 1 && contrast(colors[0], surface) < 2f
+    val recolor = colors.size == 1 && contrast(colors[0], behind) < 2f
     val builder = ImageVector.Builder(
         defaultWidth = icon.width.dp, defaultHeight = icon.height.dp,
         viewportWidth = icon.width, viewportHeight = icon.height,

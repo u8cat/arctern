@@ -26,7 +26,8 @@ class HistoryAwareEnrichTest {
     private val vivaAerobus = Airline("VB", "VIV", "Viva Aerobus")
     // Renamed at the same site: the old name is a dated copy of today's entry.
     private val zhangjiajie = Airport("DYG", "ZGDY", "Zhangjiajie Hehua International Airport", "Zhangjiajie", "China", 29.10, 110.44, "Asia/Shanghai")
-    private val dayong = zhangjiajie.copy(name = "Dayong Airport", city = "Dayong", validTo = day("1995-10-31"))
+    // It opened in 1994 as Dayong Zhangjiajie Airport, in the city already renamed Zhangjiajie.
+    private val dayong = zhangjiajie.copy(name = "Dayong Zhangjiajie Airport", validTo = day("1995-10-31"))
 
     private fun ref(withAirBerlin: Boolean = false) = ReferenceData(
         airports = listOf(nlu, mex, hkg, zhangjiajie).flatMap { a -> listOf(a.iata to a, a.icao to a) }.toMap(),
@@ -94,8 +95,8 @@ class HistoryAwareEnrichTest {
     @Test
     fun renamedAirportsShowTheNameOfTheirTime() {
         val old = Enricher.enrich(Csv.parseFlights(header + "1995-05-01,CZ1,DYG,HKG,,,,,\n").single(), ref())
-        assertEquals("Dayong Airport", old.departureName)
-        assertEquals("Dayong", old.departureCity)
+        assertEquals("Dayong Zhangjiajie Airport", old.departureName)
+        assertEquals("Zhangjiajie", old.departureCity)
         assertEquals("China", old.departureCountry)
         val later = Enricher.enrich(Csv.parseFlights(header + "1995-10-31,CZ1,HKG,ZGDY,,,,,\n").single(), ref())
         assertEquals("Zhangjiajie Hehua International Airport", later.arrivalName)
@@ -116,8 +117,8 @@ class HistoryAwareEnrichTest {
         assertEquals(refreshed, Enricher.refreshDerived(refreshed, ref())) // nothing more to do
 
         val old = stale.copy(id = "2", flightDate = day("1995-05-01"), departureName = zhangjiajie.name, departureCity = zhangjiajie.city)
-        assertEquals("Dayong Airport", Enricher.refreshDerived(old, ref()).departureName)
-        assertEquals("Dayong", Enricher.refreshDerived(old, ref()).departureCity)
+        assertEquals("Dayong Zhangjiajie Airport", Enricher.refreshDerived(old, ref()).departureName)
+        assertEquals("Zhangjiajie", Enricher.refreshDerived(old, ref()).departureCity)
     }
 
     @Test
@@ -131,5 +132,39 @@ class HistoryAwareEnrichTest {
         assertEquals("Somewhere", refreshed.departureCity)
         assertEquals("Nowhere", refreshed.departureCountry)
         assertEquals("Felipe Ángeles International Airport", refreshed.arrivalName)
+    }
+
+    @Test
+    fun theFlightNumberNamesTheAirline_onTheFlightDate_andFillsItsCodes() {
+        assertEquals("UO", Enricher.designator("UO123"))
+        assertEquals("3U", Enricher.designator("3U1234"))
+        assertEquals("CSN", Enricher.designator("CSN1234"))
+        assertEquals(null, Enricher.designator("12345"))
+        assertEquals(null, Enricher.designator(""))
+        // Saved with only a flight number (and an outdated name): codes and name come from the number.
+        val f = Flight(id = "1", flightDate = day("2024-05-01"), flightNumber = "VB1234", airlineName = "Vivaaerobus",
+            departureIata = "MEX", arrivalIata = "NLU")
+        val enriched = Enricher.enrich(f, ref())
+        assertEquals(listOf("VB", "VIV", "Viva Aerobus"), listOf(enriched.airlineIata, enriched.airlineIcao, enriched.airlineName))
+        // AB was Air Berlin's until 2017, Bonza's from 2021.
+        val old = Flight(id = "2", flightDate = day("2015-05-01"), flightNumber = "AB6200")
+        assertEquals("BER", Enricher.enrich(old, ref(withAirBerlin = true)).airlineIcao)
+        assertEquals("BNZ", Enricher.enrich(old.copy(flightDate = day("2023-05-01")), ref(withAirBerlin = true)).airlineIcao)
+        // The refresh at start-up fills the codes of flights saved without them; the stored name stays.
+        val refreshed = Enricher.refreshDerived(f, ref())
+        assertEquals(listOf("VB", "VIV", "Vivaaerobus"), listOf(refreshed.airlineIata, refreshed.airlineIcao, refreshed.airlineName))
+        // The CSV export keeps the codes, so importing it again finds the airline by code.
+        val again = Csv.parseFlights(Csv.serialize(listOf(enriched))).single()
+        assertEquals(listOf("VB", "VIV", "Viva Aerobus"), listOf(again.airlineIata, again.airlineIcao, again.airlineName))
+    }
+
+    @Test
+    fun theRefreshClearsCodesSavedAsTheTextNull() {
+        val f = Flight(id = "1", flightDate = day("1995-05-01"), departureIata = "HKG", departureIcao = "null",
+            arrivalIata = "MEX", arrivalIcao = "MMMX", airlineIata = "VB", airlineIcao = "NULL")
+        val refreshed = Enricher.refreshDerived(f, ref())
+        assertEquals("", refreshed.departureIcao) // Kai Tak has no ICAO code in the data
+        assertEquals("VIV", refreshed.airlineIcao) // cleared, then filled from the IATA code
+        assertEquals("MMMX", refreshed.arrivalIcao)
     }
 }

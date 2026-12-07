@@ -57,10 +57,11 @@ object Format {
             .get(Calendar.MONTH)
 
     /**
-     * Between a number and its unit symbol: a narrow no-break space, as SI style asks for a space there and siunitx
-     * sets a narrow one ("6,197 km", "8 h 51 m", "37 %"). It never breaks a line.
+     * Between a number and its unit symbol: a sixth of an em, as SI style asks for a space there and siunitx sets a
+     * narrow one ("6,197 km", "8 h 51 m", "37 %"). The six-per-em space (U+2006, 0.17 em in Roboto) is followed by a
+     * word joiner so the line never breaks there. Not U+202F: Roboto draws that as wide as a normal space.
      */
-    const val UNIT_SPACE = "\u202F"
+    const val UNIT_SPACE = "\u2006\u2060"
 
     /** A distance in the user's unit (see [Units]), from kilometres; [plus] gives "10,000+ km". */
     fun distance(km: Double, plus: Boolean = false): String {
@@ -191,14 +192,32 @@ object Format {
     /** A flight's price as "CNY 1,234.00": the currency code, then the amount with that currency's decimals. */
     fun price(f: Flight): String = f.price?.let { money(it, f.priceCurrency) }.orEmpty()
 
-    /** "CNY 1,234.50": [amount] with the currency's usual number of decimals ([decimals] to override). */
-    fun money(amount: Double, currency: String, decimals: Int? = null): String {
+    /**
+     * "CNY 1,234.50": [amount] with the currency's usual number of decimals ("JPY 1,235"; [decimals] to override).
+     * With [sign], a currency that has a well-known sign shows it instead of its code ("¥1,234.50", "$12.40"), for
+     * places that already name the currency; the others keep the code.
+     */
+    fun money(amount: Double, currency: String, decimals: Int? = null, sign: Boolean = false): String {
         val digits = decimals ?: runCatching { java.util.Currency.getInstance(currency).defaultFractionDigits }
             .getOrNull()?.takeIf { it >= 0 } ?: 2
         val number = java.text.NumberFormat.getNumberInstance(Locale.getDefault())
             .apply { minimumFractionDigits = digits; maximumFractionDigits = digits }.format(amount)
-        return if (currency.isEmpty()) number else "$currency $number"
+        val symbol = if (sign) currencySigns[currency.uppercase(Locale.ROOT)] else null
+        return when {
+            symbol != null -> symbol + number
+            currency.isEmpty() -> number
+            else -> "$currency $number"
+        }
     }
+
+    /** Currency signs written before the amount, for currencies that have a well-known one. */
+    private val currencySigns = mapOf(
+        "USD" to "$", "CAD" to "$", "AUD" to "$", "NZD" to "$", "HKD" to "$", "SGD" to "$", "TWD" to "$", "MXN" to "$",
+        "ARS" to "$", "CLP" to "$", "COP" to "$", "BRL" to "R$", "EUR" to "\u20AC", "GBP" to "\u00A3", "JPY" to "\u00A5",
+        "CNY" to "\u00A5", "KRW" to "\u20A9", "INR" to "\u20B9", "RUB" to "\u20BD", "TRY" to "\u20BA", "THB" to "\u0E3F",
+        "VND" to "\u20AB", "PHP" to "\u20B1", "ILS" to "\u20AA", "NGN" to "\u20A6", "UAH" to "\u20B4", "KZT" to "\u20B8",
+        "IDR" to "Rp", "MYR" to "RM", "ZAR" to "R",
+    )
 
     /** A mass from kg: "850 kg", "12.4 t". */
     fun mass(kg: Double): String = when {

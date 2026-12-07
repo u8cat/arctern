@@ -33,7 +33,7 @@ object Csv {
             val row = listOf(
                 Format.iso(f.flightDate),
                 f.flightNumber,
-                f.airlineName.ifEmpty { f.airlineIata },
+                airlineCell(f),
                 Format.code(f.departureIata, f.departureIcao),
                 Format.code(f.arrivalIata, f.arrivalIcao),
                 f.aircraftName.ifEmpty { f.aircraftType },
@@ -264,6 +264,15 @@ object Csv {
     }
 
     /** Flightradar24 airline cell: "Air Berlin (AB/BER)", or "Inselflieger (/LFH)" without an IATA code. */
+    /**
+     * The Airline cell: "Hong Kong Express Airways (UO/HKE)", as Flightradar24 writes it, so the codes come back on
+     * import; just the name (or code) when the ICAO code isn't known.
+     */
+    private fun airlineCell(f: Flight): String {
+        val name = f.airlineName.ifEmpty { f.airlineIata }
+        return if (name.isNotEmpty() && f.airlineIcao.length == 3) "$name (${f.airlineIata}/${f.airlineIcao})" else name
+    }
+
     private val FR24_AIRLINE = Regex("""^(.*?)\s*\(([0-9A-Z]{0,2})/([A-Z]{3})\)$""")
 
     /** Trailing "(IATA/ICAO)" of a Flightradar24 airport cell. */
