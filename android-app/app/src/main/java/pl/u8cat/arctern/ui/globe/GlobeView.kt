@@ -28,6 +28,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -89,11 +91,49 @@ private const val DOUBLE_TAP_RESET_ZOOM = 12f
 /** From here on every airport on screen is labelled, not just the busiest ones. */
 private const val ALL_LABELS_ZOOM = 5f
 
-private val OceanLight = Color(0xFF1B3358)
-private val OceanDark = Color(0xFF0C1930)
-private val Land = Color(0xFF2B4A70)
-private val Border = Color(0xFF4A6B94)
-private val Atmosphere = Color(0xFF60A5FA)
+/** The globe's colours, mixed from the app theme's, so it follows light and dark mode. */
+internal class GlobePalette(
+    val oceanLit: Color,     // the sunlit side of the sea
+    val oceanEdge: Color,    // towards the rim
+    val land: Color,
+    val border: Color,
+    val atmosphere: Color,
+    val graticule: Color,
+    val label: Color,
+    val dotRing: Color,
+    val selectedRing: Color,
+    val shade: Color,        // the night side
+)
+
+@Composable
+internal fun rememberGlobePalette(): GlobePalette {
+    val s = MaterialTheme.colorScheme
+    return remember(s) {
+        if (s.background.luminance() < 0.5f) GlobePalette(
+            oceanLit = lerp(s.surface, s.primaryContainer, 0.5f),
+            oceanEdge = lerp(s.background, s.primaryContainer, 0.2f),
+            land = lerp(s.surfaceVariant, s.primary, 0.2f),
+            border = lerp(s.surfaceVariant, s.primary, 0.45f),
+            atmosphere = s.primary,
+            graticule = s.onSurface.copy(alpha = 0.06f),
+            label = s.onSurface,
+            dotRing = s.onSurface,
+            selectedRing = s.onSurface,
+            shade = s.scrim.copy(alpha = 0.45f),
+        ) else GlobePalette(
+            oceanLit = lerp(s.primaryContainer, s.surface, 0.2f),
+            oceanEdge = lerp(s.primaryContainer, s.primary, 0.25f),
+            land = lerp(s.surface, s.surfaceVariant, 0.3f),
+            border = s.outline,
+            atmosphere = s.primary,
+            graticule = s.primary.copy(alpha = 0.08f),
+            label = s.onSurface,
+            dotRing = s.surface,
+            selectedRing = s.onSurface,
+            shade = s.scrim.copy(alpha = 0.15f),
+        )
+    }
+}
 
 internal class GlobeAirport(
     val airport: Airport?,
@@ -295,10 +335,11 @@ internal fun GlobeView(
     }
 
     val textMeasurer = rememberTextMeasurer()
-    val labelStyle = TextStyle(color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+    val palette = rememberGlobePalette()
+    val labelStyle = TextStyle(color = palette.label, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
     // Measured on first use: far zooms label every airport on screen, not just the busiest.
-    val labels = remember(scene, textMeasurer) { HashMap<GlobeAirport, TextLayoutResult>() }
-    val selectedLabel = remember(selected, textMeasurer) {
+    val labels = remember(scene, textMeasurer, labelStyle) { HashMap<GlobeAirport, TextLayoutResult>() }
+    val selectedLabel = remember(selected, textMeasurer, labelStyle) {
         selected?.let { textMeasurer.measure(it.code, labelStyle) }
     }
     val scratch = remember { LineScratch() }
@@ -403,13 +444,13 @@ internal fun GlobeView(
             val c = center
             val cam = GlobeCamera(centerLat.toDouble(), centerLon.toDouble())
 
-            drawBackdrop(c, r)
-            drawFrontLines(graticule, cam, c, r, Color.White.copy(alpha = 0.06f), 0.75.dp.toPx(), scratch)
+            drawBackdrop(c, r, palette)
+            drawFrontLines(graticule, cam, c, r, palette.graticule, 0.75.dp.toPx(), scratch)
             world?.let { w ->
-                drawPath(buildLandPath(landPath, clipper, w, cam, -centerLat, wrapLon(centerLon + 180f), c, r), Land)
-                drawFrontLines(w.borders, cam, c, r, Border.copy(alpha = 0.7f), 0.6.dp.toPx(), scratch)
+                drawPath(buildLandPath(landPath, clipper, w, cam, -centerLat, wrapLon(centerLon + 180f), c, r), palette.land)
+                drawFrontLines(w.borders, cam, c, r, palette.border.copy(alpha = 0.7f), 0.6.dp.toPx(), scratch)
             }
-            drawShading(c, r)
+            drawShading(c, r, palette)
 
             drawArcs(scene.arcs, cam, c, r, route, scratch)
 
@@ -427,10 +468,10 @@ internal fun GlobeView(
                 val p = Offset(c.x + cam.sx(a.xyz, 0) * r, c.y - cam.sy(a.xyz, 0) * r)
                 if (p.x < -margin || p.y < -margin || p.x > size.width + margin || p.y > size.height + margin) return@forEach
                 val dot = ((2.5f + min(sqrt(a.flights.toFloat()), 4f) * 0.6f) * dotScale).dp.toPx()
-                drawCircle(Color.White, dot + 1.dp.toPx(), p)
+                drawCircle(palette.dotRing, dot + 1.dp.toPx(), p)
                 drawCircle(marker, dot, p)
                 if (a === selected) {
-                    drawCircle(Color.White, dot + 5.dp.toPx(), p, style = Stroke(1.5.dp.toPx()))
+                    drawCircle(palette.selectedRing, dot + 5.dp.toPx(), p, style = Stroke(1.5.dp.toPx()))
                 }
                 val label = when {
                     a === selected -> selectedLabel
@@ -548,12 +589,12 @@ private fun AirportFlightRow(f: Flight, onClick: () -> Unit) {
     }
 }
 
-private fun DrawScope.drawBackdrop(c: Offset, r: Float) {
+private fun DrawScope.drawBackdrop(c: Offset, r: Float, palette: GlobePalette) {
     val glowR = r * 1.12f
     drawCircle(
         Brush.radialGradient(
-            0f to Atmosphere.copy(alpha = 0.35f),
-            (r / glowR) to Atmosphere.copy(alpha = 0.25f),
+            0f to palette.atmosphere.copy(alpha = 0.35f),
+            (r / glowR) to palette.atmosphere.copy(alpha = 0.25f),
             1f to Color.Transparent,
             center = c,
             radius = glowR,
@@ -562,25 +603,25 @@ private fun DrawScope.drawBackdrop(c: Offset, r: Float) {
         c,
     )
     drawCircle(
-        Brush.radialGradient(listOf(OceanLight, OceanDark), center = c + Offset(-r * 0.35f, -r * 0.4f), radius = r * 1.6f),
+        Brush.radialGradient(listOf(palette.oceanLit, palette.oceanEdge), center = c + Offset(-r * 0.35f, -r * 0.4f), radius = r * 1.6f),
         r,
         c,
     )
 }
 
-private fun DrawScope.drawShading(c: Offset, r: Float) {
+private fun DrawScope.drawShading(c: Offset, r: Float, palette: GlobePalette) {
     drawCircle(
         Brush.radialGradient(
             0f to Color.Transparent,
             0.55f to Color.Transparent,
-            1f to Color.Black.copy(alpha = 0.45f),
+            1f to palette.shade,
             center = c + Offset(-r * 0.3f, -r * 0.35f),
             radius = r * 1.5f,
         ),
         r,
         c,
     )
-    drawCircle(Atmosphere.copy(alpha = 0.45f), r, c, style = Stroke(1.dp.toPx()))
+    drawCircle(palette.atmosphere.copy(alpha = 0.45f), r, c, style = Stroke(1.dp.toPx()))
 }
 
 /**

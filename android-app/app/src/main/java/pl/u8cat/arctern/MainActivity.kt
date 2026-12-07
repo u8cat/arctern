@@ -55,6 +55,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import pl.u8cat.arctern.ui.ArcternTheme
+import pl.u8cat.arctern.ui.isAppInDarkTheme
+import androidx.compose.runtime.DisposableEffect
 import pl.u8cat.arctern.ui.screens.WelcomeScreen
 import pl.u8cat.arctern.util.Online
 import pl.u8cat.arctern.ui.screens.DashboardScreen
@@ -66,12 +68,18 @@ import pl.u8cat.arctern.ui.screens.StatsScreen
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-        )
         setContent {
-            ArcternTheme {
+            val dark = isAppInDarkTheme()
+            // Status and navigation bar icons follow the app's theme (light icons on dark, dark icons on light).
+            DisposableEffect(dark) {
+                val transparent = android.graphics.Color.TRANSPARENT
+                enableEdgeToEdge(
+                    statusBarStyle = SystemBarStyle.auto(transparent, transparent) { dark },
+                    navigationBarStyle = SystemBarStyle.auto(transparent, transparent) { dark },
+                )
+                onDispose {}
+            }
+            ArcternTheme(dark) {
                 // First launch (and once after updating to 0.1.1): what Arctern does, and the online services choice.
                 if (Online.chosen) ArcternRoot()
                 else WelcomeScreen(onDone = { services -> Online.choose(this, services) })

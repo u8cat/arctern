@@ -109,6 +109,9 @@ private val sortOptions = listOf(
     "duration" to "Duration",
 )
 
+/** The year selector's "Upcoming" choice (0 = all years). */
+private const val UPCOMING = -1
+
 private fun sortedAndFiltered(flights: List<Flight>, sortKey: String, selectedYear: Int): List<Flight> {
     val filtered = if (selectedYear == 0) flights
     else flights.filter { Format.year(it.flightDate) == selectedYear }
@@ -500,16 +503,16 @@ fun FlightsScreen(vm: ArcternViewModel = viewModel()) {
 
     val now by vm.now.collectAsStateWithLifecycle()
     val milestones by vm.milestones.collectAsStateWithLifecycle()
-    val years = remember(flights) { Stats.years(flights) }
-    val display = remember(flights, sortKey, selectedYear, query) {
-        sortedAndFiltered(flights, sortKey, selectedYear).filter { matchesQuery(it, query) }
+    // "All" and the years list the flights that have left; "Upcoming" the others, soonest first when sorted by date.
+    val (upcomingAll, pastAll) = remember(flights, now) { flights.partition { !FlightTimes.departedBy(it, now) } }
+    val years = remember(pastAll) { Stats.years(pastAll) }
+    if (selectedYear == UPCOMING && upcomingAll.isEmpty()) selectedYear = 0
+    val display = remember(pastAll, upcomingAll, sortKey, selectedYear, query) {
+        val shown = if (selectedYear == UPCOMING) sortedAndFiltered(upcomingAll, sortKey, 0).let { if (sortKey == "date") it.reversed() else it }
+        else sortedAndFiltered(pastAll, sortKey, selectedYear)
+        shown.filter { matchesQuery(it, query) }
     }
-    // Upcoming flights (not yet left) are listed first and apart, soonest first when sorted by date.
-    val (upcoming, past) = remember(display, now, sortKey) {
-        display.partition { !FlightTimes.departedBy(it, now) }.let { (u, p) -> (if (sortKey == "date") u.reversed() else u) to p }
-    }
-    val upcomingModels = remember(upcoming, issues, Units.distance, Units.time) { upcoming.map { buildFlightRowModel(it, issues[it.id]) } }
-    val displayModels = remember(past, issues, Units.distance, Units.time) { past.map { buildFlightRowModel(it, issues[it.id]) } }
+    val displayModels = remember(display, issues, Units.distance, Units.time) { display.map { buildFlightRowModel(it, issues[it.id]) } }
     val listState = rememberLazyListState()
     val searchScrollThreshold = with(LocalDensity.current) { 12.dp.toPx() }
     val keepSearchVisible = searchFocused || query.isNotEmpty()
@@ -742,10 +745,15 @@ fun FlightsScreen(vm: ArcternViewModel = viewModel()) {
                             }
                         }
                     }
-                    if (years.isNotEmpty()) {
+                    if (years.isNotEmpty() || upcomingAll.isNotEmpty()) {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(listOf(0) + years) { y ->
-                                YearChip(if (y == 0) "All" else "$y", selected = selectedYear == y, onClick = { selectedYear = y })
+                            items((if (upcomingAll.isEmpty()) emptyList() else listOf(UPCOMING)) + listOf(0) + years) { y ->
+                                val label = when (y) {
+                                    UPCOMING -> "Upcoming (${upcomingAll.size})"
+                                    0 -> "All"
+                                    else -> "$y"
+                                }
+                                YearChip(label, selected = selectedYear == y, onClick = { selectedYear = y })
                             }
                         }
                     }
@@ -763,7 +771,7 @@ fun FlightsScreen(vm: ArcternViewModel = viewModel()) {
                 if (display.isEmpty()) {
                     Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
                         Text(
-                            "No matches for \"${query.trim()}\"",
+                            if (query.isBlank()) "No flights here" else "No matches for \"${query.trim()}\"",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -777,19 +785,6 @@ fun FlightsScreen(vm: ArcternViewModel = viewModel()) {
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 90.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        if (upcomingModels.isNotEmpty()) {
-                            item(key = "header-upcoming", contentType = "header") { ListSectionHeader("Upcoming · ${upcomingModels.size}") }
-                            items(upcomingModels, key = { it.flight.id }, contentType = { "flight" }) { model ->
-                                FlightRow(
-                                    model = model,
-                                    onClick = { detail = model.flight },
-                                    onDelete = { vm.deleteFlight(model.flight.id) },
-                                )
-                            }
-                            if (displayModels.isNotEmpty()) {
-                                item(key = "header-past", contentType = "header") { ListSectionHeader("Past · ${displayModels.size}") }
-                            }
-                        }
                         items(displayModels, key = { it.flight.id }, contentType = { "flight" }) { model ->
                             FlightRow(
                                 model = model,
@@ -802,18 +797,6 @@ fun FlightsScreen(vm: ArcternViewModel = viewModel()) {
             }
         }
     }
-}
-
-/** "Upcoming · 3" / "Past · 72" above the parts of the flight list. */
-@Composable
-private fun ListSectionHeader(text: String) {
-    Text(
-        text,
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = 4.dp, start = 4.dp),
-    )
 }
 
 /** The error marker (red circle with a white cross) or ⚠️. */

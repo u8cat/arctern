@@ -198,8 +198,16 @@ object Format {
         else -> "%.0f%%".format(Locale.getDefault(), share * 100)
     }
 
-    /** How many times, or what share of the way: "×2.4", "37%". */
-    fun times(ratio: Double): String = if (ratio >= 1) "×%.1f".format(Locale.getDefault(), ratio) else percent(ratio)
+    /** How many times, always as "×" with three significant digits: "×3.62", "×384", "×0.000937". */
+    fun times(ratio: Double): String {
+        if (ratio <= 0 || ratio.isNaN()) return "×0"
+        val decimals = (2 - kotlin.math.floor(kotlin.math.log10(ratio)).toInt()).coerceAtLeast(0)
+        return "×" + java.text.NumberFormat.getNumberInstance(Locale.getDefault())
+            .apply { minimumFractionDigits = decimals; maximumFractionDigits = decimals }.format(ratio)
+    }
+
+    /** A distance with its unit kept on one line ("140,000 km" with a no-break space). */
+    fun distanceOneLine(km: Double): String = distance(km).replace(' ', '\u00A0')
 
     /** An amount as plain text for files and fields: "1234.5", without grouping or trailing zeros. */
     fun plainAmount(amount: Double): String = java.math.BigDecimal.valueOf(amount).stripTrailingZeros().toPlainString()

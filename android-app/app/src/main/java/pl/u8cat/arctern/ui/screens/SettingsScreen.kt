@@ -43,6 +43,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import pl.u8cat.arctern.ui.Appearance
+import pl.u8cat.arctern.ui.ThemeMode
 import pl.u8cat.arctern.util.ExchangeRates
 import pl.u8cat.arctern.util.Online
 import androidx.compose.foundation.selection.toggleable
@@ -223,6 +225,16 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel()) {
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.Medium,
                     )
+                }
+            }
+
+            PanelCard {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Appearance", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    UnitRow("Theme", ThemeMode.entries, Appearance.mode) {
+                        Appearance.mode = it
+                        Appearance.save(context)
+                    }
                 }
             }
 

@@ -590,7 +590,8 @@ fun FlightFormScreen(
                 value = notes,
                 onValueChange = { notes = it },
                 label = { Text("Notes") },
-                modifier = Modifier.fillMaxWidth().height(100.dp),
+                minLines = 3, // and grows with the text
+                modifier = Modifier.fillMaxWidth(),
             )
 
             if (hasWarnings || confirmed) {

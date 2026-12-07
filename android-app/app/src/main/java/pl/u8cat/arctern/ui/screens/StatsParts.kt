@@ -149,21 +149,8 @@ internal fun BreakdownPanel(
     }
 }
 
-/** Earth's equatorial circumference, the Moon's mean distance (NASA) and the astronomical unit (IAU 2012), in km. */
-private const val SUN_KM = 149_597_870.7
-
-/** The distance flown as laps of the Earth and the way to the Moon and the Sun. */
-@Composable
-internal fun DistanceComparisons(totalKm: Double) {
-    PanelCard {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            SectionHeader("How far that is")
-            InfoRow("Around the Earth", Format.times(totalKm / Milestones.EARTH_KM), note = Format.distance(Milestones.EARTH_KM))
-            InfoRow("To the Moon", Format.times(totalKm / Milestones.MOON_KM), note = Format.distance(Milestones.MOON_KM))
-            InfoRow("To the Sun", Format.times(totalKm / SUN_KM), note = Format.distance(SUN_KM))
-        }
-    }
-}
+/** The astronomical unit (IAU 2012), in km: the Earth's mean distance from the Sun. */
+internal const val SUN_KM = 149_597_870.7
 
 /** Air time, delays: the time figures. */
 @Composable

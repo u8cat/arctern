@@ -1,5 +1,20 @@
 package pl.u8cat.arctern.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.text.TextStyle
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -102,17 +117,7 @@ fun StatTile(
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(
-                        value,
-                        style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                    )
-                    Text(
-                        label.uppercase(),
-                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.6.sp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    StatValue(value, label)
                 }
             }
         }
@@ -127,6 +132,79 @@ fun StatTile(
             }
         } else {
             content()
+        }
+    }
+}
+
+/** A tile's value (shrunk to fit one line) and its label below. */
+@Composable
+private fun StatValue(value: String, label: String) {
+    FitText(value, MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum", fontWeight = FontWeight.Bold))
+    Text(
+        label.uppercase(),
+        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.6.sp),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+    )
+}
+
+/** One line of text, made smaller until it fits the width. */
+@Composable
+fun FitText(text: String, style: TextStyle, modifier: Modifier = Modifier) {
+    var scale by remember(text, style) { mutableFloatStateOf(1f) }
+    var ready by remember(text, style) { mutableStateOf(false) }
+    Text(
+        text,
+        style = style.copy(fontSize = style.fontSize * scale),
+        maxLines = 1,
+        softWrap = false,
+        modifier = modifier.drawWithContent { if (ready) drawContent() },
+        onTextLayout = { layout ->
+            if (layout.didOverflowWidth && scale > 0.5f) scale *= 0.9f else ready = true
+        },
+    )
+}
+
+/**
+ * A stat tile that shows its [items] (value to label) in turn, each for [periodMillis], fading from one to the next.
+ */
+@Composable
+fun CyclingStatTile(
+    items: List<Pair<String, String>>,
+    icon: ImageVector,
+    tint: Color,
+    modifier: Modifier = Modifier,
+    periodMillis: Long = 3000,
+) {
+    var index by remember(items.size) { mutableIntStateOf(0) }
+    LaunchedEffect(items.size, periodMillis) {
+        while (items.size > 1) {
+            delay(periodMillis)
+            index = (index + 1) % items.size
+        }
+    }
+    PanelCard(modifier = modifier, contentPadding = PaddingValues(14.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(tint.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+            AnimatedContent(
+                targetState = index.coerceIn(0, (items.size - 1).coerceAtLeast(0)),
+                transitionSpec = { fadeIn(tween(400)) togetherWith fadeOut(tween(400)) },
+                modifier = Modifier.weight(1f),
+                label = "cycling stat",
+            ) { i ->
+                Column {
+                    items.getOrNull(i)?.let { (value, label) -> StatValue(value, label) }
+                }
+            }
         }
     }
 }

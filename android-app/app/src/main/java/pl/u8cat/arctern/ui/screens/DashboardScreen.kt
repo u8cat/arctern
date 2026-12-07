@@ -39,10 +39,12 @@ import pl.u8cat.arctern.ui.ArcternViewModel
 import pl.u8cat.arctern.ui.PanelCard
 import pl.u8cat.arctern.ui.ScreenTopBar
 import pl.u8cat.arctern.ui.SectionHeader
+import pl.u8cat.arctern.ui.CyclingStatTile
 import pl.u8cat.arctern.ui.StatTile
 import pl.u8cat.arctern.ui.YearChip
 import pl.u8cat.arctern.util.Emissions
 import pl.u8cat.arctern.util.Format
+import pl.u8cat.arctern.util.Milestones
 import pl.u8cat.arctern.util.Stats
 import pl.u8cat.arctern.util.TimeStats
 
@@ -94,7 +96,17 @@ fun DashboardScreen(vm: ArcternViewModel = viewModel()) {
         ) {
             Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 StatTile("${stats.totalFlights}", "Flights", Icons.Default.FlightTakeoff, MaterialTheme.colorScheme.primary, Modifier.weight(1f))
-                StatTile(Format.distance(stats.totalDistanceKm), "Distance", Icons.Default.Timeline, MaterialTheme.colorScheme.tertiary, Modifier.weight(1f))
+                // As myFlightradar24 shows it: the distance, then round the Earth, to the Moon and to the Sun, in turn.
+                val km = stats.totalDistanceKm
+                CyclingStatTile(
+                    listOf(
+                        Format.distanceOneLine(km) to "Distance",
+                        Format.times(km / Milestones.EARTH_KM) to "Round the Earth",
+                        Format.times(km / Milestones.MOON_KM) to "To the Moon",
+                        Format.times(km / SUN_KM) to "To the Sun",
+                    ),
+                    Icons.Default.Timeline, MaterialTheme.colorScheme.tertiary, Modifier.weight(1f),
+                )
             }
             Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 StatTile(
@@ -119,7 +131,6 @@ fun DashboardScreen(vm: ArcternViewModel = viewModel()) {
             if (flights.isEmpty()) {
                 FinePrint("Flights you have taken show up here once they have left. Add one in My Flights, or import a file in Settings.")
             } else {
-                DistanceComparisons(stats.totalDistanceKm)
                 DelayPanel(delays, onFlightClick = { detail = it })
                 EmissionsPanel(emissions, flights.size)
             }
