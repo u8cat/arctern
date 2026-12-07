@@ -216,41 +216,49 @@ private fun FlightSection(
 
 private val headerStyle = TextStyle(fontSize = 13.sp)
 
-/** The date with its weekday on a line of its own, then "[icon] Lufthansa · LH400", the problem marker and the pill. */
+/**
+ * The airline's icon, two lines tall, beside the date with its weekday (and, on its right, the problem marker and the
+ * pill) and "Lufthansa · LH400" below it.
+ */
 @Composable
 private fun Header(f: Flight, marker: Connections.Level?, pill: Pill?, selecting: Boolean, selected: Boolean) {
     val colors = MaterialTheme.colorScheme
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    val airline = AirlineNames.short(f.airlineName.ifEmpty { f.airlineIata }) // "China Southern", not "… Airlines"
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         if (selecting) {
             Icon(
                 if (selected) Icons.Filled.CheckCircle else Icons.Outlined.Circle,
                 contentDescription = if (selected) "Selected" else "Not selected",
                 tint = if (selected) colors.primary else colors.onSurfaceVariant,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(20.dp),
             )
         }
-        Text(Format.dateWithWeekday(f.flightDate), style = headerStyle, color = colors.onSurfaceVariant, maxLines = 1)
-    }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-        val airline = AirlineNames.short(f.airlineName.ifEmpty { f.airlineIata }) // "China Southern", not "… Airlines"
-        // "[icon] Airline · LH400": the name gives way ("…") before the flight number does.
-        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            if (airline.isNotEmpty()) {
-                AirlineIcon(f)
+        AirlineIcon(f, size = 36.dp)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    airline, Modifier.weight(1f, fill = false),
+                    Format.dateWithWeekday(f.flightDate), Modifier.weight(1f),
                     style = headerStyle, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
+                marker?.let { IssueMarker(it, size = 18.dp) }
+                pill?.let { StatusPill(it) }
             }
-            if (f.flightNumber.isNotEmpty()) {
-                Text(
-                    if (airline.isEmpty()) f.flightNumber else "· ${f.flightNumber}",
-                    style = headerStyle, color = colors.onSurfaceVariant, maxLines = 1,
-                )
+            // "Airline · LH400": the name gives way ("…") before the flight number does.
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                if (airline.isNotEmpty()) {
+                    Text(
+                        airline, Modifier.weight(1f, fill = false),
+                        style = headerStyle, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (f.flightNumber.isNotEmpty()) {
+                    Text(
+                        if (airline.isEmpty()) f.flightNumber else "· ${f.flightNumber}",
+                        style = headerStyle, color = colors.onSurfaceVariant, maxLines = 1,
+                    )
+                }
             }
         }
-        marker?.let { IssueMarker(it, size = 18.dp) }
-        pill?.let { StatusPill(it) }
     }
 }
 

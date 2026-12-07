@@ -19,6 +19,8 @@ object ImportCheck {
         val marked: Int,
         /** Tracks restored from a backup. */
         val tracks: Int = 0,
+        /** Airlines given an icon from a backup or an icon pack. */
+        val icons: Int = 0,
     ) {
         val added: Int get() = imported - merged - conflicts
     }

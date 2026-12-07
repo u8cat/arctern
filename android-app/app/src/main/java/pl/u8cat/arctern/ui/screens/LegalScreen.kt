@@ -80,6 +80,7 @@ internal object Legal {
             "Used by the Android Jetpack libraries. Copyright The Guava Authors.",
         ),
         Notice("osmdroid", APACHE_2, APACHE, "Draws the 2D map."),
+        Notice("AndroidSVG", APACHE_2, APACHE, "Draws airline icons you add as SVG files."),
         Notice(
             "desugar_jdk_libs",
             "GNU GPL v2 with the Classpath Exception",

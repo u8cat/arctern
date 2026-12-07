@@ -81,8 +81,11 @@ import java.time.LocalDate
 /** A CSV file waiting for the user to confirm the import and say whether its times are UTC. */
 private data class PendingImport(val text: String, val count: Int, val utc: Boolean)
 
-/** An Arctern backup waiting for the user to choose Add or Replace all; [file] is a copy in the app's cache. */
-private data class PendingBackup(val file: File, val flights: Int, val tracks: Int)
+/**
+ * An Arctern backup or airline icon pack ([iconsOnly]) waiting for the user to choose Add or Replace all; [file] is a
+ * copy in the app's cache; [icons] counts airlines.
+ */
+private data class PendingBackup(val file: File, val flights: Int, val tracks: Int, val icons: Int, val iconsOnly: Boolean)
 
 /** What a picked file turned out to be. */
 private sealed interface Picked {
@@ -108,7 +111,7 @@ private fun readPicked(context: Context, uri: Uri): Picked? {
         val file = File(context.cacheDir, "import-backup.zip")
         file.outputStream().use { stream.copyTo(it) }
         return try {
-            Backup.open(file).use { Picked.Archive(PendingBackup(file, it.flights.size, it.tracks.size)) }
+            Backup.open(file).use { Picked.Archive(PendingBackup(file, it.flights.size, it.tracks.size, it.iconAirlines, it.iconsOnly)) }
         } catch (e: Backup.Invalid) {
             file.delete()
             Picked.Failed(e.message ?: "This file isn't an Arctern backup.")
@@ -332,7 +335,7 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel()) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Import", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Text(
-                        "Import flights from a CSV file following the my.flightradar24.com export format (also compatible with this app's own export), or restore an Arctern backup (ZIP).",
+                        "Import flights from a CSV file following the my.flightradar24.com export format (also compatible with this app's own export), restore an Arctern backup (ZIP), or add an airline icon pack (ZIP).",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -516,7 +519,11 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel()) {
                     message = (e as? Backup.Invalid)?.message ?: "Couldn't restore the backup: ${e.message}"
                     return@launch
                 }
-                message = buildString {
+                fun airlines(n: Int) = "$n airline${if (n == 1) "" else "s"}"
+                message = if (backup.iconsOnly) {
+                    if (replace) "Your airline icons are now the pack's: ${airlines(report.icons)}."
+                    else "Added icons for ${airlines(report.icons)}. Airlines that had an icon of yours kept it."
+                } else buildString {
                     if (replace) {
                         append("Restored ${report.imported} flights")
                     } else {
@@ -526,24 +533,41 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel()) {
                         append(";")
                     }
                     append(" ${report.tracks} track${if (report.tracks == 1) "" else "s"} attached.")
+                    if (report.icons > 0) append(" Icons for ${airlines(report.icons)}.")
                     if (report.marked > 0) append(" ${report.marked} are marked as possibly wrong in My Flights.")
                 }
             }
         }
         AlertDialog(
             onDismissRequest = { dismiss() },
-            title = { Text("Restore an Arctern backup?") },
+            title = { Text(if (backup.iconsOnly) "Add airline icons?" else "Restore an Arctern backup?") },
             text = {
                 Text(
-                    "It holds ${backup.flights} flight${if (backup.flights == 1) "" else "s"} and ${backup.tracks} " +
-                        "track${if (backup.tracks == 1) "" else "s"}. Replace your logbook with it, or add its flights to yours? " +
-                        "When adding, matching flights are merged, and a track goes onto your flight only if it has none.",
+                    if (backup.iconsOnly) {
+                        "It holds icons for ${backup.icons} airline${if (backup.icons == 1) "" else "s"}. Add them for " +
+                            "airlines that have no icon of yours yet, or replace all your airline icons with them? " +
+                            "Your flights stay as they are."
+                    } else {
+                        // "Replace all" replaces what the backup holds: flights, and airline icons only if it has some.
+                        val flights = "${backup.flights} flight${if (backup.flights == 1) "" else "s"}"
+                        val tracks = "${backup.tracks} track${if (backup.tracks == 1) "" else "s"}"
+                        if (backup.icons > 0) {
+                            "It holds $flights, $tracks and icons for ${backup.icons} airline${if (backup.icons == 1) "" else "s"}. " +
+                                "Replace your flights and airline icons with it, or add them to yours? When adding, matching " +
+                                "flights are merged, a track goes onto your flight only if it has none, and an icon only to an " +
+                                "airline without one of yours."
+                        } else {
+                            "It holds $flights and $tracks. Replace your flights with it, or add them to yours? Your airline " +
+                                "icons stay as they are. When adding, matching flights are merged, and a track goes onto your " +
+                                "flight only if it has none."
+                        }
+                    },
                 )
             },
             confirmButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton(onClick = { restore(replace = false) }) { Text("Add") }
-                    TextButton(onClick = { restore(replace = true) }) { Text("Replace all") }
+                    TextButton(onClick = { restore(replace = true) }) { Text(if (backup.iconsOnly) "Replace all icons" else "Replace all") }
                 }
             },
             dismissButton = {

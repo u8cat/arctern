@@ -34,4 +34,34 @@ class AirlineIconsTest {
         assertEquals("LH", lufthansa.iata)
         assertEquals(1, lufthansa.shapes.size) // the crane in its ring, no wordmark
     }
+
+    @Test
+    fun aWordmark_isMarkedAsLettering_andTheDarkModeChoiceIsRead() {
+        val icons = AirlineIcons.parse(
+            """{"version":1,"icons":[{"icao":"EZY","iata":"U2","name":"EasyJet","w":120,"h":30,"lettering":true,
+                "paths":[{"d":"M0 0L120 0L120 30Z","fill":"#FF6600"}]},
+              {"icao":"DLH","iata":"LH","name":"Lufthansa","w":100,"h":100,"paths":[{"d":"M0 0L1 1Z","fill":"#05164D"}]},
+              {"icao":"THA","iata":"TG","name":"Thai Airways","w":100,"h":100,"dark":"plain","paths":[{"d":"M0 0L1 1Z","fill":"#370E62"}]}]}"""
+        )
+        assertTrue(icons[0].lettering && icons[0].width == 120f && icons[0].height == 30f)
+        assertTrue(!icons[1].lettering && icons[1].onDark == null) // both fields are optional
+        assertEquals(AirlineIcons.OnDark.PLAIN, icons[2].onDark) // chosen by eye: drawn as it is on dark cards
+    }
+
+    @Test
+    fun anIconPacksVectorFile_isOneIconInTheAssetsFormat() {
+        val icon = AirlineIcons.parseIcon("""{"w":24,"h":24,"dark":"disc","paths":[{"d":"M0 0L24 0L12 24Z","fill":"#C8102E"}]}""")
+        assertEquals(24f, icon.width)
+        assertEquals(AirlineIcons.OnDark.DISC, icon.onDark)
+        // Not an icon: no paths, or a shape with neither fill nor stroke.
+        assertTrue(runCatching { AirlineIcons.parseIcon("""{"w":24,"h":24,"paths":[]}""") }.isFailure)
+        assertTrue(runCatching { AirlineIcons.parseIcon("""{"w":24,"h":24,"paths":[{"d":"M0 0L1 1Z"}]}""") }.isFailure)
+    }
+
+    @Test
+    fun luminance_isWcags() {
+        assertEquals(1f, AirlineIcons.luminance(0xFFFFFFFF.toInt()), 1e-4f)
+        assertEquals(0f, AirlineIcons.luminance(0xFF000000.toInt()), 1e-4f)
+        assertEquals(0.2126f, AirlineIcons.luminance(0xFFFF0000.toInt()), 1e-4f) // pure red
+    }
 }

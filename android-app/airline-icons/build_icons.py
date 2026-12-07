@@ -44,6 +44,14 @@ MARGIN = 2.0     # even margin on all four sides, in viewport units
 #   split    with region: test each subpath instead of each element (for files that
 #            draw the symbol and the wordmark as one path)
 #   colors   {"#RRGGBB": "#RRGGBB"} replacement for gradient fills that average badly
+#   lettering  True for a wordmark (the airline's name written out), used only where Commons
+#            has no public-domain symbol; written to the asset as "lettering": true
+#   dark     how the app draws the icon on a dark card, set only where the app's own rule
+#            (ink for a one-colour icon below 2:1 contrast, a disc when any colour of a
+#            multi-colour icon is below 1.5:1) looks wrong: "plain" (as is), "disc" (on a
+#            light disc or pill) or "ink" (one colour, in the text colour)
+#   ended    the validTo date of an airline that no longer flies, as in airlines.json; its
+#            codes are those of that dated entry and must not belong to a current airline
 #   iataOnly note for an airline that airlines.json lists only under its IATA code (no ICAO):
 #            icao is then the airline's real ICAO code, and the check against airlines.json
 #            matches IATA code and name instead (the app finds these icons by IATA code)
@@ -51,30 +59,52 @@ CONFIG = [
     {'icao': 'AAL', 'iata': 'AA', 'name': 'American Airlines', 'sha1': 'afde8b22ed4509ff8cbb15f741cab161ae58e890'},
     {'icao': 'AAR', 'iata': 'OZ', 'name': 'Asiana Airlines', 'sha1': 'a7c9fb9475ff954c5702e231a23f69d5167ee2d9', 'keep': ['0']},
     {'icao': 'AAY', 'iata': 'G4', 'name': 'Allegiant Air', 'sha1': '5d45811ae3374de86d82b89c058d2baaf9d6db55', 'keep': ['0', '1']},
+    {'icao': 'ABY', 'iata': 'G9', 'name': 'Air Arabia', 'sha1': '8e448d3b676eebe4a5a4df6bad2f71c2c6fdbced', 'lettering': True},
     {'icao': 'ACA', 'iata': 'AC', 'name': 'Air Canada', 'sha1': '3fb26cb16d1d892b348ff6c4c8b3f6ebac78df89', 'keep': ['0']},
+    {'icao': 'ADR', 'iata': 'JP', 'name': 'Adria Airways', 'sha1': 'f0568e9f76fe1b25864d1e45e7ea937ba6c3c136', 'lettering': True, 'ended': '2019-10-01'},
     {'icao': 'AEA', 'iata': 'UX', 'name': 'Air Europa', 'sha1': 'dbf2985c83f945ad5678572f93f619e47a8fedc1', 'keep': ['1']},
     {'icao': 'AEE', 'iata': 'A3', 'name': 'Aegean Airlines', 'sha1': 'ac495e8db9377df21e502dffeb93da4fb638e431', 'keep': ['0-3']},
     {'icao': 'AFG', 'iata': 'FG', 'name': 'Ariana Afghan Airlines', 'sha1': '6a77b36d5c70ba828d41b821a4a128c175577b21', 'keep': ['1']},
     {'icao': 'AFR', 'iata': 'AF', 'name': 'Air France', 'sha1': '2ad009cb38cd7e5a5512d29091097a00348a9884', 'keep': ['0']},
     {'icao': 'AHY', 'iata': 'J2', 'name': 'Azerbaijan Airlines', 'sha1': 'ab3422ccf3c62216e29adf8dd98db1a4ca403307', 'keep': ['0-7']},
     {'icao': 'AIC', 'iata': 'AI', 'name': 'Air India', 'sha1': '23a9c932765f1a5c1425b2fc70bce39ba9986625', 'keep': ['8', '9']},
+    {'icao': 'AIJ', 'iata': '4O', 'name': 'Interjet', 'sha1': 'babd294749b0d6e7b22c8766d3df9c81a87384bc', 'keep': ['8', '9'], 'ended': '2020-12-02'},
+    {'icao': 'AIQ', 'iata': 'FD', 'name': 'Thai AirAsia', 'src': 'AXM.svg', 'sha1': '0bd5b0d1269ba0f21854a4c6793a96c577e17af9'},
     {'icao': 'AKJ', 'iata': 'QP', 'name': 'Akasa Air', 'sha1': '26bb49fa92bdd21a01f03f2a47f0e4a2e82414a2', 'keep': ['1', '2']},
+    {'icao': 'AKX', 'iata': 'EH', 'name': 'ANA Wings', 'src': 'ANA.svg', 'sha1': '6011735b5e40b53b120fb33c43754f4b289a972c', 'lettering': True},
+    {'icao': 'ANA', 'iata': 'NH', 'name': 'All Nippon Airways', 'sha1': '6011735b5e40b53b120fb33c43754f4b289a972c', 'lettering': True},
     {'icao': 'ANZ', 'iata': 'NZ', 'name': 'Air New Zealand', 'sha1': 'b626d14681ccd8bd1b23d5a1931dae7b1a485b4b', 'keep': ['#koru']},
     {'icao': 'ARA', 'iata': 'W3', 'name': 'Arik Air', 'sha1': 'c3e9a1fb60ed3435cfb88045118dddf9ca210950', 'keep': ['0', '5']},
     {'icao': 'ARE', 'iata': '4C', 'name': 'LAN COLOMBIA AIRLINES', 'src': 'LAN.svg', 'sha1': '2d63b9c5ed294e9f9a451e57f47ab93c9d293f24', 'keep': ['5-11']},
+    {'icao': 'ARG', 'iata': 'AR', 'name': 'Aerolineas Argentinas', 'sha1': 'ae180226d05044da264f90c1179053ad31214233', 'lettering': True},
+    {'icao': 'ASA', 'iata': 'AS', 'name': 'Alaska Airlines', 'sha1': '2580384434ec55ae761a86ee62afee9e38667da3', 'lettering': True},
+    {'icao': 'ASL', 'iata': 'JU', 'name': 'Air Serbia', 'sha1': '66a10a649d8f0367681da97d294c498455f6846e', 'lettering': True},
     {'icao': 'AUA', 'iata': 'OS', 'name': 'Austrian Airlines', 'sha1': '4ac8cdee34a3db9794abc101bdacf3b994e4958f', 'region': [188, 0, 251, 37], 'split': True},
+    {'icao': 'AVA', 'iata': 'AV', 'name': 'Avianca', 'sha1': '55ce04428ea56660839ff6f8d5d6a666104765e8', 'lettering': True},
+    {'icao': 'AWQ', 'iata': 'QZ', 'name': 'Indonesia AirAsia', 'src': 'AXM.svg', 'sha1': '0bd5b0d1269ba0f21854a4c6793a96c577e17af9'},
+    {'icao': 'AXB', 'iata': 'IX', 'name': 'Air India Express', 'sha1': 'd8a5ece1db308369c6dcbaa9a877065eb61b1b35', 'lettering': True},
+    {'icao': 'AXM', 'iata': 'AK', 'name': 'AirAsia', 'sha1': '0bd5b0d1269ba0f21854a4c6793a96c577e17af9'},
+    {'icao': 'AZA', 'iata': 'AZ', 'name': 'Alitalia', 'sha1': 'a2d79e44a2349052d680c175faff16280f1fbdab', 'lettering': True, 'ended': '2021-10-15'},
     {'icao': 'AZU', 'iata': 'AD', 'name': 'Azul Brazilian Airlines', 'sha1': '0a295349dfc1d2ee3d7f55e8f684609adee8de52', 'keep': ['1-31'], 'iataOnly': 'airlines.json lists Azul only under IATA AD (no ICAO code); AZU is its ICAO code per Wikipedia/Wikidata'},
     {'icao': 'BAV', 'iata': 'QH', 'name': 'Bamboo Airways', 'sha1': '59c76e1d4fd192b53c0741e1688c9d22b2e16a80', 'keep': ['0-6']},
+    {'icao': 'BAW', 'iata': 'BA', 'name': 'British Airways', 'sha1': '0619a60ca9e753d75f6f8c4ad59d7b63e3de9905', 'lettering': True},
     {'icao': 'BBA', 'iata': 'BG', 'name': 'Biman Bangladesh Airlines', 'sha1': '60fc5708c18151d06ceb5c55084718df70a3d757', 'keep': ['0', '1']},
+    {'icao': 'BEE', 'iata': 'BE', 'name': 'Flybe', 'sha1': '16f8e570af152619eac0aceccad572b4da479afe', 'lettering': True, 'ended': '2023-01-29'},
     {'icao': 'BEL', 'iata': 'SN', 'name': 'Brussels Airlines', 'sha1': '014e6a001c0855ecdb2923178716afdcbedbc588', 'keep': ['2-10']},
     {'icao': 'BKP', 'iata': 'PG', 'name': 'Bangkok Airways', 'sha1': '7f2fe03191b08edbb346c261b17446db816a7e81', 'keep': ['1-3']},
     {'icao': 'BLX', 'iata': '6B', 'name': 'TUIfly Nordic', 'sha1': '6df7ed1783cd94393264f68993196c760035933a', 'keep': ['9', '10']},
+    {'icao': 'BMA', 'iata': 'BD', 'name': 'British Midland Airways Limited', 'sha1': '37f0869c51a007170e459f45bab9dfeada080802', 'lettering': True, 'ended': '2012-10-28'},
     {'icao': 'BOV', 'iata': 'OB', 'name': 'Boliviana de Aviación', 'sha1': '91e2b44b6ce69205395791b9a1021f940794fa89', 'keep': ['27-32']},
+    {'icao': 'BTI', 'iata': 'BT', 'name': 'airBaltic', 'sha1': '523dd185d9c19aa5adc04da6a1edc6f5252c7fe2', 'lettering': True, 'dark': 'plain'},
     {'icao': 'CAI', 'iata': 'XC', 'name': 'Corendon Airlines', 'sha1': 'fac7f26e1609264a5500b916e7e18fc9466bac8e', 'keep': ['0', '1']},
+    {'icao': 'CAL', 'iata': 'CI', 'name': 'China Airlines', 'sha1': 'cbf2f6062d935e6fabb0b53bbf941df01db637ca', 'lettering': True},
+    {'icao': 'CFE', 'iata': 'CJ', 'name': 'BA Cityflyer', 'src': 'BAW.svg', 'sha1': '0619a60ca9e753d75f6f8c4ad59d7b63e3de9905', 'lettering': True},
     {'icao': 'CFG', 'iata': 'DE', 'name': 'Condor', 'sha1': '94f2c1c40b08667b5075e41e4ef8cc7ab2055f8f', 'keep': ['1']},
     {'icao': 'CLH', 'iata': 'CL', 'name': 'Lufthansa CityLine', 'src': 'DLH.svg', 'sha1': '8934e44eb3648ba8dadb07992879f9241e6fea6f'},
     {'icao': 'CND', 'iata': 'CD', 'name': 'Corendon Dutch Airlines', 'src': 'CAI.svg', 'sha1': 'fac7f26e1609264a5500b916e7e18fc9466bac8e', 'keep': ['0', '1']},
+    {'icao': 'COA', 'iata': 'CO', 'name': 'Continental Airlines', 'sha1': '967eef28d0f5ec81a2e958207c5bb9f185fb7847', 'lettering': True, 'ended': '2013-01-01'},
     {'icao': 'CPA', 'iata': 'CX', 'name': 'Cathay Pacific', 'sha1': '15d75c8b8cfcd90fddc00466794c923891773a8f', 'region': [0, 0, 3.5, 3.71], 'split': True},
+    {'icao': 'CSN', 'iata': 'CZ', 'name': 'China Southern Airlines', 'sha1': 'fbbe9fe8c9013a098e5afab793825163322f8c11', 'lettering': True},
     {'icao': 'CTN', 'iata': 'OU', 'name': 'Croatia Airlines', 'sha1': 'a76b2fe348473cfc533886c04e9beed5e4dc5be1', 'keep': ['15-20']},
     {'icao': 'CUB', 'iata': 'CU', 'name': 'Cubana de Aviación', 'sha1': 'ab14bd385c906522f4a20c2bebe02e1ee7f7be47', 'keep': ['20-23']},
     {'icao': 'CXI', 'iata': 'XR', 'name': 'Corendon Airlines Europe', 'src': 'CAI.svg', 'sha1': 'fac7f26e1609264a5500b916e7e18fc9466bac8e', 'keep': ['0', '1']},
@@ -83,20 +113,36 @@ CONFIG = [
     {'icao': 'DLA', 'iata': 'EN', 'name': 'Air Dolomiti', 'sha1': 'e6a4479f739d7a1acc116e1d37eacd69c69f078f', 'keep': ['2']},
     {'icao': 'DLH', 'iata': 'LH', 'name': 'Lufthansa', 'sha1': '8934e44eb3648ba8dadb07992879f9241e6fea6f'},
     {'icao': 'EIN', 'iata': 'EI', 'name': 'Aer Lingus', 'sha1': '591fab741ffd55afce8d90ff2337b65ea4cb9287', 'keep': ['1']},
+    {'icao': 'EJU', 'iata': 'EC', 'name': 'EasyJet Europe', 'src': 'EZY.svg', 'sha1': '81fd588fcf695542f71fc766344b6c5129944324', 'lettering': True},
+    {'icao': 'ELL', 'iata': 'OV', 'name': 'Estonian Air', 'sha1': '6fb1e85831365edcf1be4ed38db2fde460fb00f6', 'keep': ['0'], 'ended': '2016-01-01'},
+    {'icao': 'ETD', 'iata': 'EY', 'name': 'Etihad Airways', 'sha1': 'be7ba1f28a1f398ce525387bff722e64e204b80c', 'lettering': True},
     {'icao': 'ETH', 'iata': 'ET', 'name': 'Ethiopian Airlines', 'sha1': 'b2dbd7e1b2a69c4c54678b7d8ff771e965783cf0', 'region': [415, 0, 570, 125], 'split': True},
     {'icao': 'EVA', 'iata': 'BR', 'name': 'Eva Air', 'sha1': '3b9e9c5b02d59ce866686ac333167b2251eed9c8', 'keep': ['1-6']},
     {'icao': 'EWG', 'iata': 'EW', 'name': 'Eurowings', 'sha1': '6f42c37428bd03ef54c996bc8c52f5075a5a13e2', 'region': [115, 0, 156, 18], 'split': True},
+    {'icao': 'EZS', 'iata': 'DS', 'name': 'easyJet Switzerland', 'src': 'EZY.svg', 'sha1': '81fd588fcf695542f71fc766344b6c5129944324', 'lettering': True},
+    {'icao': 'EZY', 'iata': 'U2', 'name': 'EasyJet', 'sha1': '81fd588fcf695542f71fc766344b6c5129944324', 'lettering': True},
     {'icao': 'FBU', 'iata': 'BF', 'name': 'French Bee', 'sha1': 'e4f96aa819931a6d5ea9f9847c1472aed116d72c', 'keep': ['2-5']},
     {'icao': 'FFM', 'iata': 'FY', 'name': 'Firefly', 'sha1': '10da1138ec88e2dd3c5c3e3e49b7f1778ad54de3', 'keep': ['0', '9-13']},
+    {'icao': 'FIN', 'iata': 'AY', 'name': 'Finnair', 'sha1': 'bea0482d67387c21ebd394383f503125d6edbebf', 'lettering': True},
     {'icao': 'FWI', 'iata': 'TX', 'name': 'Air Caraibes', 'sha1': '3199dd342d733dfe472bc65e65f7a44df7cd4486', 'keep': ['8-10', '14-24']},
+    {'icao': 'GFA', 'iata': 'GF', 'name': 'Gulf Air', 'sha1': '331d93f6ca6584d8d4a01365c7b0fc3b415452f9', 'lettering': True, 'dark': 'ink'},
+    {'icao': 'GIA', 'iata': 'GA', 'name': 'Garuda Indonesia', 'sha1': '201e6543ff12d6d4f1ff8ee7757de6feb98bb935', 'lettering': True},
+    {'icao': 'GLG', 'iata': '2K', 'name': 'Avianca Ecuador', 'src': 'AVA.svg', 'sha1': '55ce04428ea56660839ff6f8d5d6a666104765e8', 'lettering': True},
     {'icao': 'GRL', 'iata': 'GL', 'name': 'Air Greenland', 'sha1': '2df686c6af47d5efed5b19ba015c4fd1d39d5752', 'region': [460, 0, 600, 168], 'split': True},
+    {'icao': 'GWI', 'iata': '4U', 'name': 'Germanwings', 'sha1': 'a6af5af512f59d201a2d6f011858c14fd68d1c36', 'lettering': True, 'ended': '2020-03-25'},
+    {'icao': 'HVN', 'iata': 'VN', 'name': 'Vietnam Airlines', 'sha1': 'fe9d6eb00e8f50b92cb63721f64d651dd6f3fa31', 'lettering': True},
     {'icao': 'IBE', 'iata': 'IB', 'name': 'Iberia', 'sha1': 'f13cc475d93fc3924eb5ff4b62de81cc313da15e', 'keep': ['1', '2']},
+    {'icao': 'IGO', 'iata': '6E', 'name': 'IndiGo', 'sha1': 'fc945227200ff8569f05f2d6b3b27cfe5b05ff8b', 'lettering': True},
     {'icao': 'ISR', 'iata': '6H', 'name': 'Israir Airlines', 'sha1': '92cd6157b87ca054dc9823fd2cb0644d796776bc', 'keep': ['13']},
+    {'icao': 'JBU', 'iata': 'B6', 'name': 'JetBlue Airways', 'sha1': '94d2d8e212e475ae7509b2a7d231b2db895c57a5', 'lettering': True},
     {'icao': 'JJP', 'iata': 'GK', 'name': 'Jetstar Japan', 'src': 'JST.svg', 'sha1': 'e53906765c1ca1d7c98d3cd6512b6c1f9310c956', 'keep': ['1']},
     {'icao': 'JST', 'iata': 'JQ', 'name': 'Jetstar', 'sha1': 'e53906765c1ca1d7c98d3cd6512b6c1f9310c956', 'keep': ['1']},
+    {'icao': 'JZR', 'iata': 'J9', 'name': 'Jazeera Airways', 'sha1': '56a72bfc2037eb83362806ebdc0fa805758bfda2', 'lettering': True},
     {'icao': 'KAL', 'iata': 'KE', 'name': 'Korean Air', 'sha1': 'a4a5e75ddebc0c539e2403c8a802fe75404a499b', 'iataOnly': 'airlines.json lists Korean Air only under IATA KE (no ICAO code); KAL is its ICAO code per Wikipedia/Wikidata'},
+    {'icao': 'KFR', 'iata': 'IT', 'name': 'Kingfisher Airlines', 'sha1': 'd5a791214bae92b8d9ed8e3f68c952f1352fffbd', 'lettering': True, 'ended': '2013-01-01'},
     {'icao': 'KLC', 'iata': 'WA', 'name': 'KLM Cityhopper', 'src': 'KLM.svg', 'sha1': '72f74ee7f90816422beab1ddfa5338f9ebcf84e2', 'keep': ['0']},
     {'icao': 'KLM', 'iata': 'KL', 'name': 'KLM', 'sha1': '72f74ee7f90816422beab1ddfa5338f9ebcf84e2', 'keep': ['0']},
+    {'icao': 'KNE', 'iata': 'XY', 'name': 'Nas Air', 'sha1': '4ff7c36103b66be30aebaf006fe77d82418cb345', 'keep': ['0-6'], 'lettering': True, 'iataOnly': "airlines.json lists flynas only as Nas Air under IATA XY (no ICAO code); KNE is its ICAO code per Wikipedia (also on the app's ended 2005-2009 Kayala Airline entry)"},
     {'icao': 'KQA', 'iata': 'KQ', 'name': 'Kenya Airways', 'sha1': '5921c6e790ded8c87ba59d081a2c0e01fd6ce554', 'keep': ['0', '1']},
     {'icao': 'LAN', 'iata': 'LA', 'name': 'LATAM Chile', 'sha1': '2d63b9c5ed294e9f9a451e57f47ab93c9d293f24', 'keep': ['5-11']},
     {'icao': 'LAP', 'iata': 'PZ', 'name': 'LATAM Paraguay', 'src': 'LAN.svg', 'sha1': '2d63b9c5ed294e9f9a451e57f47ab93c9d293f24', 'keep': ['5-11']},
@@ -104,24 +150,60 @@ CONFIG = [
     {'icao': 'LGL', 'iata': 'LG', 'name': 'Luxair', 'sha1': 'ce335645e1265c41552e8f6e28575f242c5be8ce', 'keep': ['0']},
     {'icao': 'LHX', 'iata': 'VL', 'name': 'Lufthansa City', 'src': 'DLH.svg', 'sha1': '8934e44eb3648ba8dadb07992879f9241e6fea6f'},
     {'icao': 'LNE', 'iata': 'XL', 'name': 'LATAM Ecuador', 'src': 'LAN.svg', 'sha1': '2d63b9c5ed294e9f9a451e57f47ab93c9d293f24', 'keep': ['5-11']},
+    {'icao': 'LRC', 'iata': 'LR', 'name': 'Avianca Costa Rica', 'src': 'AVA.svg', 'sha1': '55ce04428ea56660839ff6f8d5d6a666104765e8', 'lettering': True},
+    {'icao': 'MAC', 'iata': '3O', 'name': 'Air Arabia Maroc', 'src': 'ABY.svg', 'sha1': '8e448d3b676eebe4a5a4df6bad2f71c2c6fdbced', 'lettering': True},
+    {'icao': 'MAH', 'iata': 'MA', 'name': 'Malév Hungarian Airlines', 'sha1': 'ff92c06fc453c26c0a03c069d75b8a04dea6c35d', 'keep': ['1'], 'colors': {'#FFFFFF': '#235099'}, 'lettering': True, 'ended': '2018-04-10'},
     {'icao': 'MSR', 'iata': 'MS', 'name': 'EgyptAir', 'sha1': 'e022f9c8e625fa56775542c91c1ad9597b6119d9', 'region': [84, 0, 100, 15], 'split': True},
+    {'icao': 'NKS', 'iata': 'NK', 'name': 'Spirit Airlines', 'sha1': '199e3e264ef8550f28241ab861bae64a2dcf8750', 'drop': ['9'], 'lettering': True, 'ended': '2026-05-03'},
+    {'icao': 'NOZ', 'iata': 'DY', 'name': 'Norwegian Air Shuttle', 'sha1': 'a102bb9d0d01a431db7360d72086b73790c30c90', 'lettering': True},
+    {'icao': 'NWA', 'iata': 'NW', 'name': 'Northwest Airlines', 'sha1': 'ef24098159b73b8d6312c9ba141b5db5dfe091e0', 'keep': ['17-21'], 'lettering': True, 'ended': '2011-01-01'},
+    {'icao': 'PAA', 'iata': 'PA', 'name': 'Pan Am', 'sha1': '7ed3f3880a1ab38a38ad5c28c99539f4a62e76a8', 'ended': '1991-12-05'},
     {'icao': 'PAL', 'iata': 'PR', 'name': 'Philippine Airlines', 'sha1': '5a8606c98ff95cf541339cbc6d9b22d575399a2a', 'keep': ['18-20']},
+    {'icao': 'PGT', 'iata': 'PC', 'name': 'Pegasus Airlines', 'sha1': 'bc19d4a2985c355eb3d959b5cc0c245954da16af', 'lettering': True},
+    {'icao': 'PIA', 'iata': 'PK', 'name': 'Pakistan International Airlines', 'sha1': 'a93260b7fffc678c44aa4d291b1604b0d4c44059', 'keep': ['1', '2', '5-9'], 'dark': 'ink'},
+    {'icao': 'POE', 'iata': 'PD', 'name': 'Porter Airlines', 'sha1': 'a1e67cf2c1fbd43c3eec345bb445e8a3d8ad74fb', 'lettering': True, 'iataOnly': 'airlines.json lists Porter Airlines only under IATA PD (no ICAO code); POE is its ICAO code per Wikipedia'},
+    {'icao': 'QTR', 'iata': 'QR', 'name': 'Qatar Airways', 'sha1': '0b1b95f1d0ffa59f36d8fe9b6995898e84e5049a', 'lettering': True},
     {'icao': 'RAM', 'iata': 'AT', 'name': 'Royal Air Maroc', 'sha1': 'd5d4c5de9faca34aa6082bddf5dbb48ed90ffd83', 'region': [0, 0, 2500, 1200], 'split': True},
+    {'icao': 'RBG', 'iata': 'E5', 'name': 'Air Arabia Egypt', 'src': 'ABY.svg', 'sha1': '8e448d3b676eebe4a5a4df6bad2f71c2c6fdbced', 'lettering': True},
+    {'icao': 'RUK', 'iata': 'RK', 'name': 'Ryanair UK', 'src': 'RYR.svg', 'sha1': 'a4ccdbfe7cdba50fe59b0a3c6490fa6d39c475be', 'lettering': True},
     {'icao': 'RXI', 'iata': 'RX', 'name': 'Riyadh Air', 'sha1': '57a0c026c56ad3c75c2daaf1a72e0606a0d34d7c', 'keep': ['0']},
-    {'icao': 'SAA', 'iata': 'SA', 'name': 'South African Airways', 'sha1': 'b2cb9201bdb2026b41d014eae56f208556df5ca5', 'region': [200, 0, 495, 190]},
+    {'icao': 'RYR', 'iata': 'FR', 'name': 'Ryanair', 'sha1': 'a4ccdbfe7cdba50fe59b0a3c6490fa6d39c475be', 'lettering': True},
+    {'icao': 'SAA', 'iata': 'SA', 'name': 'South African Airways', 'sha1': 'b2cb9201bdb2026b41d014eae56f208556df5ca5', 'region': [200, 0, 495, 190], 'dark': 'plain'},
+    {'icao': 'SAB', 'iata': 'SN', 'name': 'Sabena', 'sha1': '1866987d7819a8e3c1691ea805a98d035b5645f5', 'keep': ['6', '7'], 'ended': '2001-11-07'},
+    {'icao': 'SAS', 'iata': 'SK', 'name': 'Scandinavian Airlines', 'sha1': '9143a08edc687dbdcefb7406703b96ec52b21346', 'lettering': True},
     {'icao': 'SBI', 'iata': 'S7', 'name': 'S7 Airlines', 'sha1': 'bdce398af258d04e60c1b2447959b664f798855c', 'keep': ['8', '9'], 'iataOnly': 'airlines.json lists S7 Airlines only under IATA S7 (no ICAO code); SBI is its ICAO code per Wikipedia/Wikidata'},
+    {'icao': 'SIA', 'iata': 'SQ', 'name': 'Singapore Airlines', 'sha1': '0ee331f5c78bdc6c2c303a4978138d8f5431e8c7', 'lettering': True, 'dark': 'disc'},
     {'icao': 'SNJ', 'iata': '6J', 'name': 'Solaseed Air', 'sha1': '444cce8eb9e9c3c1c47503cde0c1dd6ad44e2218', 'keep': ['1', '2']},
+    {'icao': 'SVA', 'iata': 'SV', 'name': 'Saudia', 'sha1': '3ec93d49f582cacb498478227e359c816d8ab848', 'lettering': True},
     {'icao': 'SWA', 'iata': 'WN', 'name': 'Southwest Airlines', 'sha1': '72970fa272aef1add7381e4431f5b255acff251e', 'keep': ['1-4']},
     {'icao': 'SWR', 'iata': 'LX', 'name': 'Swiss International Air Lines', 'sha1': '154b503e4e8ac0fae0aa1103fcb8cdc4233fe364', 'region': [0, 0, 47, 35]},
     {'icao': 'SXS', 'iata': 'XQ', 'name': 'Sun Express', 'sha1': '5cb53c9599669fe9571edb4583ea87fc89bdb151', 'keep': ['10-18']},
     {'icao': 'TAM', 'iata': 'JJ', 'name': 'LATAM Brasil', 'src': 'LAN.svg', 'sha1': '2d63b9c5ed294e9f9a451e57f47ab93c9d293f24', 'keep': ['5-11']},
+    {'icao': 'TAP', 'iata': 'TP', 'name': 'TAP Portugal', 'sha1': 'd09466f7763a70a3f4af4860209cc918d3307a19', 'keep': ['0-3'], 'lettering': True},
+    {'icao': 'TAX', 'iata': 'XJ', 'name': 'Thai AirAsia X', 'src': 'XAX.svg', 'sha1': 'b65d8822199f6047409cc2969d7408d8b9365276', 'lettering': True},
     {'icao': 'TFL', 'iata': 'OR', 'name': 'TUI Airlines Netherlands', 'src': 'BLX.svg', 'sha1': '6df7ed1783cd94393264f68993196c760035933a', 'keep': ['9', '10']},
-    {'icao': 'THA', 'iata': 'TG', 'name': 'Thai Airways', 'sha1': 'a1adb62bec9f483026c7fb9661feb564386a6c09', 'region': [0, 0, 110, 101]},
+    {'icao': 'THA', 'iata': 'TG', 'name': 'Thai Airways', 'sha1': 'a1adb62bec9f483026c7fb9661feb564386a6c09', 'region': [0, 0, 110, 101], 'dark': 'plain'},
     {'icao': 'THY', 'iata': 'TK', 'name': 'Turkish Airlines', 'sha1': '5d542504a0d353979cb4c1c30f892a8c91bc9835', 'keep': ['#g32']},
+    {'icao': 'TKJ', 'iata': 'VF', 'name': 'AJet', 'sha1': '251aaccf819278752c2da9d4b1f6e971a4e04387', 'keep': ['3-6']},
+    {'icao': 'TRA', 'iata': 'HV', 'name': 'Transavia', 'sha1': '522aa9cf55403a9ebfc175e3339b0fa9a1c42394', 'lettering': True},
+    {'icao': 'TRS', 'iata': 'FL', 'name': 'AirTran Airways', 'sha1': '5299ad3c64605f385f4cde8ddba24379dd65768c', 'drop': ['1'], 'ended': '2015-01-01'},
     {'icao': 'TSC', 'iata': 'TS', 'name': 'Air Transat', 'sha1': '1b4a2135a25b733dbfad6e67610fc73b766eaadd', 'keep': ['2', '3']},
+    {'icao': 'TSO', 'iata': 'UN', 'name': 'Transaero Airlines', 'sha1': 'f95da3e9950f258b92f0ca5045317a0e34158074', 'lettering': True, 'ended': '2015-10-26'},
+    {'icao': 'TVF', 'iata': 'TO', 'name': 'Transavia', 'src': 'TRA.svg', 'sha1': '522aa9cf55403a9ebfc175e3339b0fa9a1c42394', 'lettering': True},
+    {'icao': 'UAE', 'iata': 'EK', 'name': 'Emirates', 'sha1': '37b2377d8443390297a1cf0633393328f131f07f', 'region': [0, 0, 255, 133], 'split': True},
+    {'icao': 'VIR', 'iata': 'VS', 'name': 'Virgin Atlantic', 'sha1': '266934c1b22cea02df96fe93d189f32bd240ea3e', 'lettering': True},
+    {'icao': 'VLG', 'iata': 'VY', 'name': 'Vueling', 'sha1': '023cf698f6d0ba4adbce0bc9940b0c07820ca923', 'lettering': True},
     {'icao': 'VOI', 'iata': 'Y4', 'name': 'Volaris', 'sha1': '9f5eb21784420fab3aaa0096b2d4ee1deb3b6522', 'keep': ['1-17']},
+    {'icao': 'VRD', 'iata': 'VX', 'name': 'Virgin America ', 'sha1': '6b44c0c4161eaca83ee5f97a189ed38afb9c3531', 'keep': ['0'], 'ended': '2018-04-25'},
+    {'icao': 'VRG', 'iata': 'RG', 'name': 'Varig', 'sha1': 'd169a5237a2d742a00f4c255054cfc97cc88238f', 'lettering': True, 'ended': '2007-01-01'},
     {'icao': 'VSV', 'iata': 'DV', 'name': 'SCAT', 'sha1': 'e8d34e8068b52ec30900e664b4a3ef9ee4cee005', 'region': [0, 0, 140, 129], 'split': True},
     {'icao': 'VXP', 'iata': 'XP', 'name': 'Avelo Airlines', 'sha1': 'ed815adf741d09534a24b3edb5eeaac91712ec40', 'keep': ['0', '1', '3']},
+    {'icao': 'WJA', 'iata': 'WS', 'name': 'Westjet', 'sha1': 'c12af7bbd291cb67cc4c71cbf38d2942a7895dfa', 'lettering': True},
+    {'icao': 'WMT', 'iata': 'W4', 'name': 'Wizz Air', 'src': 'WZZ.svg', 'sha1': 'a7b1c2a5ea49df90b2fca8a8fce4764db6ed03a6', 'lettering': True, 'dark': 'ink'},
+    {'icao': 'WOW', 'iata': 'WW', 'name': 'WOW Air ehf', 'sha1': '1a43b570cea4624fe2879db4f9fb25726c4ab870', 'lettering': True, 'ended': '2019-03-29'},
+    {'icao': 'WUK', 'iata': 'W9', 'name': 'Wizz Air', 'src': 'WZZ.svg', 'sha1': 'a7b1c2a5ea49df90b2fca8a8fce4764db6ed03a6', 'lettering': True, 'dark': 'ink'},
+    {'icao': 'WZZ', 'iata': 'W6', 'name': 'Wizz Air', 'sha1': 'a7b1c2a5ea49df90b2fca8a8fce4764db6ed03a6', 'lettering': True, 'dark': 'ink'},
+    {'icao': 'XAX', 'iata': 'D7', 'name': 'AirAsia X', 'sha1': 'b65d8822199f6047409cc2969d7408d8b9365276', 'lettering': True},
 ]
 
 # --------------------------------------------------------------------------
@@ -957,8 +1039,14 @@ def build(cfg, debug_list=False):
             p['stroke'] = colors.get(it['stroke'], it['stroke'])
             p['strokeWidth'] = float(fmt(it['sw'] * s))
         paths.append(p)
-    out = {'icao': cfg['icao'], 'iata': cfg['iata'], 'name': cfg['name'],
-           'w': num(w), 'h': num(h), 'paths': paths}
+    out = {'icao': cfg['icao'], 'iata': cfg['iata'], 'name': cfg['name']}
+    if cfg.get('lettering'):
+        out['lettering'] = True
+    if cfg.get('dark'):
+        if cfg['dark'] not in ('plain', 'disc', 'ink'):
+            raise SystemExit('%s: dark must be plain, disc or ink' % cfg['icao'])
+        out['dark'] = cfg['dark']
+    out.update({'w': num(w), 'h': num(h), 'paths': paths})
     for p in paths:
         if 'strokeWidth' in p:
             p['strokeWidth'] = num(p['strokeWidth'])
@@ -1006,24 +1094,35 @@ def main(argv):
         return
     svg_dir = argv[argv.index('--svg-dir') + 1] if '--svg-dir' in argv else None
     # Cross-check codes and names with the app's airline list (entries without validTo are current).
-    current, iata_only = {}, set()
+    current, iata_only, ended = {}, set(), set()
     if os.path.exists(AIRLINES):
         with open(AIRLINES, encoding='utf-8') as f:
             for a in json.load(f):
                 if a.get('validTo'):
-                    continue
-                if a.get('icao'):
+                    ended.add((a.get('icao'), a.get('iata'), a.get('name'), a['validTo']))
+                elif a.get('icao'):
                     current.setdefault(a['icao'], []).append((a.get('iata'), a.get('name')))
                 else:
                     iata_only.add((a.get('iata'), a.get('name')))
     icons = []
     for cfg in sorted(CONFIG, key=lambda c: c['icao']):
-        if current and cfg.get('iataOnly'):
+        if current and cfg.get('ended'):
+            # an airline that no longer flies: its dated entry, and its codes must not be in current use
+            if (cfg['icao'], cfg['iata'], cfg['name'], cfg['ended']) not in ended:
+                print('warning: %s/%s %s ended %s is not in airlines.json' % (
+                    cfg['icao'], cfg['iata'], cfg['name'], cfg['ended']))
+            if cfg['icao'] in current:
+                print('warning: ICAO %s now belongs to %s' % (cfg['icao'], current[cfg['icao']]))
+            if any(i == cfg['iata'] for i, _ in iata_only):
+                print('warning: IATA %s is now used by an airline listed without an ICAO code' % cfg['iata'])
+        elif current and cfg.get('iataOnly'):
             # listed without an ICAO code: the app finds these icons by IATA code
             if (cfg['iata'], cfg['name']) not in iata_only:
                 print('warning: %s %s is not listed without an ICAO code in airlines.json' % (cfg['iata'], cfg['name']))
             if cfg['icao'] in current:
                 print('warning: ICAO %s belongs to %s in airlines.json' % (cfg['icao'], current[cfg['icao']]))
+            if any(c['iata'] == cfg['iata'] for c in CONFIG if c is not cfg):
+                print('warning: IATA %s is used by another icon too' % cfg['iata'])
         elif current and (cfg['iata'], cfg['name']) not in current.get(cfg['icao'], []):
             print('warning: %s/%s %s does not match airlines.json %s' % (
                 cfg['icao'], cfg['iata'], cfg['name'], current.get(cfg['icao'])))

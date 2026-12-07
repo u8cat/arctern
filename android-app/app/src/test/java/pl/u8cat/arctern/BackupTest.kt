@@ -140,16 +140,44 @@ class BackupTest {
             try {
                 val png = byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte(), 1, 2, 3)
                 file.outputStream().use {
-                    Backup.write(it, listOf(full), emptyList(), "test", icons = listOf(Backup.Icon("DLH") { png }))
+                    val vector = """{"w":1,"h":1,"paths":[{"d":"M0 0L1 1Z","fill":"#000000"}]}""".toByteArray()
+                    Backup.write(it, listOf(full), emptyList(), "test",
+                        icons = listOf(Backup.Icon("DLH") { png }, Backup.Icon("CSN", "CSN.json") { vector }))
                 }
                 Backup.open(file).use { archive ->
-                    val icon = archive.icons.single()
+                    val (icon, vectorIcon) = archive.icons
                     assertEquals("DLH", icon.key)
                     assertTrue(png.contentEquals(icon.png()))
+                    assertEquals("airline-icons/CSN.json", vectorIcon.file) // a vector icon stays JSON
                 }
             } finally {
                 file.delete()
             }
+        }
+    }
+
+    @Test
+    fun anIconPack_holdsOnlyIcons_andCountsEachAirlineOnce() {
+        val file = File.createTempFile("icons", ".zip", scratch)
+        try {
+            java.util.zip.ZipOutputStream(file.outputStream()).use { zip ->
+                fun entry(name: String, bytes: ByteArray) {
+                    zip.putNextEntry(java.util.zip.ZipEntry(name)); zip.write(bytes); zip.closeEntry()
+                }
+                entry(Backup.MANIFEST, """{"format":"arctern-airline-icons","version":1,"airlineIcons":[
+                    {"airline":"CSN","file":"airline-icons/CSN.png"},{"airline":"CZ","file":"airline-icons/CSN.png"},
+                    {"airline":"DLH","file":"airline-icons/DLH.png"}],"flights":[{"id":"x"}]}""".toByteArray())
+                entry("airline-icons/CSN.png", byteArrayOf(1, 2, 3))
+                entry("airline-icons/DLH.png", byteArrayOf(4, 5, 6))
+            }
+            Backup.open(file).use { pack ->
+                assertTrue(pack.iconsOnly)
+                assertTrue(pack.flights.isEmpty()) // a pack never brings flights, whatever its manifest says
+                assertEquals(listOf("CSN", "CZ", "DLH"), pack.icons.map { it.key })
+                assertEquals(2, pack.iconAirlines)
+            }
+        } finally {
+            file.delete()
         }
     }
 }

@@ -21,9 +21,13 @@ import java.util.zip.ZipOutputStream
  *   positions (tracks attached before the originals were kept);
  * - `airline-icons/…`: the icons the user chose for airlines, as PNG (listed in the manifest's `airlineIcons`; older
  *   versions of the app ignore them).
+ *
+ * An airline icon pack is the same kind of ZIP holding only icons: its manifest's format is [ICON_PACK_FORMAT], with
+ * `airlineIcons` and no flights. Several keys of one airline (its ICAO and IATA codes) may share one file.
  */
 object Backup {
     const val FORMAT = "arctern-backup"
+    const val ICON_PACK_FORMAT = "arctern-airline-icons"
     const val VERSION = 1
     const val MANIFEST = "arctern.json"
     const val CSV = "flights.csv"
@@ -40,8 +44,12 @@ object Backup {
     /** Largest airline icon read from a backup (they are written at 192 × 192 pixels). */
     const val MAX_ICON_BYTES = 1L shl 20
 
-    /** An icon the user chose for the airline with [key] (see AirlineIcons.key): its PNG file's bytes. */
-    class Icon(val key: String, val png: () -> ByteArray)
+    /**
+     * An icon for the airline with [key] (see AirlineIcons.key): its file's bytes, a PNG, a vector icon (JSON in the
+     * bundled icons' format) or an SVG. [file] is its path or name, whose extension tells which (one airline's keys may
+     * share a file in an icon pack).
+     */
+    class Icon(val key: String, val file: String = "", val png: () -> ByteArray)
 
     /** The file isn't a usable Arctern backup; the message says why, for the user. */
     class Invalid(message: String) : Exception(message)
@@ -72,7 +80,7 @@ object Backup {
                 kept.forEachIndexed { i, t -> put(JSONObject().put("flightId", t.flightId).put("name", t.name).put("file", paths[i])) }
             })
             .put("airlineIcons", JSONArray().apply {
-                icons.forEach { put(JSONObject().put("airline", it.key).put("file", iconPath(it.key))) }
+                icons.forEach { put(JSONObject().put("airline", it.key).put("file", iconPath(it.key, it.file))) }
             })
         ZipOutputStream(out.buffered()).use { zip ->
             fun entry(name: String, text: String) {
@@ -84,14 +92,16 @@ object Backup {
             entry(CSV, Csv.serialize(flights))
             kept.forEachIndexed { i, t -> entry(paths[i], t.text()) }
             icons.forEach {
-                zip.putNextEntry(ZipEntry(iconPath(it.key)))
+                zip.putNextEntry(ZipEntry(iconPath(it.key, it.file)))
                 zip.write(it.png())
                 zip.closeEntry()
             }
         }
     }
 
-    private fun iconPath(key: String) = "airline-icons/${safeName(key)}.png"
+    /** Where an icon goes in the ZIP: as the kind its [file] is (a vector icon as .json, an SVG as .svg), else PNG. */
+    private fun iconPath(key: String, file: String) =
+        "airline-icons/${safeName(key)}." + file.substringAfterLast('.', "").lowercase(Locale.ROOT).takeIf { it == "json" || it == "svg" }.orEmpty().ifEmpty { "png" }
 
     /** An opened backup: its flights, and its tracks to read while it is open. */
     class Archive internal constructor(
@@ -101,11 +111,16 @@ object Backup {
         /** The backup says which flights are connections (made by app 0.1.1 or later); else the importer sets them. */
         val connectionsKnown: Boolean = true,
         val icons: List<Icon> = emptyList(),
+        /** An airline icon pack: icons only, no flights. */
+        val iconsOnly: Boolean = false,
     ) : Closeable {
+        /** How many airlines the icons are for: one file each. */
+        val iconAirlines: Int get() = icons.map { it.file.ifEmpty { it.key } }.toSet().size
+
         override fun close() = zip.close()
     }
 
-    /** Opens a backup ZIP, checking it is one this version understands. */
+    /** Opens a backup ZIP or an airline icon pack, checking it is one this version understands. */
     fun open(file: File, maxEntryBytes: Long = MAX_ENTRY_BYTES): Archive {
         val zip = try {
             ZipFile(file)
@@ -113,17 +128,19 @@ object Backup {
             throw Invalid("This file isn't a readable ZIP archive.")
         }
         try {
-            val entry = zip.getEntry(MANIFEST) ?: throw Invalid("This ZIP isn't an Arctern backup.")
+            val entry = zip.getEntry(MANIFEST) ?: throw Invalid("This ZIP isn't an Arctern backup or icon pack.")
             val json = try {
                 JSONObject(read(zip, entry, maxEntryBytes))
             } catch (e: org.json.JSONException) {
                 throw Invalid("This backup is damaged: its $MANIFEST can't be read.")
             }
-            if (json.optString("format") != FORMAT) throw Invalid("This ZIP isn't an Arctern backup.")
+            val format = json.optString("format")
+            if (format != FORMAT && format != ICON_PACK_FORMAT) throw Invalid("This ZIP isn't an Arctern backup or icon pack.")
+            val iconsOnly = format == ICON_PACK_FORMAT
             val version = json.optInt("version", 0)
             if (version > VERSION) throw Invalid("This backup was made by a newer version of Arctern. Update the app to restore it.")
             if (version < 1) throw Invalid("This backup is damaged: it has no valid version.")
-            val flightsJson = json.optJSONArray("flights") ?: JSONArray()
+            val flightsJson = (if (iconsOnly) null else json.optJSONArray("flights")) ?: JSONArray()
             val flights = (0 until flightsJson.length()).map { flightFromJson(flightsJson.getJSONObject(it)) }
             val ids = flights.map { it.id }.toSet()
             val tracksJson = json.optJSONArray("tracks") ?: JSONArray()
@@ -140,10 +157,12 @@ object Backup {
             val iconsJson = json.optJSONArray("airlineIcons") ?: JSONArray()
             val icons = (0 until iconsJson.length()).mapNotNull { i ->
                 val o = iconsJson.getJSONObject(i)
-                val iconEntry = zip.getEntry(o.optString("file"))?.takeIf { !it.isDirectory } ?: return@mapNotNull null
-                Icon(o.optString("airline")) { readBytes(zip, iconEntry, MAX_ICON_BYTES) }
+                val path = o.optString("file")
+                val iconEntry = zip.getEntry(path)?.takeIf { !it.isDirectory } ?: return@mapNotNull null
+                Icon(o.optString("airline"), path) { readBytes(zip, iconEntry, MAX_ICON_BYTES) }
             }
-            return Archive(zip, flights, tracks, connectionsKnown, icons)
+            if (iconsOnly && icons.isEmpty()) throw Invalid("This icon pack has no icons.")
+            return Archive(zip, flights, tracks, connectionsKnown, icons, iconsOnly)
         } catch (e: Exception) {
             zip.close()
             throw e as? Invalid ?: Invalid("This backup is damaged: ${e.message}")

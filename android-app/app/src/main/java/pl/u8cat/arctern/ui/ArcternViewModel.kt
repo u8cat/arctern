@@ -389,14 +389,15 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
                 Backup.gpx(t.name, repo.track(t.flightId)?.points?.let(Tracks::decode).orEmpty())
             }
         }
-        val icons = AirlineIcons.files(app).map { (key, file) -> Backup.Icon(key) { file.readBytes() } }
+        val icons = AirlineIcons.files(app).map { (key, file) -> Backup.Icon(key, file.name) { file.readBytes() } }
         withContext(Dispatchers.IO) { Backup.write(out, flights, tracks, info.versionName.orEmpty(), icons = icons) }
     }
 
     /**
-     * Restores a backup. With [replace], the logbook becomes exactly the backup's flights and tracks. Otherwise its
-     * flights are added like a CSV import ([importFlights]) and each track follows its flight: onto a matching existing
-     * entry only if that has no track, and for a flight in conflict once the user decides.
+     * Restores a backup or an airline icon pack. [replace] replaces what the file holds: a backup's flights and tracks
+     * (and the airline icons, if it has some), an icon pack's icons only. Otherwise a backup's flights are added like a
+     * CSV import ([importFlights]) and each track follows its flight: onto a matching existing entry only if that has
+     * no track, and for a flight in conflict once the user decides; icons go to airlines without one of the user's.
      */
     suspend fun restoreBackup(file: File, replace: Boolean): ImportCheck.Report = viewModelScope.async {
         // Opened, read and deleted here, so leaving the screen midway doesn't close the file under the restore.
@@ -409,17 +410,20 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
 
     private suspend fun restore(archive: Backup.Archive, replace: Boolean): ImportCheck.Report {
         val ref = ensureRef()
-        restoreIcons(archive, replace)
+        val icons = restoreIcons(archive, replace)
+        // An icon pack holds only icons: even "Replace all" replaces only the icons.
+        if (archive.iconsOnly) return ImportCheck.Report(0, 0, 0, emptyList(), 0, icons = icons)
         if (replace) {
             val flights = if (archive.connectionsKnown) archive.flights else Groups.applyRule(archive.flights)
             repo.replaceAll(flights)
+            resolvePendingTimes(ref) // codes, names and times brought up to date now, not at the next start
             _importConflicts.value = emptyList()
             pendingTracks.clear()
             var restored = 0
             for (t in archive.tracks) if (restoreTrack(t.flightId, t.name, read(t), onlyIfNone = false, ref)) restored++
             val issues = withContext(Dispatchers.Default) { Connections.check(flights, ref) }
             val marked = flights.count { Connections.marker(it, issues[it.id]) != null }
-            return ImportCheck.Report(flights.size, 0, 0, emptyList(), marked, restored)
+            return ImportCheck.Report(flights.size, 0, 0, emptyList(), marked, restored, icons)
         }
         // The backup's ids may be in use already (restored before, or the flight edited since): those get new ones.
         val used = repo.getAll().map { it.id }.toSet()
@@ -437,24 +441,28 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
                 else -> if (restoreTrack(id, t.name, text, onlyIfNone = false, ref)) restored++
             }
         }
-        return report.copy(tracks = restored)
+        return report.copy(tracks = restored, icons = icons)
     }
 
     /**
-     * The backup's airline icons. With [replace] they take the place of the user's icons; otherwise they are added
-     * for airlines without an icon of the user's.
+     * The backup's (or icon pack's) airline icons. With [replace] they take the place of the user's icons, but only
+     * when it has some: replacing with a backup of flights alone keeps them. Otherwise they are added for airlines
+     * without an icon of the user's. Returns how many airlines got one (one per file).
      */
-    private suspend fun restoreIcons(archive: Backup.Archive, replace: Boolean) = withContext(Dispatchers.IO) {
+    private suspend fun restoreIcons(archive: Backup.Archive, replace: Boolean): Int = withContext(Dispatchers.IO) {
         val app = getApplication<Application>()
-        if (replace) AirlineIcons.clear(app)
+        if (replace && archive.icons.isNotEmpty()) AirlineIcons.clear(app)
+        val restored = mutableSetOf<String>()
         for (icon in archive.icons) {
             val png = try {
                 icon.png()
             } catch (e: Exception) {
                 continue // damaged or too large: the others are still restored
             }
-            AirlineIcons.restore(app, icon.key, png, overwrite = replace)
+            val ext = icon.file.substringAfterLast('.', "png")
+            if (AirlineIcons.restore(app, icon.key, png, overwrite = replace, ext = ext)) restored += icon.file.ifEmpty { icon.key }
         }
+        restored.size
     }
 
     /** A track file's text from a backup, or null when it can't be read (damaged or too large). */

@@ -106,6 +106,9 @@ dependencies {
     // JSON
     implementation("org.json:json:20240303")
 
+    // SVG drawing, for airline icons the user picks as SVG files (Apache-2.0)
+    implementation("com.caverock:androidsvg-aar:1.4")
+
     // OpenStreetMap map view (Leaflet-style for Android)
     implementation("org.osmdroid:osmdroid-android:6.1.20")
 
