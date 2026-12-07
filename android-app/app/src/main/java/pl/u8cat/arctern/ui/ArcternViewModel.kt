@@ -11,6 +11,7 @@ import pl.u8cat.arctern.data.FlightRepository
 import pl.u8cat.arctern.data.FlightTimes
 import pl.u8cat.arctern.data.FlightTrack
 import pl.u8cat.arctern.data.ReferenceData
+import pl.u8cat.arctern.util.AirlineIcons
 import pl.u8cat.arctern.util.Backup
 import pl.u8cat.arctern.util.Connections
 import pl.u8cat.arctern.util.FlightFields
@@ -103,14 +104,11 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
     private suspend fun ensureRef(): ReferenceData =
         _refData.value ?: ReferenceData.get(getApplication())
 
-    /**
-     * Adds a flight typed in by hand, connected to its neighbours by the connection rule ([Groups.onAdded]); with
-     * [connectionChosen] the user set its "Connection flight" box, which is kept.
-     */
-    fun addFlight(flight: Flight, connectionChosen: Boolean = false) {
+    /** Adds a flight typed in by hand, connected to its neighbours by the connection rule ([Groups.onAdded]). */
+    fun addFlight(flight: Flight) {
         viewModelScope.launch {
             val f = Enricher.enrich(flight, ensureRef())
-            val (added, next) = withContext(Dispatchers.Default) { Groups.onAdded(repo.getAll(), f, keepAddedFlag = connectionChosen) }
+            val (added, next) = withContext(Dispatchers.Default) { Groups.onAdded(repo.getAll(), f, keepAddedFlag = false) }
             repo.add(added)
             next?.let { repo.update(it) }
         }
@@ -265,8 +263,30 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun deleteFlight(id: String) {
-        viewModelScope.launch { repo.delete(id) }
+    fun deleteFlight(id: String) = deleteFlights(setOf(id))
+
+    /** Deletes flights; a flight that continued the trip of a deleted one starts a trip of its own. */
+    fun deleteFlights(ids: Set<String>) {
+        viewModelScope.launch {
+            val starts = Groups.afterDeleting(repo.getAll(), ids)
+            ids.forEach { repo.delete(it) }
+            if (starts.isNotEmpty()) repo.updateAll(starts)
+        }
+    }
+
+    /** Merges the trips holding [ids] into one, when [Groups.merge] allows it. */
+    fun mergeTrips(ids: Set<String>) {
+        viewModelScope.launch {
+            val (problem, changed) = Groups.merge(repo.getAll(), ids)
+            if (problem == null && changed.isNotEmpty()) repo.updateAll(changed)
+        }
+    }
+
+    /** Splits a trip before [flightId]: that flight starts a trip of its own. */
+    fun splitTrip(flightId: String) {
+        viewModelScope.launch {
+            repo.getAll().find { it.id == flightId }?.takeIf { it.grouped }?.let { repo.update(it.copy(grouped = false)) }
+        }
     }
 
     fun clearAll() {
@@ -368,7 +388,8 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
                 Backup.gpx(t.name, repo.track(t.flightId)?.points?.let(Tracks::decode).orEmpty())
             }
         }
-        withContext(Dispatchers.IO) { Backup.write(out, flights, tracks, info.versionName.orEmpty()) }
+        val icons = AirlineIcons.files(app).map { (key, file) -> Backup.Icon(key) { file.readBytes() } }
+        withContext(Dispatchers.IO) { Backup.write(out, flights, tracks, info.versionName.orEmpty(), icons = icons) }
     }
 
     /**
@@ -387,6 +408,7 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
 
     private suspend fun restore(archive: Backup.Archive, replace: Boolean): ImportCheck.Report {
         val ref = ensureRef()
+        restoreIcons(archive, replace)
         if (replace) {
             val flights = if (archive.connectionsKnown) archive.flights else Groups.applyRule(archive.flights)
             repo.replaceAll(flights)
@@ -415,6 +437,23 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
             }
         }
         return report.copy(tracks = restored)
+    }
+
+    /**
+     * The backup's airline icons. With [replace] they take the place of the user's icons; otherwise they are added
+     * for airlines without an icon of the user's.
+     */
+    private suspend fun restoreIcons(archive: Backup.Archive, replace: Boolean) = withContext(Dispatchers.IO) {
+        val app = getApplication<Application>()
+        if (replace) AirlineIcons.clear(app)
+        for (icon in archive.icons) {
+            val png = try {
+                icon.png()
+            } catch (e: Exception) {
+                continue // damaged or too large: the others are still restored
+            }
+            AirlineIcons.restore(app, icon.key, png, overwrite = replace)
+        }
     }
 
     /** A track file's text from a backup, or null when it can't be read (damaged or too large). */

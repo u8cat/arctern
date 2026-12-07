@@ -110,4 +110,47 @@ class GroupsTest {
         assertEquals(Connections.Level.ERROR, Connections.marker(home.copy(grouped = true, confirmed = true), broken["c"])) // can't be confirmed away
         assertTrue(Connections.check(listOf(first, second.copy(grouped = true)), ref).isEmpty())
     }
+
+    @Test
+    fun merging_joinsWholeTrips_thatFollowOneAnother_atTheSameAirport() {
+        // Singapore → Sydney four days after landing there: a trip of its own.
+        val onward = flight("d", "SIN", "SYD", "2025-03-06T15:00:00Z", "2025-03-06T23:00:00Z")
+        val tripOne = listOf(first, second.copy(grouped = true))
+        // Choosing one leg of a trip takes the whole trip; the later trip's first flight becomes grouped.
+        val (problem, changed) = Groups.merge(tripOne + onward, setOf("b", "d"))
+        assertEquals(null, problem)
+        assertEquals(listOf("d" to true), changed.map { it.id to it.grouped })
+        // Any gap is fine when the user merges (four days in Singapore here).
+        assertEquals(null, Groups.merge(tripOne + onward, setOf("a", "d")).first)
+    }
+
+    @Test
+    fun merging_isRefused_withTheReason() {
+        val tripOne = listOf(first, second.copy(grouped = true))
+        fun kind(flights: List<Flight>, ids: Set<String>) = Groups.merge(flights, ids).let { (p, changed) ->
+            assertTrue(changed.isEmpty())
+            p?.kind
+        }
+        assertEquals(Groups.MergeProblem.Kind.ONE_TRIP, kind(tripOne, setOf("a", "b")))
+        assertEquals(Groups.MergeProblem.Kind.ONE_TRIP, kind(tripOne + home, setOf("c")))
+        val cancelled = home.copy(cancelled = true)
+        assertEquals(Groups.MergeProblem.Kind.CANCELLED, kind(tripOne + cancelled, setOf("a", "c")))
+        // "home" comes between the first trip and a later flight from London.
+        val later = flight("e", "LHR", "DUB", "2025-03-10T09:00:00Z", "2025-03-10T10:20:00Z")
+        val between = Groups.merge(tripOne + home + later, setOf("a", "e")).first!!
+        assertEquals(Groups.MergeProblem.Kind.BETWEEN to "c", between.kind to between.flight?.id)
+        // The first trip lands in Singapore; a flight leaving London can't continue it.
+        val airport = Groups.merge(tripOne + later, setOf("b", "e")).first!!
+        assertEquals(listOf("AIRPORT", "b", "e"), listOf(airport.kind.name, airport.flight?.id, airport.next?.id))
+    }
+
+    @Test
+    fun deletingAFlight_letsTheFlightGroupedToItStartATrip() {
+        val third = flight("t", "SIN", "SYD", "2025-03-02T06:00:00Z", "2025-03-02T14:00:00Z").copy(grouped = true)
+        val trip = listOf(first, second.copy(grouped = true), third)
+        assertEquals(listOf("t"), Groups.afterDeleting(trip, setOf("b")).map { it.id })
+        assertEquals(listOf("b"), Groups.afterDeleting(trip, setOf("a")).map { it.id })
+        assertEquals(emptyList<String>(), Groups.afterDeleting(trip, setOf("a", "b", "t")).map { it.id })
+        assertTrue(Groups.afterDeleting(trip, setOf("a")).all { !it.grouped })
+    }
 }

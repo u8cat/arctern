@@ -29,6 +29,17 @@ object Format {
 
     fun date(millis: Long): String = dateFormatter().format(Instant.ofEpochMilli(millis).atOffset(ZoneOffset.UTC))
 
+    @Volatile
+    private var weekdayFmt: Pair<Locale, DateTimeFormatter>? = null
+
+    /** A date with its weekday: "Fri, Mar 14, 2025". */
+    fun dateWithWeekday(millis: Long): String {
+        val locale = Locale.getDefault()
+        val fmt = weekdayFmt?.takeIf { it.first == locale }?.second
+            ?: DateTimeFormatter.ofPattern("EEE, MMM d, yyyy", locale).also { weekdayFmt = locale to it }
+        return fmt.format(Instant.ofEpochMilli(millis).atOffset(ZoneOffset.UTC))
+    }
+
     fun iso(millis: Long): String = isoFmt.format(Date(millis))
 
     fun parseIso(dateStr: String): Long? = try {
@@ -118,12 +129,15 @@ object Format {
         return time(c.hour, c.minute) + shift
     }
 
-    /** UTC clocks say so; local ones only when the user asked for UTC. */
+    /**
+     * A time in the zone the user chose is shown bare. One that can't be: in local mode a UTC time ("09:55 UTC"), in
+     * UTC mode a local one ("10:55 local"), when the airport's UTC offset is unknown.
+     */
     private fun clockShort(c: FlightTimes.Clock?): String = when {
         c == null -> "—"
+        c.utc == (Units.time == TimeMode.UTC) -> clock(c)
         c.utc -> clock(c) + " UTC"
-        Units.time == TimeMode.UTC -> clock(c) + " local" // the airport's offset is unknown
-        else -> clock(c)
+        else -> clock(c) + " local"
     }
 
     /** With the zone: "10:55 · UTC+01:00", "07:15+1 · UTC", "10:55 · local, UTC offset unknown". */

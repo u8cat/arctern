@@ -6,6 +6,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -92,7 +96,41 @@ fun isAppInDarkTheme(): Boolean = when (Appearance.mode) {
     ThemeMode.DARK -> true
 }
 
+/**
+ * Colours for how a flight went, beside the Material roles: [late] and [early] times, and the pills that say so
+ * ([lateContainer] with [onLateContainer], [earlyContainer] with [onEarlyContainer]).
+ */
+@Immutable
+data class StatusColors(
+    val late: Color,
+    val early: Color,
+    val lateContainer: Color,
+    val onLateContainer: Color,
+    val earlyContainer: Color,
+    val onEarlyContainer: Color,
+)
+
+private val LightStatus = StatusColors(
+    late = Color(0xFFDC2626), early = Color(0xFF15803D),
+    lateContainer = Color(0xFFFEF3C7), onLateContainer = Color(0xFF92400E),
+    earlyContainer = Color(0xFFDCFCE7), onEarlyContainer = Color(0xFF166534),
+)
+
+private val DarkStatus = StatusColors(
+    late = Color(0xFFF87171), early = Color(0xFF4ADE80),
+    lateContainer = Color(0xFF422006), onLateContainer = Color(0xFFFCD34D),
+    earlyContainer = Color(0xFF052E16), onEarlyContainer = Color(0xFF86EFAC),
+)
+
+private val LocalStatusColors = staticCompositionLocalOf { LightStatus }
+
+/** The theme's [StatusColors]. */
+val statusColors: StatusColors
+    @Composable @ReadOnlyComposable get() = LocalStatusColors.current
+
 @Composable
 fun ArcternTheme(dark: Boolean = isAppInDarkTheme(), content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = if (dark) Dark else Light, content = content)
+    CompositionLocalProvider(LocalStatusColors provides if (dark) DarkStatus else LightStatus) {
+        MaterialTheme(colorScheme = if (dark) Dark else Light, content = content)
+    }
 }

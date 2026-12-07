@@ -97,6 +97,51 @@ object Groups {
         return order.mapIndexed { i, f -> f.id to order.getOrNull(i - 1) }.toMap()
     }
 
+    /** Why some flights can't be merged into one trip ([flight]/[next]: the flights it is about). */
+    data class MergeProblem(val kind: Kind, val flight: Flight? = null, val next: Flight? = null) {
+        enum class Kind {
+            /** The flights are all in one trip already (or only one flight was chosen). */
+            ONE_TRIP,
+            /** [flight] is cancelled: not part of any trip. */
+            CANCELLED,
+            /** [flight] starts a trip that comes between the chosen ones. */
+            BETWEEN,
+            /** [flight] lands somewhere other than where [next] leaves from. */
+            AIRPORT,
+        }
+    }
+
+    /**
+     * Merging the trips that hold the flights [ids] (a whole trip joins when any of its flights is chosen): the
+     * problem, or the flights whose flag changes — each later trip's first flight, now grouped. The trips must follow
+     * one another, each leaving from the airport the one before landed at; the gap between them may be any length.
+     */
+    fun merge(logbook: List<Flight>, ids: Set<String>): Pair<MergeProblem?, List<Flight>> {
+        logbook.firstOrNull { it.id in ids && it.cancelled }?.let { return MergeProblem(MergeProblem.Kind.CANCELLED, it) to emptyList() }
+        val all = trips(logbook)
+        val chosen = all.indices.filter { i -> all[i].any { it.id in ids } }
+        if (chosen.size < 2) return MergeProblem(MergeProblem.Kind.ONE_TRIP) to emptyList()
+        for ((a, b) in chosen.zipWithNext()) {
+            if (b != a + 1) return MergeProblem(MergeProblem.Kind.BETWEEN, all[a + 1].first()) to emptyList()
+            val prev = all[a].last()
+            val next = all[b].first()
+            if (!FlightMerge.sameAirport(prev.arrivalIata, prev.arrivalIcao, next.departureIata, next.departureIcao)) {
+                return MergeProblem(MergeProblem.Kind.AIRPORT, prev, next) to emptyList()
+            }
+        }
+        return null to chosen.drop(1).map { all[it].first().copy(grouped = true) }
+    }
+
+    /**
+     * The flights that start a trip of their own once [ids] are deleted: those grouped to a deleted flight. Otherwise
+     * they would join the flight before the deleted one.
+     */
+    fun afterDeleting(logbook: List<Flight>, ids: Set<String>): List<Flight> {
+        val order = ordered(logbook, ::leg)
+        return order.filterIndexed { i, f -> f.id !in ids && f.grouped && order.getOrNull(i - 1)?.id in ids }
+            .map { it.copy(grouped = false) }
+    }
+
     /**
      * The trips in [flights]: each a list of flights in time order, the first not grouped and the rest grouped to the
      * one before. Cancelled flights are left out.

@@ -18,7 +18,9 @@ import java.util.zip.ZipOutputStream
  * - `arctern.json`: every flight exactly as stored (all fields, times as epoch millis), and the list of tracks;
  * - `flights.csv`: the same flights in Arctern's CSV format, for spreadsheets and other apps (not read back);
  * - `tracks/…`: each attached track file, the original GPX/KML when Arctern kept it, else a GPX of the stored
- *   positions (tracks attached before the originals were kept).
+ *   positions (tracks attached before the originals were kept);
+ * - `airline-icons/…`: the icons the user chose for airlines, as PNG (listed in the manifest's `airlineIcons`; older
+ *   versions of the app ignore them).
  */
 object Backup {
     const val FORMAT = "arctern-backup"
@@ -35,6 +37,12 @@ object Backup {
      */
     class Track(val flightId: String, val name: String, val fileName: String = name, val text: suspend () -> String)
 
+    /** Largest airline icon read from a backup (they are written at 192 × 192 pixels). */
+    const val MAX_ICON_BYTES = 1L shl 20
+
+    /** An icon the user chose for the airline with [key] (see AirlineIcons.key): its PNG file's bytes. */
+    class Icon(val key: String, val png: () -> ByteArray)
+
     /** The file isn't a usable Arctern backup; the message says why, for the user. */
     class Invalid(message: String) : Exception(message)
 
@@ -43,7 +51,14 @@ object Backup {
         head.size >= 4 && head[0] == 'P'.code.toByte() && head[1] == 'K'.code.toByte() && head[2] == 3.toByte() && head[3] == 4.toByte()
 
     /** Writes the backup to [out] (and closes it). Tracks of flights not in [flights] are left out. */
-    suspend fun write(out: OutputStream, flights: List<Flight>, tracks: List<Track>, appVersion: String, now: Long = System.currentTimeMillis()) {
+    suspend fun write(
+        out: OutputStream,
+        flights: List<Flight>,
+        tracks: List<Track>,
+        appVersion: String,
+        now: Long = System.currentTimeMillis(),
+        icons: List<Icon> = emptyList(),
+    ) {
         val ids = flights.map { it.id }.toSet()
         val kept = tracks.filter { it.flightId in ids }
         val paths = kept.mapIndexed { i, t -> "tracks/${i + 1}-${safeName(t.fileName)}" }
@@ -56,6 +71,9 @@ object Backup {
             .put("tracks", JSONArray().apply {
                 kept.forEachIndexed { i, t -> put(JSONObject().put("flightId", t.flightId).put("name", t.name).put("file", paths[i])) }
             })
+            .put("airlineIcons", JSONArray().apply {
+                icons.forEach { put(JSONObject().put("airline", it.key).put("file", iconPath(it.key))) }
+            })
         ZipOutputStream(out.buffered()).use { zip ->
             fun entry(name: String, text: String) {
                 zip.putNextEntry(ZipEntry(name))
@@ -65,8 +83,15 @@ object Backup {
             entry(MANIFEST, manifest.toString(1))
             entry(CSV, Csv.serialize(flights))
             kept.forEachIndexed { i, t -> entry(paths[i], t.text()) }
+            icons.forEach {
+                zip.putNextEntry(ZipEntry(iconPath(it.key)))
+                zip.write(it.png())
+                zip.closeEntry()
+            }
         }
     }
+
+    private fun iconPath(key: String) = "airline-icons/${safeName(key)}.png"
 
     /** An opened backup: its flights, and its tracks to read while it is open. */
     class Archive internal constructor(
@@ -75,6 +100,7 @@ object Backup {
         val tracks: List<Track>,
         /** The backup says which flights are connections (made by app 0.1.1 or later); else the importer sets them. */
         val connectionsKnown: Boolean = true,
+        val icons: List<Icon> = emptyList(),
     ) : Closeable {
         override fun close() = zip.close()
     }
@@ -111,7 +137,13 @@ object Backup {
                 Track(flightId, name, path.substringAfterLast('/')) { read(zip, trackEntry, maxEntryBytes) }
             }
             val connectionsKnown = (0 until flightsJson.length()).all { flightsJson.getJSONObject(it).has("grouped") }
-            return Archive(zip, flights, tracks, connectionsKnown)
+            val iconsJson = json.optJSONArray("airlineIcons") ?: JSONArray()
+            val icons = (0 until iconsJson.length()).mapNotNull { i ->
+                val o = iconsJson.getJSONObject(i)
+                val iconEntry = zip.getEntry(o.optString("file"))?.takeIf { !it.isDirectory } ?: return@mapNotNull null
+                Icon(o.optString("airline")) { readBytes(zip, iconEntry, MAX_ICON_BYTES) }
+            }
+            return Archive(zip, flights, tracks, connectionsKnown, icons)
         } catch (e: Exception) {
             zip.close()
             throw e as? Invalid ?: Invalid("This backup is damaged: ${e.message}")
@@ -119,7 +151,10 @@ object Backup {
     }
 
     /** An entry's text, refusing more than [max] bytes whatever the archive claims. */
-    private fun read(zip: ZipFile, entry: ZipEntry, max: Long): String =
+    private fun read(zip: ZipFile, entry: ZipEntry, max: Long): String = readBytes(zip, entry, max).toString(Charsets.UTF_8)
+
+    /** An entry's bytes, refusing more than [max] whatever the archive claims. */
+    private fun readBytes(zip: ZipFile, entry: ZipEntry, max: Long): ByteArray =
         zip.getInputStream(entry).use { input ->
             val out = ByteArrayOutputStream()
             val buffer = ByteArray(64 * 1024)
@@ -131,7 +166,7 @@ object Backup {
                 if (total > max) throw Invalid("A file in this backup is too large: ${entry.name}")
                 out.write(buffer, 0, n)
             }
-            out.toString("UTF-8")
+            out.toByteArray()
         }
 
     /** A file name safe on any system: no folders, no characters Windows refuses. */

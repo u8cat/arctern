@@ -89,7 +89,7 @@ class UtcTimesTest {
         Units.time = TimeMode.UTC
         assertEquals("20:00 · UTC", Format.departureDetail(f))
         assertEquals("07:00+1 · UTC", Format.arrivalDetail(f))
-        assertEquals("20:00 UTC", Format.departureShort(f))
+        assertEquals("20:00", Format.departureShort(f)) // in UTC mode, UTC times need no label
     }
 
     @Test
@@ -154,7 +154,7 @@ class UtcTimesTest {
         assertEquals("00:30", Format.departureShort(f))
         Units.time = TimeMode.UTC
         assertEquals(listOf(2026), Stats.years(listOf(f)))
-        assertEquals("15:30\u22121 UTC", Format.departureShort(f))
+        assertEquals("15:30\u22121", Format.departureShort(f))
     }
 
     @Test

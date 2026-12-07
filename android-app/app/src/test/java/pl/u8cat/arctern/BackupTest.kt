@@ -132,4 +132,24 @@ class BackupTest {
             }
         }
     }
+
+    @Test
+    fun theUsersAirlineIcons_areInTheBackup() {
+        runBlocking {
+            val file = File.createTempFile("icons", ".zip", scratch)
+            try {
+                val png = byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte(), 1, 2, 3)
+                file.outputStream().use {
+                    Backup.write(it, listOf(full), emptyList(), "test", icons = listOf(Backup.Icon("DLH") { png }))
+                }
+                Backup.open(file).use { archive ->
+                    val icon = archive.icons.single()
+                    assertEquals("DLH", icon.key)
+                    assertTrue(png.contentEquals(icon.png()))
+                }
+            } finally {
+                file.delete()
+            }
+        }
+    }
 }

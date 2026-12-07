@@ -6,7 +6,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,7 +24,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material.icons.Icons
@@ -70,8 +68,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.IntrinsicSize
 import pl.u8cat.arctern.R
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.Dp
@@ -94,12 +90,11 @@ import pl.u8cat.arctern.ui.ArcternViewModel
 import pl.u8cat.arctern.ui.PanelCard
 import pl.u8cat.arctern.ui.ScreenTopBar
 import pl.u8cat.arctern.ui.SectionHeader
-import pl.u8cat.arctern.ui.TagChip
 import pl.u8cat.arctern.ui.YearChip
+import pl.u8cat.arctern.util.AirlineIcons
 import pl.u8cat.arctern.util.Connections
+import pl.u8cat.arctern.util.Groups
 import pl.u8cat.arctern.util.Format
-import pl.u8cat.arctern.util.Stats
-import pl.u8cat.arctern.util.Units
 
 private val sortOptions = listOf(
     "date" to "Date",
@@ -112,16 +107,14 @@ private val sortOptions = listOf(
 /** The year selector's "Upcoming" choice (0 = all years). */
 private const val UPCOMING = -1
 
-private fun sortedAndFiltered(flights: List<Flight>, sortKey: String, selectedYear: Int): List<Flight> {
-    val filtered = if (selectedYear == 0) flights
-    else flights.filter { Format.year(it.flightDate) == selectedYear }
-    return when (sortKey) {
-        "aircraft" -> filtered.sortedBy { it.aircraftName.ifEmpty { it.aircraftType }.lowercase() }
-        "airline" -> filtered.sortedBy { it.airlineName.ifEmpty { it.airlineIata }.lowercase() }
-        "distance" -> filtered.sortedByDescending { it.distance }
-        "duration" -> filtered.sortedByDescending { it.durationMinutes }
-        else -> filtered.sortedByDescending { it.flightDate }
-    }
+/** The trips (cards) in the chosen order; by date, the latest first, or the soonest first for flights to come. */
+private fun sortTrips(trips: List<List<Flight>>, sortKey: String, soonestFirst: Boolean): List<List<Flight>> = when (sortKey) {
+    "aircraft" -> trips.sortedBy { it.first().aircraftName.ifEmpty { it.first().aircraftType }.lowercase() }
+    "airline" -> trips.sortedBy { it.first().airlineName.ifEmpty { it.first().airlineIata }.lowercase() }
+    "distance" -> trips.sortedByDescending { t -> t.sumOf { it.distance } }
+    "duration" -> trips.sortedByDescending { tripMinutes(it) ?: 0 }
+    else -> if (soonestFirst) trips.sortedBy { FlightTimes.departureOrDate(it.first()) }
+    else trips.sortedByDescending { FlightTimes.departureOrDate(it.first()) }
 }
 
 private fun matchesQuery(f: Flight, query: String): Boolean {
@@ -137,125 +130,6 @@ private fun matchesQuery(f: Flight, query: String): Boolean {
         f.flightNumber,
         f.seatNumber,
     )
-}
-
-private data class FlightRowModel(
-    val flight: Flight,
-    val marker: Connections.Level?, // error, ⚠️ or none (see Connections.marker)
-    val status: String, // "Cancelled", "Diverted to XXX" or ""
-    val depCode: String,
-    val arrCode: String,
-    val dateStr: String,
-    val subtitle: String,
-    val aircraft: String,
-    val registration: String,
-    val timeStr: String,
-    val distanceStr: String,
-    val durationStr: String,
-)
-
-private fun buildFlightRowModel(f: Flight, issues: List<Connections.Issue>?): FlightRowModel {
-    val aircraft = f.aircraftName.ifEmpty { f.aircraftType }
-    val subtitle = buildString {
-        if (f.airlineName.isNotEmpty() || f.airlineIata.isNotEmpty()) {
-            append("· ").append(f.airlineName.ifEmpty { f.airlineIata })
-            if (f.flightNumber.isNotEmpty()) append(" ").append(f.flightNumber)
-        }
-    }
-    return FlightRowModel(
-        flight = f,
-        marker = Connections.marker(f, issues),
-        status = statusText(f),
-        depCode = Format.code(f.departureIata, f.departureIcao),
-        arrCode = Format.code(f.arrivalIata, f.arrivalIcao),
-        dateStr = Format.date(f.flightDate),
-        subtitle = subtitle,
-        aircraft = aircraft,
-        registration = f.registration,
-        timeStr = Format.departureShort(f),
-        distanceStr = Format.distance(f.distance),
-        durationStr = Format.flightDuration(f),
-    )
-}
-
-@Composable
-private fun FlightRow(model: FlightRowModel, onClick: () -> Unit, onDelete: () -> Unit) {
-    PanelCard(
-        onClick = onClick,
-        contentPadding = PaddingValues(0.dp),
-    ) {
-        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-            Box(
-                Modifier
-                    .width(4.dp)
-                    .fillMaxHeight()
-                    .background(
-                        MaterialTheme.colorScheme.primary,
-                        shape = RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp),
-                    )
-            )
-            Column(Modifier.weight(1f).padding(horizontal = 14.dp, vertical = 12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        model.depCode,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    Text("  →  ", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        model.arrCode,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.tertiary,
-                    )
-                    model.marker?.let {
-                        Spacer(Modifier.width(8.dp))
-                        IssueMarker(it)
-                    }
-                    Spacer(Modifier.weight(1f))
-                    IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Default.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        model.dateStr,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (model.subtitle.isNotEmpty()) {
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            model.subtitle,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                if (model.status.isNotEmpty() || model.aircraft.isNotEmpty() || model.registration.isNotEmpty()) {
-                    Spacer(Modifier.height(6.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (model.status.isNotEmpty()) {
-                            TagChip(model.status, MaterialTheme.colorScheme.error)
-                        }
-                        if (model.aircraft.isNotEmpty()) {
-                            TagChip(model.aircraft, MaterialTheme.colorScheme.tertiary)
-                        }
-                        if (model.registration.isNotEmpty()) {
-                            TagChip(model.registration, MaterialTheme.colorScheme.secondary)
-                        }
-                    }
-                }
-                Spacer(Modifier.height(4.dp))
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(model.timeStr, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(model.distanceStr, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(model.durationStr, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        }
-    }
 }
 
 @Composable
@@ -284,6 +158,8 @@ internal fun FlightDetailScreen(
     onRemoveTrack: (() -> Unit)? = null,
     milestones: List<String> = emptyList(),
 ) {
+    var iconSheet by remember { mutableStateOf(false) }
+    if (iconSheet) AirlineIconSheet(flight, onDismiss = { iconSheet = false })
     Scaffold(
         topBar = {
             ScreenTopBar(
@@ -424,7 +300,7 @@ internal fun FlightDetailScreen(
                     Spacer(Modifier.height(2.dp))
                     DetailRow("Status", statusText(flight))
                     if (flight.grouped) DetailRow("Trip", "Connection flight: continues the trip of the flight before it")
-                    DetailRow("Airline", flight.airlineName.ifEmpty { flight.airlineIata })
+                    AirlineDetailRow(flight, onClick = if (AirlineIcons.key(flight) != null) ({ iconSheet = true }) else null)
                     DetailRow("Flight No.", flight.flightNumber)
                     DetailRow(
                         "Operated by",
@@ -500,19 +376,29 @@ fun FlightsScreen(vm: ArcternViewModel = viewModel()) {
     var query by remember { mutableStateOf("") }
     var searchVisible by remember { mutableStateOf(true) }
     var searchFocused by remember { mutableStateOf(false) }
+    var selected by remember { mutableStateOf(emptySet<String>()) } // flights picked by a long press
+    var splitAt by remember { mutableStateOf<Flight?>(null) } // asked: split its trip before this flight?
+    var mergeProblem by remember { mutableStateOf<Groups.MergeProblem?>(null) }
+    var confirmDelete by remember { mutableStateOf(false) }
 
     val now by vm.now.collectAsStateWithLifecycle()
     val milestones by vm.milestones.collectAsStateWithLifecycle()
-    // "All" and the years list the flights that have left; "Upcoming" the others, soonest first when sorted by date.
-    val (upcomingAll, pastAll) = remember(flights, now) { flights.partition { !FlightTimes.departedBy(it, now) } }
-    val years = remember(pastAll) { Stats.years(pastAll) }
-    if (selectedYear == UPCOMING && upcomingAll.isEmpty()) selectedYear = 0
-    val display = remember(pastAll, upcomingAll, sortKey, selectedYear, query) {
-        val shown = if (selectedYear == UPCOMING) sortedAndFiltered(upcomingAll, sortKey, 0).let { if (sortKey == "date") it.reversed() else it }
-        else sortedAndFiltered(pastAll, sortKey, selectedYear)
-        shown.filter { matchesQuery(it, query) }
+    // One card per trip. "All" and the years list the trips that are over; "Upcoming" those with a flight still to
+    // leave, soonest first when sorted by date. A trip counts in the year of its first flight; a search finds a trip
+    // by any of its flights.
+    val trips = remember(flights) { listTrips(flights) }
+    val (upcomingTrips, pastTrips) = remember(trips, now) { trips.partition { !FlightTimes.departedBy(it.last(), now) } }
+    val years = remember(pastTrips) { pastTrips.map { Format.year(it.first().flightDate) }.toSet().sortedDescending() }
+    if (selectedYear == UPCOMING && upcomingTrips.isEmpty()) selectedYear = 0
+    val display = remember(pastTrips, upcomingTrips, sortKey, selectedYear, query) {
+        val shown = when (selectedYear) {
+            UPCOMING -> sortTrips(upcomingTrips, sortKey, soonestFirst = true)
+            0 -> sortTrips(pastTrips, sortKey, soonestFirst = false)
+            else -> sortTrips(pastTrips.filter { Format.year(it.first().flightDate) == selectedYear }, sortKey, soonestFirst = false)
+        }
+        shown.filter { trip -> trip.any { matchesQuery(it, query) } }
     }
-    val displayModels = remember(display, issues, Units.distance, Units.time) { display.map { buildFlightRowModel(it, issues[it.id]) } }
+    val selection = remember(selected, flights) { flights.mapTo(HashSet()) { it.id }.let { ids -> selected.filter { it in ids }.toSet() } }
     val listState = rememberLazyListState()
     val searchScrollThreshold = with(LocalDensity.current) { 12.dp.toPx() }
     val keepSearchVisible = searchFocused || query.isNotEmpty()
@@ -557,6 +443,8 @@ fun FlightsScreen(vm: ArcternViewModel = viewModel()) {
         if (keepSearchVisible) searchVisible = true
     }
 
+    BackHandler(enabled = selection.isNotEmpty() && !showForm && detail == null) { selected = emptySet() }
+
     // System back gesture behaves like the in-app back arrow.
     BackHandler(enabled = showForm || detail != null) {
         if (showForm) {
@@ -572,8 +460,8 @@ fun FlightsScreen(vm: ArcternViewModel = viewModel()) {
             ref = ref,
             editing = editing,
             hasWarnings = issues[editing?.id].orEmpty().any { it.level == Connections.Level.WARNING },
-            onSave = { f, connectionChosen ->
-                if (editing == null) vm.addFlight(f, connectionChosen) else vm.updateFlight(f)
+            onSave = { f ->
+                if (editing == null) vm.addFlight(f) else vm.updateFlight(f)
                 showForm = false
                 editing = null
                 detail = null
@@ -674,10 +562,35 @@ fun FlightsScreen(vm: ArcternViewModel = viewModel()) {
     }
 
     Scaffold(
-        topBar = { ScreenTopBar(title = "My Flights") },
+        topBar = {
+            if (selection.isEmpty()) {
+                ScreenTopBar(title = "My Flights")
+            } else {
+                ScreenTopBar(
+                    title = "${selection.size} selected",
+                    navigationIcon = {
+                        IconButton(onClick = { selected = emptySet() }) { Icon(Icons.Default.Close, contentDescription = "Clear selection") }
+                    },
+                    actions = {
+                        TextButton(onClick = {
+                            val problem = Groups.merge(flights, selection).first
+                            if (problem == null) {
+                                vm.mergeTrips(selection)
+                                selected = emptySet()
+                            } else {
+                                mergeProblem = problem
+                            }
+                        }) { Text("Merge trips") }
+                        IconButton(onClick = { confirmDelete = true }) {
+                            Icon(Icons.Default.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.error)
+                        }
+                    },
+                )
+            }
+        },
         contentWindowInsets = WindowInsets(0),
         floatingActionButton = {
-            FloatingActionButton(onClick = {
+            if (selection.isEmpty()) FloatingActionButton(onClick = {
                 editing = null
                 detail = null
                 showForm = true
@@ -745,11 +658,11 @@ fun FlightsScreen(vm: ArcternViewModel = viewModel()) {
                             }
                         }
                     }
-                    if (years.isNotEmpty() || upcomingAll.isNotEmpty()) {
+                    if (years.isNotEmpty() || upcomingTrips.isNotEmpty()) {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items((if (upcomingAll.isEmpty()) emptyList() else listOf(UPCOMING)) + listOf(0) + years) { y ->
+                            items((if (upcomingTrips.isEmpty()) emptyList() else listOf(UPCOMING)) + listOf(0) + years) { y ->
                                 val label = when (y) {
-                                    UPCOMING -> "Upcoming (${upcomingAll.size})"
+                                    UPCOMING -> "Upcoming (${upcomingTrips.sumOf { it.size }})"
                                     0 -> "All"
                                     else -> "$y"
                                 }
@@ -762,7 +675,7 @@ fun FlightsScreen(vm: ArcternViewModel = viewModel()) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline)
 
                 Text(
-                    "${display.size} of ${flights.size} flights",
+                    "${display.sumOf { it.size }} of ${flights.size} flights",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
@@ -785,16 +698,80 @@ fun FlightsScreen(vm: ArcternViewModel = viewModel()) {
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 90.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        items(displayModels, key = { it.flight.id }, contentType = { "flight" }) { model ->
-                            FlightRow(
-                                model = model,
-                                onClick = { detail = model.flight },
-                                onDelete = { vm.deleteFlight(model.flight.id) },
+                        items(display, key = { it.first().id }, contentType = { "trip" }) { trip ->
+                            TripCard(
+                                trip = trip,
+                                issues = issues,
+                                now = now,
+                                taxi = ref?.taxiTimes,
+                                selected = selection,
+                                onClick = { f -> if (selection.isEmpty()) detail = f else selected = selection.toggled(f.id) },
+                                onLongClick = { f -> selected = selection.toggled(f.id) },
+                                onSplit = { f -> if (selection.isEmpty()) splitAt = f },
                             )
                         }
                     }
                 }
             }
+        }
+    }
+
+    splitAt?.let { f ->
+        val code = Format.code(f.departureIata, f.departureIcao)
+        AlertDialog(
+            onDismissRequest = { splitAt = null },
+            title = { Text("Split the trip at $code?") },
+            text = { Text("The flights before and after $code become separate trips. To join trips, touch and hold a flight in each and choose Merge trips.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.splitTrip(f.id)
+                    splitAt = null
+                }) { Text("Split") }
+            },
+            dismissButton = { TextButton(onClick = { splitAt = null }) { Text("Cancel") } },
+        )
+    }
+    mergeProblem?.let { p ->
+        AlertDialog(
+            onDismissRequest = { mergeProblem = null },
+            title = { Text("Can't merge these trips") },
+            text = { Text(mergeProblemText(p, selection.size)) },
+            confirmButton = { TextButton(onClick = { mergeProblem = null }) { Text("OK") } },
+        )
+    }
+    if (confirmDelete) {
+        val n = selection.size
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text(if (n == 1) "Delete this flight?" else "Delete $n flights?") },
+            text = { Text("${if (n == 1) "It is" else "They are"} removed from your logbook, with any track attached.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.deleteFlights(selection)
+                    selected = emptySet()
+                    confirmDelete = false
+                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+private fun Set<String>.toggled(id: String): Set<String> = if (id in this) this - id else this + id
+
+/** Why the selected trips can't be merged, for the user. */
+private fun mergeProblemText(p: Groups.MergeProblem, selectedCount: Int): String {
+    val flight = p.flight?.let(::flightLabel).orEmpty()
+    return when (p.kind) {
+        Groups.MergeProblem.Kind.ONE_TRIP ->
+            if (selectedCount < 2) "Select a flight in each of the trips to merge." else "These flights are one trip already."
+        Groups.MergeProblem.Kind.CANCELLED -> "$flight was cancelled, so it isn't part of a trip."
+        Groups.MergeProblem.Kind.BETWEEN -> "Another trip comes between them: $flight. Select it too, or trips that follow one another."
+        Groups.MergeProblem.Kind.AIRPORT -> {
+            val prev = p.flight!!
+            val next = p.next!!
+            "$flight lands at ${Format.code(prev.arrivalIata, prev.arrivalIcao)}, but ${flightLabel(next)} leaves from " +
+                "${Format.code(next.departureIata, next.departureIcao)}. A trip's flights connect at the same airport."
         }
     }
 }

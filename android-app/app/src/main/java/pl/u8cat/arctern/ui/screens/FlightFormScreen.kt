@@ -239,7 +239,7 @@ private fun utcDateMillis(y: Int, m: Int, d: Int): Long =
 fun FlightFormScreen(
     ref: ReferenceData?,
     editing: Flight?,
-    onSave: (flight: Flight, connectionChosen: Boolean) -> Unit, // connectionChosen: the user changed "Connection flight"
+    onSave: (flight: Flight) -> Unit,
     onCancel: () -> Unit,
     hasWarnings: Boolean = false, // the flight shows ⚠️, which the user may confirm away
 ) {
@@ -284,8 +284,8 @@ fun FlightFormScreen(
     var priceCurrency by remember { mutableStateOf(editing?.priceCurrency ?: "") }
     var purchaseDate by remember { mutableStateOf(editing?.purchaseDate) }
     var cancelled by remember { mutableStateOf(editing?.cancelled ?: false) }
-    var grouped by remember { mutableStateOf(editing?.grouped ?: false) }
-    var groupedTouched by remember { mutableStateOf(false) }
+    // Continues the trip of the flight before it; split and merged in My Flights, set by the rule for a new flight.
+    val grouped = editing?.grouped ?: false
     var estimated by remember { mutableStateOf(editing?.scheduledEstimated ?: false) }
     // Each time's date as picked (UTC-midnight millis of the date in the zone the times are typed in), in
     // FlightTimes.Kind order, or null: automatic, following the flight date and the other times (FlightTimes.formDates).
@@ -425,7 +425,7 @@ fun FlightFormScreen(
             scheduledEstimated = estimated,
             grouped = grouped,
         )
-        onSave(flight, groupedTouched)
+        onSave(flight)
     }
 
     Scaffold(
@@ -537,13 +537,15 @@ fun FlightFormScreen(
                 SmallField("Runway", arrRunway, { arrRunway = it }, Modifier.weight(1f))
             }
             SmallField("Baggage belt", baggageBelt, { baggageBelt = it }, Modifier.fillMaxWidth())
-            // A connection flight continues the trip of the flight before it, whose price and booking reference
-            // cover the whole trip; values it already has are kept (and marked ⚠️).
-            CheckRow(
-                "Connection flight", grouped, { grouped = it; groupedTouched = true },
-                info = "Part of the same trip as the flight before it. The trip's booking reference and price go on its first flight." +
-                    if (editing == null) " For a new flight this is ticked automatically if it connects, unless you change it." else "",
-            )
+            // A connection flight's trip has its price and booking reference on its first flight; values it already
+            // has are kept (and marked ⚠️).
+            if (grouped) {
+                Text(
+                    "This flight continues a trip. The trip's booking reference and price go on its first flight.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             SmallField("Booking ref.", booking, { booking = it }, Modifier.fillMaxWidth(), enabled = !grouped)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
