@@ -16,6 +16,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.core.content.edit
 import pl.u8cat.arctern.util.UnitChoice
+import org.json.JSONObject
 
 // Deep, technical "aviation nerd" palette
 private val Dark = darkColorScheme(
@@ -85,6 +86,14 @@ object Appearance {
 
     fun save(context: Context) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putString("theme", mode.name) }
+    }
+
+    /** The theme for a backup. */
+    fun toJson(): JSONObject = JSONObject().put("theme", mode.name)
+
+    /** Takes the theme a backup holds, if it is one; not saved: see [save]. */
+    fun fromJson(o: JSONObject) {
+        ThemeMode.entries.find { it.name == o.optString("theme") }?.let { mode = it }
     }
 }
 

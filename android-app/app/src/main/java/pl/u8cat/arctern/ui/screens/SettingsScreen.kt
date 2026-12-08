@@ -2,6 +2,7 @@ package pl.u8cat.arctern.ui.screens
 
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.ui.unit.DpOffset
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -46,6 +47,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
@@ -97,6 +99,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.BufferedInputStream
 import java.io.File
+import java.io.OutputStream
 import java.time.LocalDate
 
 /** A CSV file waiting for the user to confirm the import and say whether its times are UTC. */
@@ -104,9 +107,11 @@ private data class PendingImport(val text: String, val count: Int, val utc: Bool
 
 /**
  * An Arctern backup or airline icon pack ([iconsOnly]) waiting for the user to choose Add or Replace all; [file] is a
- * copy in the app's cache; [icons] counts airlines.
+ * copy in the app's cache; [icons] counts airlines; [settings]: it holds the app's settings.
  */
-private data class PendingBackup(val file: File, val flights: Int, val tracks: Int, val icons: Int, val iconsOnly: Boolean)
+private data class PendingBackup(
+    val file: File, val flights: Int, val tracks: Int, val icons: Int, val iconsOnly: Boolean, val settings: Boolean,
+)
 
 /** What a picked file turned out to be. */
 private sealed interface Picked {
@@ -132,7 +137,7 @@ private fun readPicked(context: Context, uri: Uri): Picked? {
         val file = File(context.cacheDir, "import-backup.zip")
         file.outputStream().use { stream.copyTo(it) }
         return try {
-            Backup.open(file).use { Picked.Archive(PendingBackup(file, it.flights.size, it.tracks.size, it.iconAirlines, it.iconsOnly)) }
+            Backup.open(file).use { Picked.Archive(PendingBackup(file, it.flights.size, it.tracks.size, it.iconAirlines, it.iconsOnly, it.settings != null)) }
         } catch (e: Backup.Invalid) {
             file.delete()
             Picked.Failed(e.message ?: "This file isn't an Arctern backup.")
@@ -245,6 +250,33 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel()) {
             }
             share(file, "application/zip")
         }
+    }
+
+    // Saving to a file on the phone: Android asks where (Downloads, a folder, a cloud drive) and under what name.
+    fun save(uri: Uri?, what: String, write: suspend (OutputStream) -> Unit) {
+        if (uri == null) return
+        scope.launch {
+            message = try {
+                withContext(Dispatchers.IO) {
+                    val out = context.contentResolver.openOutputStream(uri) ?: error("the file can't be opened")
+                    out.use { write(it) }
+                }
+                "Saved the $what."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                "Couldn't save the $what: ${e.message}"
+            }
+        }
+    }
+    val saveCsv = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        save(uri, "CSV file") { it.write(Csv.serialize(flights).toByteArray(Charsets.UTF_8)) }
+    }
+    val saveJson = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        save(uri, "JSON file") { it.write(Csv.toJson(flights).toByteArray(Charsets.UTF_8)) }
+    }
+    val saveBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        save(uri, "backup") { vm.writeBackup(it) }
     }
 
 
@@ -450,18 +482,20 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel()) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Export", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                             Text(
-                                "Back up or move your logbook. CSV and JSON hold your flights; the ZIP backup holds everything, attached tracks included, and restores it exactly.",
+                                "Back up or move your logbook: save a file on this phone, or send it with the share button beside. " +
+                                    "CSV and JSON hold your flights; the ZIP backup holds everything, attached tracks and settings included, and restores it exactly.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            Button(onClick = { export("arctern-export.csv", Csv.serialize(flights), "text/csv") }, modifier = Modifier.fillMaxWidth()) {
-                                Text("Export as CSV")
+                            val today = LocalDate.now()
+                            ExportRow("Save as CSV", filled = true, onSave = { saveCsv.launch("arctern-export-$today.csv") }, shareLabel = "Share as CSV") {
+                                export("arctern-export.csv", Csv.serialize(flights), "text/csv")
                             }
-                            OutlinedButton(onClick = { export("arctern-export.json", Csv.toJson(flights), "application/json") }, modifier = Modifier.fillMaxWidth()) {
-                                Text("Export as JSON")
+                            ExportRow("Save as JSON", filled = false, onSave = { saveJson.launch("arctern-export-$today.json") }, shareLabel = "Share as JSON") {
+                                export("arctern-export.json", Csv.toJson(flights), "application/json")
                             }
-                            OutlinedButton(onClick = { exportBackup() }, modifier = Modifier.fillMaxWidth()) {
-                                Text("Export full backup (ZIP)")
+                            ExportRow("Save full backup (ZIP)", filled = false, onSave = { saveBackup.launch("arctern-backup-$today.zip") }, shareLabel = "Share full backup") {
+                                exportBackup()
                             }
                         }
                     }
@@ -694,6 +728,7 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel()) {
                     }
                     append(" ${report.tracks} track${if (report.tracks == 1) "" else "s"} attached.")
                     if (report.icons > 0) append(" Icons for ${airlines(report.icons)}.")
+                    if (replace && backup.settings) append(" Settings restored.")
                     if (report.marked > 0) append(" ${report.marked} are marked as possibly wrong in My Flights.")
                 }
             }
@@ -708,19 +743,22 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel()) {
                             "airlines that have no icon of yours yet, or replace all your airline icons with them? " +
                             "Your flights stay as they are."
                     } else {
-                        // "Replace all" replaces what the backup holds: flights, and airline icons only if it has some.
-                        val flights = "${backup.flights} flight${if (backup.flights == 1) "" else "s"}"
-                        val tracks = "${backup.tracks} track${if (backup.tracks == 1) "" else "s"}"
-                        if (backup.icons > 0) {
-                            "It holds $flights, $tracks and icons for ${backup.icons} airline${if (backup.icons == 1) "" else "s"}. " +
-                                "Replace your flights and airline icons with it, or add them to yours? When adding, matching " +
-                                "flights are merged, a track goes onto your flight only if it has none, and an icon only to an " +
-                                "airline without one of yours."
-                        } else {
-                            "It holds $flights and $tracks. Replace your flights with it, or add them to yours? Your airline " +
-                                "icons stay as they are. When adding, matching flights are merged, and a track goes onto your " +
-                                "flight only if it has none."
-                        }
+                        // "Replace all" replaces what the backup holds: flights, and settings and airline icons only if it has them.
+                        fun list(items: List<String>) =
+                            if (items.size < 2) items.joinToString() else items.dropLast(1).joinToString(", ") + " and " + items.last()
+                        val icons = backup.icons > 0
+                        val holds = listOfNotNull(
+                            "${backup.flights} flight${if (backup.flights == 1) "" else "s"}",
+                            "${backup.tracks} track${if (backup.tracks == 1) "" else "s"}",
+                            "settings".takeIf { backup.settings },
+                            "icons for ${backup.icons} airline${if (backup.icons == 1) "" else "s"}".takeIf { icons },
+                        )
+                        val replaced = listOfNotNull("flights", "settings".takeIf { backup.settings }, "airline icons".takeIf { icons })
+                        "It holds ${list(holds)}. Replace your ${list(replaced)} with it, or add them to yours? " +
+                            (if (icons) "" else "Your airline icons stay as they are. ") +
+                            "When adding, matching flights are merged, a track goes onto your flight only if it has none" +
+                            (if (icons) ", and an icon only to an airline without one of yours" else "") +
+                            (if (backup.settings) "; your settings stay as they are." else ".")
                     },
                 )
             },
@@ -784,6 +822,16 @@ private fun dateChoice(style: DateStyle): String = Format.date(LocalDate.of(2026
 
 /** A number written in [style], for its choice in Settings: "1,234.5", "1.234,5"… */
 private fun numberChoice(style: NumberStyle): String = Format.sampleNumber(style)
+
+/** An export: saved to a file on the phone with the button, or sent elsewhere with the share button beside it. */
+@Composable
+private fun ExportRow(text: String, filled: Boolean, onSave: () -> Unit, shareLabel: String, onShare: () -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (filled) Button(onClick = onSave, modifier = Modifier.weight(1f)) { Text(text) }
+        else OutlinedButton(onClick = onSave, modifier = Modifier.weight(1f)) { Text(text) }
+        OutlinedIconButton(onClick = onShare) { Icon(Icons.Default.Share, contentDescription = shareLabel) }
+    }
+}
 
 /** One of [options], picked from a menu that shows each as [text] does. */
 @Composable

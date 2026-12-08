@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.edit
+import org.json.JSONObject
 
 /**
  * The open online services Arctern can use. Each is optional and the user decides, on the welcome screen at first
@@ -51,6 +52,14 @@ object Online {
     fun set(context: Context, service: Service, value: Boolean) {
         on.getValue(service).value = value
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean(service.key, value) }
+    }
+
+    /** Which services are on, for a backup. */
+    fun toJson(): JSONObject = JSONObject().apply { for (s in Service.entries) put(s.key, isOn(s)) }
+
+    /** Turns each service on or off as a backup holds it; one it doesn't mention stays as it is. */
+    fun restore(context: Context, o: JSONObject) {
+        for (s in Service.entries) if (o.opt(s.key) is Boolean) set(context, s, o.getBoolean(s.key))
     }
 
     /** The welcome screen's answer: [services] on, the rest off. */

@@ -10,6 +10,7 @@ import pl.u8cat.arctern.util.NumberStyle
 import pl.u8cat.arctern.util.SpeedUnit
 import pl.u8cat.arctern.util.TimeMode
 import pl.u8cat.arctern.util.Units
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -37,6 +38,7 @@ class FormatSettingsTest {
         Units.dates = DateStyle.MONTH_DAY_YEAR
         Units.clock = ClockStyle.H24
         Units.numbers = NumberStyle.COMMA_POINT
+        Units.currency = ""
         Locale.setDefault(locale)
     }
 
@@ -102,6 +104,29 @@ class FormatSettingsTest {
         assertEquals("1.234,5", Format.sampleNumber(Units.numbers))
         Units.numbers = NumberStyle.COMMA_POINT
         assertEquals("1,234 ⁠km", Format.distance(1234.0))
+    }
+
+    @Test
+    fun theSettings_goIntoABackup_andComeBackFromIt() {
+        Units.dates = DateStyle.DAY_DOT
+        Units.clock = ClockStyle.H12
+        Units.currency = "CHF"
+        val saved = Units.toJson()
+        assertEquals(setOf("distance", "speed", "time", "currency", "dates", "clock", "numbers"), saved.keys().asSequence().toSet())
+        Units.dates = DateStyle.ISO
+        Units.clock = ClockStyle.H24
+        Units.currency = ""
+        Units.fromJson(saved)
+        assertEquals(DateStyle.DAY_DOT, Units.dates)
+        assertEquals(ClockStyle.H12, Units.clock)
+        assertEquals("CHF", Units.currency)
+        // From a damaged or newer backup: unknown values and missing ones leave the setting as it is.
+        Units.fromJson(JSONObject().put("dates", "LUNAR").put("currency", "euros").put("clock", 24))
+        assertEquals(DateStyle.DAY_DOT, Units.dates)
+        assertEquals(ClockStyle.H12, Units.clock)
+        assertEquals("CHF", Units.currency)
+        Units.fromJson(JSONObject().put("currency", "")) // none, chosen on purpose
+        assertEquals("", Units.currency)
     }
 
     @Test

@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.edit
+import org.json.JSONObject
 import java.util.Locale
 
 /** One choice of a display unit. A new kind of value adds its own enum, a field in [Units] and a row in Settings. */
@@ -197,5 +198,27 @@ object Units {
             putString("clock", clock.name)
             putString("numbers", numbers.name)
         }
+    }
+
+    /** These settings for a backup. */
+    fun toJson(): JSONObject = JSONObject()
+        .put("distance", distance.name)
+        .put("speed", speed.name)
+        .put("time", time.name)
+        .put("currency", currency)
+        .put("dates", dates.name)
+        .put("clock", clock.name)
+        .put("numbers", numbers.name)
+
+    /** Takes the settings a backup holds; one missing or unknown stays as it is. Not saved: see [save]. */
+    fun fromJson(o: JSONObject) {
+        fun <E : Enum<E>> pick(entries: List<E>, key: String, now: E) = entries.find { it.name == o.optString(key) } ?: now
+        distance = pick(DistanceUnit.entries, "distance", distance)
+        speed = pick(SpeedUnit.entries, "speed", speed)
+        time = pick(TimeMode.entries, "time", time)
+        if (o.has("currency")) o.optString("currency").takeIf { it.isEmpty() || Regex("[A-Z]{3}").matches(it) }?.let { currency = it }
+        dates = pick(DateStyle.entries, "dates", dates)
+        clock = pick(ClockStyle.entries, "clock", clock)
+        numbers = pick(NumberStyle.entries, "numbers", numbers)
     }
 }

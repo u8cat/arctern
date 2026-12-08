@@ -15,7 +15,8 @@ import java.util.zip.ZipOutputStream
 
 /**
  * Arctern's full backup, a ZIP holding:
- * - `arctern.json`: every flight exactly as stored (all fields, times as epoch millis), and the list of tracks;
+ * - `arctern.json`: every flight exactly as stored (all fields, times as epoch millis), the list of tracks, and the
+ *   app's settings (`settings`, put back only when a restore replaces everything; older versions ignore them);
  * - `flights.csv`: the same flights in Arctern's CSV format, for spreadsheets and other apps (not read back);
  * - `tracks/…`: each attached track file, the original GPX/KML when Arctern kept it, else a GPX of the stored
  *   positions (tracks attached before the originals were kept);
@@ -66,6 +67,7 @@ object Backup {
         appVersion: String,
         now: Long = System.currentTimeMillis(),
         icons: List<Icon> = emptyList(),
+        settings: JSONObject? = null,
     ) {
         val ids = flights.map { it.id }.toSet()
         val kept = tracks.filter { it.flightId in ids }
@@ -82,6 +84,7 @@ object Backup {
             .put("airlineIcons", JSONArray().apply {
                 icons.forEach { put(JSONObject().put("airline", it.key).put("file", iconPath(it.key, it.file))) }
             })
+        if (settings != null) manifest.put("settings", settings)
         ZipOutputStream(out.buffered()).use { zip ->
             fun entry(name: String, text: String) {
                 zip.putNextEntry(ZipEntry(name))
@@ -113,6 +116,8 @@ object Backup {
         val icons: List<Icon> = emptyList(),
         /** An airline icon pack: icons only, no flights. */
         val iconsOnly: Boolean = false,
+        /** The app's settings, as written (backups from 0.1.2 on). */
+        val settings: JSONObject? = null,
     ) : Closeable {
         /** How many airlines the icons are for: one file each. */
         val iconAirlines: Int get() = icons.map { it.file.ifEmpty { it.key } }.toSet().size
@@ -162,7 +167,8 @@ object Backup {
                 Icon(o.optString("airline"), path) { readBytes(zip, iconEntry, MAX_ICON_BYTES) }
             }
             if (iconsOnly && icons.isEmpty()) throw Invalid("This icon pack has no icons.")
-            return Archive(zip, flights, tracks, connectionsKnown, icons, iconsOnly)
+            val settings = if (iconsOnly) null else json.optJSONObject("settings")
+            return Archive(zip, flights, tracks, connectionsKnown, icons, iconsOnly, settings)
         } catch (e: Exception) {
             zip.close()
             throw e as? Invalid ?: Invalid("This backup is damaged: ${e.message}")

@@ -4,9 +4,11 @@ import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.util.Backup
 import pl.u8cat.arctern.util.Tracks
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -73,6 +75,23 @@ class BackupTest {
                     assertEquals(gpx, track.text())
                 }
                 ZipFile(file).use { zip -> assertNotNull(zip.getEntry(Backup.CSV)) }
+            } finally {
+                file.delete()
+            }
+        }
+    }
+
+    @Test
+    fun aBackup_keepsTheSettings_andOneWithoutThemHasNone() {
+        runBlocking {
+            val settings = JSONObject().put("units", JSONObject().put("distance", "MI").put("currency", "EUR"))
+                .put("map", JSONObject().put("lineColor", "#60A5FA"))
+            val file = File.createTempFile("backup", ".zip", scratch)
+            try {
+                file.outputStream().use { Backup.write(it, listOf(full), emptyList(), "test", settings = settings) }
+                Backup.open(file).use { assertEquals(settings.toString(), it.settings.toString()) }
+                file.outputStream().use { Backup.write(it, listOf(full), emptyList(), "test") }
+                Backup.open(file).use { assertNull(it.settings) }
             } finally {
                 file.delete()
             }

@@ -76,6 +76,7 @@ import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.OverlayWithIW
 import org.osmdroid.views.overlay.Polyline
 import org.osmdroid.views.overlay.infowindow.InfoWindow
+import org.json.JSONObject
 
 private data class TileStyle(val id: String, val name: String, val source: org.osmdroid.tileprovider.tilesource.ITileSource)
 
@@ -125,7 +126,7 @@ private val lineColors = listOf(
     0xFFA78BFA.toInt(), // violet
 )
 
-private object MapPrefs {
+internal object MapPrefs {
     private const val PREFS = "map_prefs"
     private fun prefs(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     fun tileId(c: Context): String = prefs(c).getString("tile", "standard") ?: "standard"
@@ -136,6 +137,26 @@ private object MapPrefs {
     fun setLineColor(c: Context, color: Int) { prefs(c).edit { putInt("line_color", color) } }
     fun markerColor(c: Context): Int = prefs(c).getInt("marker_color", 0xFF22D3EE.toInt())
     fun setMarkerColor(c: Context, color: Int) { prefs(c).edit { putInt("marker_color", color) } }
+
+    /** These choices for a backup; colours as "#RRGGBB". */
+    fun toJson(c: Context): JSONObject = JSONObject()
+        .put("view", viewId(c))
+        .put("style", tileId(c))
+        .put("lineColor", hex(lineColor(c)))
+        .put("markerColor", hex(markerColor(c)))
+
+    /** Takes the choices a backup holds; one missing or unknown stays as it is. */
+    fun restore(c: Context, o: JSONObject) {
+        o.optString("view").takeIf { it == "globe" || it == "map" }?.let { setViewId(c, it) }
+        o.optString("style").takeIf { id -> tileStyles.any { it.id == id } }?.let { setTileId(c, it) }
+        color(o.optString("lineColor"))?.let { setLineColor(c, it) }
+        color(o.optString("markerColor"))?.let { setMarkerColor(c, it) }
+    }
+
+    private fun hex(color: Int) = "#%06X".format(color and 0xFFFFFF)
+
+    private fun color(hex: String): Int? =
+        if (Regex("#[0-9A-Fa-f]{6}").matches(hex)) (0xFF000000 or hex.substring(1).toLong(16)).toInt() else null
 }
 
 @Composable
@@ -147,10 +168,11 @@ fun MapScreen(vm: ArcternViewModel = viewModel()) {
     val loading = ref == null
 
     val context = LocalContext.current
-    var tileId by rememberSaveable { mutableStateOf(MapPrefs.tileId(context)) }
-    var viewId by rememberSaveable { mutableStateOf(MapPrefs.viewId(context)) }
-    var lineColor by rememberSaveable { mutableIntStateOf(MapPrefs.lineColor(context)) }
-    var markerColor by rememberSaveable { mutableIntStateOf(MapPrefs.markerColor(context)) }
+    // Read each time the tab opens, so choices restored from a backup show.
+    var tileId by remember { mutableStateOf(MapPrefs.tileId(context)) }
+    var viewId by remember { mutableStateOf(MapPrefs.viewId(context)) }
+    var lineColor by remember { mutableIntStateOf(MapPrefs.lineColor(context)) }
+    var markerColor by remember { mutableIntStateOf(MapPrefs.markerColor(context)) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
 
     // Flight opened from an airport card; drawn over the map so the globe keeps its state.

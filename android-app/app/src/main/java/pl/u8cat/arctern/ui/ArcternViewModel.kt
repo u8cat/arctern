@@ -12,6 +12,7 @@ import pl.u8cat.arctern.data.FlightTimes
 import pl.u8cat.arctern.data.FlightTrack
 import pl.u8cat.arctern.data.TrackPreview
 import pl.u8cat.arctern.data.ReferenceData
+import pl.u8cat.arctern.ui.screens.MapPrefs
 import pl.u8cat.arctern.util.AirlineIcons
 import pl.u8cat.arctern.util.Backup
 import pl.u8cat.arctern.util.Connections
@@ -47,6 +48,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.OutputStream
 import java.util.UUID
+import org.json.JSONObject
 
 class ArcternViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -395,7 +397,23 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
             }
         }
         val icons = AirlineIcons.files(app).map { (key, file) -> Backup.Icon(key, file.name) { file.readBytes() } }
-        withContext(Dispatchers.IO) { Backup.write(out, flights, tracks, info.versionName.orEmpty(), icons = icons) }
+        withContext(Dispatchers.IO) { Backup.write(out, flights, tracks, info.versionName.orEmpty(), icons = icons, settings = settings()) }
+    }
+
+    /** The settings a backup keeps: the theme, Format & Units, Online services and the map's view, style and colours. */
+    private fun settings(): JSONObject = JSONObject()
+        .put("appearance", Appearance.toJson())
+        .put("units", Units.toJson())
+        .put("online", Online.toJson())
+        .put("map", MapPrefs.toJson(getApplication()))
+
+    /** Puts back the settings a backup holds (see [settings]); a group it lacks stays as it is. */
+    private fun restoreSettings(o: JSONObject) {
+        val app = getApplication<Application>()
+        o.optJSONObject("appearance")?.let { Appearance.fromJson(it); Appearance.save(app) }
+        o.optJSONObject("units")?.let { Units.fromJson(it); Units.save(app) }
+        o.optJSONObject("online")?.let { Online.restore(app, it) }
+        o.optJSONObject("map")?.let { MapPrefs.restore(app, it) }
     }
 
     /**
@@ -419,6 +437,7 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         // An icon pack holds only icons: even "Replace all" replaces only the icons.
         if (archive.iconsOnly) return ImportCheck.Report(0, 0, 0, emptyList(), 0, icons = icons)
         if (replace) {
+            archive.settings?.let(::restoreSettings) // on the main thread: they are Compose state
             val flights = if (archive.connectionsKnown) archive.flights else Groups.applyRule(archive.flights)
             repo.replaceAll(flights)
             resolvePendingTimes(ref) // codes, names and times brought up to date now, not at the next start
