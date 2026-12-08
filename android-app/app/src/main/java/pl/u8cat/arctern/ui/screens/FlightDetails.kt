@@ -139,7 +139,7 @@ internal fun FlightDetailScreen(
                 title = listOf(Format.dateWithWeekday(flight.flightDate), flight.flightNumber).filter { it.isNotEmpty() }.joinToString(" · "),
                 small = true,
                 // One size for every flight: the widest date this locale writes with a long flight number fits.
-                widest = remember(Locale.getDefault()) { Format.everyWeekdayAndMonth().map { "$it · $WIDEST_FLIGHT_NUMBER" } },
+                widest = remember(Locale.getDefault(), Units.dates) { Format.everyWeekdayAndMonth().map { "$it · $WIDEST_FLIGHT_NUMBER" } },
                 navigationIcon = {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
                 },
@@ -342,7 +342,8 @@ private fun StatusText(p: Pill) {
     Text(p.text, style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium), color = color, maxLines = 1)
 }
 
-private val timeColumn = 58.dp
+/** The timeline's time column: wider for a 12-hour clock ("10:18 PM"). */
+private val timeColumn: Dp get() = if (Format.uses24Hour()) 58.dp else 82.dp
 private val railColumn = 14.dp
 
 @Composable
@@ -602,7 +603,7 @@ private fun TrackCard(f: Flight, preview: TrackPreview?, onAttach: () -> Unit, o
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Track", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
             if (hasTrack && preview != null) {
-                Text("${"%,d".format(preview.points)} points", style = TextStyle(fontSize = 12.sp), color = colors.onSurfaceVariant, maxLines = 1)
+                Text("${"%,d".format(Format.numberLocale, preview.points)} points", style = TextStyle(fontSize = 12.sp), color = colors.onSurfaceVariant, maxLines = 1)
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -636,8 +637,8 @@ private fun TrackCard(f: Flight, preview: TrackPreview?, onAttach: () -> Unit, o
 
 /** An altitude in feet with miles and nautical miles, in metres with kilometres: "39,000 ft", "11,900 m". */
 private fun altitude(metres: Double): String =
-    if (Units.distance == DistanceUnit.KM) "%,d${Format.UNIT_SPACE}m".format(Math.round(metres / 100.0) * 100)
-    else "%,d${Format.UNIT_SPACE}ft".format(Math.round(metres / 0.3048 / 1000.0) * 1000)
+    if (Units.distance == DistanceUnit.KM) "%,d${Format.UNIT_SPACE}m".format(Format.numberLocale, Math.round(metres / 100.0) * 100)
+    else "%,d${Format.UNIT_SPACE}ft".format(Format.numberLocale, Math.round(metres / 0.3048 / 1000.0) * 1000)
 
 /** The track's altitude from first point to last, filled below the line. */
 @Composable

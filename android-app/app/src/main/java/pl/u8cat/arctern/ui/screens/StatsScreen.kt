@@ -334,14 +334,14 @@ private fun RecordsPanel(r: Records.All, onFlightClick: (Flight) -> Unit) {
             }
             r.mostTimeZones?.let {
                 val h = it.value
-                InfoRow("Most time zones crossed", if (h % 1.0 == 0.0) "${h.toInt()} h" else "%.1f h".format(java.util.Locale.getDefault(), h),
+                InfoRow("Most time zones crossed", if (h % 1.0 == 0.0) "${h.toInt()} h" else "%.1f h".format(Format.numberLocale, h),
                     flightLabel(it.flight), click(it.flight))
             }
         }
     }
 }
 
-private fun latitude(lat: Double): String = "%.1f° %s".format(java.util.Locale.getDefault(), kotlin.math.abs(lat), if (lat >= 0) "N" else "S")
+private fun latitude(lat: Double): String = "%.1f° %s".format(Format.numberLocale, kotlin.math.abs(lat), if (lat >= 0) "N" else "S")
 
 private val WEEKDAYS = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 private val MONTHS = listOf("J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D")

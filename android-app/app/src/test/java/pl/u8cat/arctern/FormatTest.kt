@@ -1,6 +1,8 @@
 package pl.u8cat.arctern
 
 import pl.u8cat.arctern.util.Format
+import pl.u8cat.arctern.util.Units
+import pl.u8cat.arctern.util.NumberStyle
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -68,8 +70,9 @@ class FormatTest {
         assertEquals("CNY 1,234.50", Format.price(f.copy(price = 1234.5, priceCurrency = "CNY")))
         assertEquals("JPY 12,000", Format.price(f.copy(price = 12000.0, priceCurrency = "JPY")))
         assertEquals("1,234.50", Format.price(f.copy(price = 1234.5)))
-        Locale.setDefault(Locale.GERMANY)
+        Units.numbers = NumberStyle.POINT_COMMA // numbers follow Settings → Format & Units
         assertEquals("EUR 1.234,50", Format.price(f.copy(price = 1234.5, priceCurrency = "EUR")))
+        Units.numbers = NumberStyle.COMMA_POINT
     }
 
     @Test

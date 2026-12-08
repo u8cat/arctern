@@ -65,7 +65,7 @@ fun DashboardScreen(vm: ArcternViewModel = viewModel()) {
             TotalsTiles(flights, taxi)
 
             if (flights.isEmpty()) {
-                FinePrint("Flights you have taken show up here once they have left. Add one in My Flights, or import a file in Settings.")
+                FinePrint("Flights you have taken show up here once they have left. Add one in My Flights, or import a file in Settings → Backup & Restore.")
             } else {
                 DelayPanel(delays, onFlightClick = { detail = it })
                 EmissionsPanel(emissions, flights.size)

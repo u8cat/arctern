@@ -251,7 +251,7 @@ fun FlightFormScreen(
     // One "HH:MM" text per time, in FlightTimes.Kind order.
     val times = remember {
         mutableStateListOf(*FlightTimes.Kind.entries.map { kind ->
-            editing?.let { FlightTimes.clock(it, kind, timeInUtc) }?.let { Format.time(it.hour, it.minute) } ?: ""
+            editing?.let { FlightTimes.clock(it, kind, timeInUtc) }?.let { Format.clock24(it.hour, it.minute) } ?: ""
         }.toTypedArray())
     }
     var depTerminal by remember { mutableStateOf(editing?.depTerminal ?: "") }
@@ -429,7 +429,7 @@ fun FlightFormScreen(
             day = day,
             flightDate = shownFlightDate,
             onSet = { minutes, chosen ->
-                times[i] = Format.time(minutes / 60, minutes % 60)
+                times[i] = Format.clock24(minutes / 60, minutes % 60)
                 // A day picked here is kept; otherwise the time's date keeps following the flight date and the times before it.
                 if (chosen != null && chosen != day) pickedDates[i] = shownFlightDate + chosen * DAY_MS
             },
@@ -805,10 +805,14 @@ private fun PickerField(
     }
 }
 
-/** One time: its name, the time and, on another day than the flight date, "+1"; a tap opens the time picker. */
+/**
+ * One time ([time]: "13:05", as the form keeps it): its name, the time on the chosen clock and, on another day than the
+ * flight date, "+1"; a tap opens the time picker.
+ */
 @Composable
 private fun TimeSlot(label: String, time: String, day: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
+    val shown = parseClock(time)?.let { Format.time(it / 60, it % 60) }.orEmpty()
     Column(
         modifier
             .heightIn(min = 56.dp)
@@ -820,11 +824,11 @@ private fun TimeSlot(label: String, time: String, day: Int, onClick: () -> Unit,
         Text(label, style = TextStyle(fontSize = 12.sp), color = colors.onSurfaceVariant, maxLines = 1)
         Row(verticalAlignment = Alignment.Bottom) {
             Text(
-                time.ifEmpty { "—" }, style = MaterialTheme.typography.bodyLarge,
-                fontWeight = if (time.isEmpty()) FontWeight.Normal else FontWeight.Medium,
-                color = if (time.isEmpty()) colors.onSurfaceVariant else colors.onSurface,
+                shown.ifEmpty { "—" }, style = MaterialTheme.typography.bodyLarge,
+                fontWeight = if (shown.isEmpty()) FontWeight.Normal else FontWeight.Medium,
+                color = if (shown.isEmpty()) colors.onSurfaceVariant else colors.onSurface,
             )
-            if (time.isNotEmpty() && day != 0) {
+            if (shown.isNotEmpty() && day != 0) {
                 Text(dayLabel(day), Modifier.padding(start = 3.dp, bottom = 2.dp), style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Bold), color = colors.primary)
             }
         }
@@ -846,7 +850,7 @@ private fun TimeDialog(
     onClear: (() -> Unit)?,
     onDismiss: () -> Unit,
 ) {
-    val state = rememberTimePickerState(initialHour = (initial ?: 12 * 60) / 60, initialMinute = (initial ?: 0) % 60, is24Hour = true)
+    val state = rememberTimePickerState(initialHour = (initial ?: 12 * 60) / 60, initialMinute = (initial ?: 0) % 60, is24Hour = Format.uses24Hour())
     var chosen by remember { mutableStateOf(day) }
     AlertDialog(
         onDismissRequest = onDismiss,

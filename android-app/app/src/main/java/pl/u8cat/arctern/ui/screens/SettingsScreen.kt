@@ -1,5 +1,23 @@
 package pl.u8cat.arctern.ui.screens
 
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.ui.unit.DpOffset
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Backup
+import androidx.compose.material.icons.outlined.Straighten
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -64,6 +82,9 @@ import pl.u8cat.arctern.ui.ScreenTopBar
 import pl.u8cat.arctern.util.Backup
 import pl.u8cat.arctern.util.Csv
 import pl.u8cat.arctern.util.DistanceUnit
+import pl.u8cat.arctern.util.NumberStyle
+import pl.u8cat.arctern.util.ClockStyle
+import pl.u8cat.arctern.util.DateStyle
 import pl.u8cat.arctern.util.Format
 import pl.u8cat.arctern.util.ImportCheck
 import pl.u8cat.arctern.util.SpeedUnit
@@ -119,6 +140,40 @@ private fun readPicked(context: Context, uri: Uri): Picked? {
     }
 }
 
+/** The groups of Settings: one line each at the top level, a page each (Appearance: a menu on its line). */
+private enum class SettingsPage(val title: String, val icon: ImageVector) {
+    APPEARANCE("Appearance", Icons.Outlined.Palette),
+    UNITS("Format & Units", Icons.Outlined.Straighten),
+    ONLINE("Online services", Icons.Outlined.Cloud),
+    BACKUP("Backup & Restore", Icons.Outlined.Backup),
+    ABOUT("About", Icons.Outlined.Info),
+}
+
+/** A group at Settings' top level: its icon and name, and on the right what it is set to now. */
+@Composable
+private fun GroupLine(icon: ImageVector, title: String, summary: String, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clickable(onClickLabel = "Open $title", onClick = onClick)
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Icon(icon, contentDescription = null, tint = colors.primary, modifier = Modifier.size(22.dp))
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+        if (summary.isNotEmpty()) {
+            Text(
+                summary, Modifier.widthIn(max = 180.dp), style = MaterialTheme.typography.bodyMedium,
+                color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = colors.onSurfaceVariant)
+    }
+}
+
 @Composable
 fun SettingsScreen(vm: ArcternViewModel = viewModel()) {
     val context = LocalContext.current
@@ -132,6 +187,12 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel()) {
     var importReport by remember { mutableStateOf<ImportCheck.Report?>(null) }
     var confirmSample by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
+    var page by rememberSaveable { mutableStateOf<SettingsPage?>(null) } // null: the top level
+    var themeMenu by remember { mutableStateOf(false) }
+    var confirmReset by remember { mutableStateOf(false) }
+    val versionName = remember {
+        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "1.0.0"
+    }
 
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -209,8 +270,22 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel()) {
         return
     }
 
+    // Settings in groups: the top level is one line per group, each opening a page of its own.
+    BackHandler(enabled = page != null) { page = null }
+    val shown = page
     Scaffold(
-        topBar = { ScreenTopBar(title = "Settings") },
+        topBar = {
+            if (shown == null) {
+                ScreenTopBar(title = "Settings")
+            } else {
+                ScreenTopBar(
+                    title = shown.title,
+                    navigationIcon = {
+                        IconButton(onClick = { page = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+                    },
+                )
+            }
+        },
         contentWindowInsets = WindowInsets(0),
     ) { pad ->
         Column(
@@ -231,198 +306,282 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel()) {
                 }
             }
 
-            PanelCard {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Appearance", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    UnitRow("Theme", ThemeMode.entries, Appearance.mode) {
-                        Appearance.mode = it
-                        Appearance.save(context)
-                    }
-                }
-            }
-
-            PanelCard {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Units", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    UnitRow("Distance", DistanceUnit.entries, Units.distance) {
-                        Units.distance = it
-                        Units.save(context)
-                    }
-                    UnitRow("Speed", SpeedUnit.entries, Units.speed) {
-                        Units.speed = it
-                        Units.save(context)
-                    }
-                    UnitRow("Times", TimeMode.entries, Units.time) {
-                        Units.time = it
-                        Units.save(context)
-                    }
-                    CurrencyRow(
-                        selected = Units.currency,
-                        used = remember(flights) { flights.map { it.priceCurrency }.filter { it.length == 3 }.toSet() },
-                    ) {
-                        Units.currency = it
-                        Units.save(context)
-                    }
-                    Text(
-                        "Times are always stored in UTC. In local time, flight details also show each airport's UTC offset.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-
-            PanelCard {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Online services", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        if (Online.allOff) "Arctern is fully offline. Each of these open services is optional:"
-                        else "Arctern uses only the services turned on here:",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    for (service in Online.Service.entries) {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .toggleable(
-                                    value = Online.isOn(service),
-                                    onValueChange = { Online.set(context, service, it) },
-                                    role = Role.Switch,
-                                ),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(service.title)
-                                Text(
-                                    service.description,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+            when (shown) {
+                null -> PanelCard(contentPadding = PaddingValues(0.dp)) {
+                    SettingsPage.entries.forEachIndexed { i, group ->
+                        if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        // Appearance has three choices: a menu on its line rather than a page of its own.
+                        Box {
+                            GroupLine(
+                                group.icon, group.title,
+                                summary = when (group) {
+                                    SettingsPage.APPEARANCE -> Appearance.mode.short
+                                    SettingsPage.UNITS -> "" // too many settings to list on one line
+                                    SettingsPage.ONLINE -> if (Online.allOff) "Off" else "${Online.Service.entries.count(Online::isOn)} on"
+                                    SettingsPage.BACKUP -> "${flights.size} flight${if (flights.size == 1) "" else "s"}"
+                                    SettingsPage.ABOUT -> "v$versionName"
+                                },
+                            ) {
+                                if (group == SettingsPage.APPEARANCE) {
+                                    themeMenu = true
+                                } else {
+                                    page = group
+                                    message = null
+                                }
                             }
-                            Switch(checked = Online.isOn(service), onCheckedChange = null)
+                            if (group == SettingsPage.APPEARANCE) {
+                                DropdownMenu(expanded = themeMenu, onDismissRequest = { themeMenu = false }, offset = DpOffset(56.dp, 0.dp)) {
+                                    for (mode in ThemeMode.entries) {
+                                        DropdownMenuItem(
+                                            text = { Text(mode.label) },
+                                            leadingIcon = {
+                                                if (mode == Appearance.mode) Icon(Icons.Default.Check, contentDescription = "Chosen")
+                                                else Spacer(Modifier.size(24.dp))
+                                            },
+                                            onClick = {
+                                                Appearance.mode = mode
+                                                Appearance.save(context)
+                                                themeMenu = false
+                                            },
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
-                    if (!Online.allOff) {
-                        OutlinedButton(
-                            onClick = { for (service in Online.Service.entries) Online.set(context, service, false) },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) { Text("Stay fully offline") }
-                    }
                 }
-            }
 
-            PanelCard {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Export", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        "Back up or move your logbook. CSV and JSON hold your flights; the ZIP backup holds everything, attached tracks included, and restores it exactly.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Button(onClick = { export("arctern-export.csv", Csv.serialize(flights), "text/csv") }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Export as CSV")
+                SettingsPage.APPEARANCE -> Unit // chosen from its menu on the top level
+
+                SettingsPage.UNITS -> {
+                    PanelCard {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            // How dates, the clock and numbers are written; files keep fixed formats.
+                            ChoiceRow("Date", DateStyle.entries, Units.dates, text = ::dateChoice) {
+                                Units.dates = it
+                                Units.save(context)
+                            }
+                            UnitRow("Clock", ClockStyle.entries, Units.clock) {
+                                Units.clock = it
+                                Units.save(context)
+                            }
+                            ChoiceRow("Numbers", NumberStyle.entries, Units.numbers, text = ::numberChoice) {
+                                Units.numbers = it
+                                Units.save(context)
+                            }
+                            UnitRow("Distance", DistanceUnit.entries, Units.distance) {
+                                Units.distance = it
+                                Units.save(context)
+                            }
+                            UnitRow("Speed", SpeedUnit.entries, Units.speed) {
+                                Units.speed = it
+                                Units.save(context)
+                            }
+                            UnitRow("Time zone", TimeMode.entries, Units.time) {
+                                Units.time = it
+                                Units.save(context)
+                            }
+                            CurrencyRow(
+                                selected = Units.currency,
+                                used = remember(flights) { flights.map { it.priceCurrency }.filter { it.length == 3 }.toSet() },
+                            ) {
+                                Units.currency = it
+                                Units.save(context)
+                            }
+                        }
                     }
-                    OutlinedButton(onClick = { export("arctern-export.json", Csv.toJson(flights), "application/json") }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Export as JSON")
+
+                    PanelCard {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Danger zone", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error)
+                            // Back to what this phone suggests, from its language, region, clock and time zone; asks first.
+                            OutlinedButton(onClick = { confirmReset = true }, modifier = Modifier.fillMaxWidth()) {
+                                Text("Reset", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
                     }
-                    OutlinedButton(onClick = { exportBackup() }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Export full backup (ZIP)")
-                    }
+
                 }
-            }
 
-            PanelCard {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Import", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        "Import flights from a CSV file following the my.flightradar24.com export format (also compatible with this app's own export), restore an Arctern backup (ZIP), or add an airline icon pack (ZIP).",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Button(onClick = { importLauncher.launch("*/*") }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Import CSV or ZIP")
+                SettingsPage.ONLINE -> {
+                    PanelCard {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                if (Online.allOff) "Arctern is fully offline. Each of these open services is optional:"
+                                else "Arctern uses only the services turned on here:",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            for (service in Online.Service.entries) {
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .toggleable(
+                                            value = Online.isOn(service),
+                                            onValueChange = { Online.set(context, service, it) },
+                                            role = Role.Switch,
+                                        ),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(service.title)
+                                        Text(
+                                            service.description,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Switch(checked = Online.isOn(service), onCheckedChange = null)
+                                }
+                            }
+                            if (!Online.allOff) {
+                                OutlinedButton(
+                                    onClick = { for (service in Online.Service.entries) Online.set(context, service, false) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) { Text("Stay fully offline") }
+                            }
+                        }
                     }
-                }
-            }
 
-            PanelCard {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Sample Data", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        "Don't have any flights yet? Load a bundled set of sample flights to explore Arctern, then delete them whenever you like.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Button(
-                        onClick = { confirmSample = true },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Load sample flights")
+                }
+
+                SettingsPage.BACKUP -> {
+                    PanelCard {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Export", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "Back up or move your logbook. CSV and JSON hold your flights; the ZIP backup holds everything, attached tracks included, and restores it exactly.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Button(onClick = { export("arctern-export.csv", Csv.serialize(flights), "text/csv") }, modifier = Modifier.fillMaxWidth()) {
+                                Text("Export as CSV")
+                            }
+                            OutlinedButton(onClick = { export("arctern-export.json", Csv.toJson(flights), "application/json") }, modifier = Modifier.fillMaxWidth()) {
+                                Text("Export as JSON")
+                            }
+                            OutlinedButton(onClick = { exportBackup() }, modifier = Modifier.fillMaxWidth()) {
+                                Text("Export full backup (ZIP)")
+                            }
+                        }
                     }
-                }
-            }
 
-            PanelCard {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Danger Zone", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error)
-                    OutlinedButton(
-                        onClick = { confirmClear = true },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Delete all flights", color = MaterialTheme.colorScheme.error)
+                    PanelCard {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Import", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "Import flights from a CSV file following the my.flightradar24.com export format (also compatible with this app's own export), restore an Arctern backup (ZIP), or add an airline icon pack (ZIP).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Button(onClick = { importLauncher.launch("*/*") }, modifier = Modifier.fillMaxWidth()) {
+                                Text("Import CSV or ZIP")
+                            }
+                        }
                     }
-                }
-            }
 
-            PanelCard {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("About", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    val versionName = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull()
-                    Text(
-                        "Arctern v${versionName ?: "1.0.0"} · BSD 2-Clause License",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        "The initial version of this app is based on Flybook by Luchowl (MIT License, © 2026 Flybook).",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        "Your logbook stays on this device; there is no account. Data: emission factors from the UK government " +
-                            "(contains public sector information licensed under the Open Government Licence v3.0), taxi times " +
-                            "from the US Bureau of Transportation Statistics, exchange rates from Frankfurter, continents from OurAirports; " +
-                            "OpenTravelData (CC BY 4.0, adapted) gives the city each airport is sold under; country flags are from flag-icons " +
-                            "(MIT License, © 2013 Panayiotis Lipiridis).",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Row(
-                        modifier = Modifier.padding(top = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(20.dp),
-                    ) {
-                        Text(
-                            "Legal information",
-                            modifier = Modifier.clickable { legal = true },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        Text(
-                            "Source code",
-                            modifier = Modifier.clickable {
-                                context.startActivity(
-                                    Intent(Intent.ACTION_VIEW, "https://github.com/u8cat/arctern".toUri())
+                    PanelCard {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Sample data", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "Don't have any flights yet? Load a bundled set of sample flights to explore Arctern, then delete them whenever you like.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Button(
+                                onClick = { confirmSample = true },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("Load sample flights")
+                            }
+                        }
+                    }
+
+                    PanelCard {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Danger zone", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error)
+                            OutlinedButton(
+                                onClick = { confirmClear = true },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("Delete all flights", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+
+                }
+
+                SettingsPage.ABOUT -> {
+                    PanelCard {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                "Arctern v$versionName · BSD 2-Clause License",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                "The initial version of this app is based on Flybook by Luchowl (MIT License, © 2026 Flybook).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                "Your logbook stays on this device; there is no account. Data: emission factors from the UK government " +
+                                    "(contains public sector information licensed under the Open Government Licence v3.0), taxi times " +
+                                    "from the US Bureau of Transportation Statistics, exchange rates from Frankfurter, continents from OurAirports; " +
+                                    "OpenTravelData (CC BY 4.0, adapted) gives the city each airport is sold under; country flags are from flag-icons " +
+                                    "(MIT License, © 2013 Panayiotis Lipiridis).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Row(
+                                modifier = Modifier.padding(top = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                            ) {
+                                Text(
+                                    "Legal information",
+                                    modifier = Modifier.clickable { legal = true },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Medium,
                                 )
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Medium,
-                        )
+                                Text(
+                                    "Source code",
+                                    modifier = Modifier.clickable {
+                                        context.startActivity(
+                                            Intent(Intent.ACTION_VIEW, "https://github.com/u8cat/arctern".toUri())
+                                        )
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
+    }
+
+    if (confirmReset) {
+        AlertDialog(
+            onDismissRequest = { confirmReset = false },
+            title = { Text("Reset format and units?") },
+            text = {
+                Text(
+                    "This resets format and unit settings to the default values " +
+                        "based on the device's language and region. " +
+                        "Your flights won't change.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    Units.reset(context)
+                    confirmReset = false
+                }) { Text("Reset") }
+            },
+            dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Cancel") } },
+        )
     }
 
     if (confirmClear) {
@@ -620,6 +779,29 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel()) {
 
 /** One unit preference as a row of segmented buttons. */
 @OptIn(ExperimentalMaterial3Api::class)
+/** A date written in [style], for its choice in Settings: "Mar 14, 2026", "14 Mar 2026"… */
+private fun dateChoice(style: DateStyle): String = Format.date(LocalDate.of(2026, 3, 14).toEpochDay() * 86_400_000L, style)
+
+/** A number written in [style], for its choice in Settings: "1,234.5", "1.234,5"… */
+private fun numberChoice(style: NumberStyle): String = Format.sampleNumber(style)
+
+/** One of [options], picked from a menu that shows each as [text] does. */
+@Composable
+private fun <T> ChoiceRow(title: String, options: List<T>, selected: T, text: (T) -> String, onSelect: (T) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(title, style = MaterialTheme.typography.labelLarge)
+        Box {
+            OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) { Text(text(selected)) }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                for (option in options) {
+                    DropdownMenuItem(text = { Text(text(option)) }, onClick = { onSelect(option); open = false })
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun <T : UnitChoice> UnitRow(title: String, options: List<T>, selected: T, onSelect: (T) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
