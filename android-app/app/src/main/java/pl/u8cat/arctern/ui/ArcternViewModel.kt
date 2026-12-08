@@ -124,6 +124,10 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
     /** The track attached to a flight, if any. */
     suspend fun track(flightId: String): FlightTrack? = repo.track(flightId)
 
+    /** The altitudes (metres) along a flight's track, from its original file when kept; empty without them. */
+    suspend fun trackAltitudes(flightId: String): List<Double> =
+        repo.trackFile(flightId)?.let { text -> withContext(Dispatchers.Default) { Tracks.parse(text).mapNotNull { it.alt } } }.orEmpty()
+
     /**
      * What attaching a track did: its points, the empty fields it filled in (label to value), notes on what it
      * couldn't do, and [review]: the saved flight against the track's values where they differ from the user's.

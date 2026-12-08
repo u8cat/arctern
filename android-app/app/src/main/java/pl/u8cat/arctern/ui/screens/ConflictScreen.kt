@@ -72,6 +72,7 @@ internal fun fieldValue(key: FlightFields.Key, f: Flight): String {
         FlightFields.Key.CLASS -> f.cabinClass
         FlightFields.Key.REASON -> f.flightReason
         FlightFields.Key.NOTES -> f.notes
+        FlightFields.Key.DATA_SOURCE -> f.dataSource
         FlightFields.Key.DURATION -> if (f.durationMinutes > 0) Format.duration(f.durationMinutes) else ""
         FlightFields.Key.ACTUAL_DEPARTURE -> Format.timeShort(f, FlightTimes.Kind.ACTUAL_DEPARTURE).takeIf { it != "—" }.orEmpty()
         FlightFields.Key.TAKEOFF -> Format.timeShort(f, FlightTimes.Kind.TAKEOFF).takeIf { it != "—" }.orEmpty()

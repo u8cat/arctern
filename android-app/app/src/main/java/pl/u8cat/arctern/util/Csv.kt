@@ -27,7 +27,7 @@ object Csv {
                 "Actual Dep Time (UTC),Actual Arr Time (UTC),Takeoff Time (UTC),Landing Time (UTC)," +
                 "Dep Terminal,Dep Gate,Dep Runway,Arr Terminal,Arr Gate,Arr Runway,Baggage Belt," +
                 "Booking Reference,Price,Price Currency,Purchase Date,Cancelled,Diverted To,Operating Airline,Operating Flight Number," +
-                "Scheduled Times Estimated,Connection Flight"
+                "Scheduled Times Estimated,Connection Flight,Data Source"
         )
         for (f in flights) {
             val row = listOf(
@@ -67,6 +67,7 @@ object Csv {
                 f.operatingFlightNumber,
                 if (f.scheduledEstimated) "yes" else "",
                 if (f.grouped) "yes" else "",
+                f.dataSource,
             )
             sb.appendLine(row.joinToString(",") { field(it) })
         }
@@ -407,6 +408,8 @@ object Csv {
         "connecting flight" to "connection",
         "connection" to "connection",
         "grouped" to "connection",
+        "data source" to "dataSource",
+        "data sources" to "dataSource",
     )
 
     private fun truthy(value: String) = value.trim().lowercase(Locale.ROOT) in setOf("yes", "y", "true", "1", "x", "cancelled", "canceled")
@@ -527,7 +530,7 @@ object Csv {
             }
             for (key in listOf("depTerminal", "depGate", "depRunway", "arrTerminal", "arrGate", "arrRunway", "baggageBelt",
                 "booking", "price", "currency", "purchaseDate", "cancelled", "divertedTo", "operatingAirline", "operatingFlightNumber",
-                "estimated", "arrDate", "connection")) {
+                "estimated", "arrDate", "connection", "dataSource")) {
                 extra[key] = col(key)
             }
         }
@@ -576,8 +579,9 @@ object Csv {
             )
             val depLocal = depTime?.takeIf { !it.utc }
             val arrLocal = arrTime?.takeIf { !it.utc }
-            // The flight date is the local date of the scheduled departure: a local departure cell's own date wins.
-            val flightDate = depLocal?.date ?: date
+            // The flight date is the file's date column, an anchor; a local departure cell with a date of its own keeps it
+            // as the departure's date (depLocalDate).
+            val flightDate = date
             // Local actual times and takeoff/landing keep their date; one without a date gets it from the local
             // scheduled times and the flight date by the usual rules, reckoned in wall-clock time.
             fun localWall(i: Int) = cells[i]?.takeIf { !it.utc && it.date != null }?.let { FlightTimes.wall(it.date!!, it.hour * 60 + it.minute) }
@@ -649,7 +653,9 @@ object Csv {
                 operatingFlightNumber = extraField("operatingFlightNumber"),
                 scheduledEstimated = truthy(extraField("estimated")),
                 arrLocalDate = arrLocal?.let { it.date ?: arrDate },
+                depLocalDate = depLocal?.date?.takeIf { it != flightDate },
                 grouped = truthy(extraField("connection")),
+                dataSource = extraField("dataSource"),
             )
         }
         return out

@@ -92,15 +92,15 @@ private fun tripSummary(trip: List<Flight>): String? {
     return "Trip " + listOfNotNull(time, cost.ifEmpty { null }).joinToString(" · ")
 }
 
-private enum class PillKind { LATE, GOOD, BAD, SOON }
+internal enum class PillKind { LATE, GOOD, BAD, SOON }
 
-private class Pill(val text: String, val kind: PillKind)
+internal class Pill(val text: String, val kind: PillKind)
 
 /**
  * What the pill on a flight says: cancelled or diverted; for a flight still to come, when it leaves; otherwise how
  * late it arrived ("~" when estimated from its landing, as in the statistics, but never "~On time").
  */
-private fun pillFor(f: Flight, now: Long, taxi: TaxiTimes?): Pill? {
+internal fun pillFor(f: Flight, now: Long, taxi: TaxiTimes?): Pill? {
     if (f.cancelled) return Pill("Cancelled", PillKind.BAD)
     if (f.divertedTo.isNotEmpty()) return Pill("Diverted to ${f.divertedTo}", PillKind.LATE)
     if (!FlightTimes.departedBy(f, now)) return Pill(countdown(f, now), PillKind.SOON)
@@ -357,15 +357,18 @@ private fun End(f: Flight, departure: Boolean, taxi: TaxiTimes?, modifier: Modif
     }
 }
 
+/** How an actual gate time compares with the schedule: 15 minutes or more late, early, or neither. */
+internal enum class Tone { PLAIN, LATE, EARLY }
+
 /**
- * The scheduled time and the actual one. When they differ, the scheduled time is struck through, before the actual
- * departure and after the actual arrival; the actual time is red when 15 minutes or more late and green when early.
- * Without the actual gate time, it is estimated from the takeoff or landing with the airport's usual taxi time and
- * shown with "~" (one that comes out at the scheduled time shows just the schedule).
+ * One end's times as shown: [main], the actual time, or the scheduled one without it, and [struck], the scheduled time
+ * when an actual one differs from it, with [tone] for the actual time's colour. Without the actual gate time, it is
+ * estimated from the takeoff or landing with the airport's usual taxi time and shown with "~" (one that comes out at the
+ * scheduled time shows just the schedule). [actual]: an actual or estimated gate time is known.
  */
-@Composable
-private fun Times(f: Flight, departure: Boolean, taxi: TaxiTimes?) {
-    val inUtc = Units.time == TimeMode.UTC
+internal class EndTimes(val main: AnnotatedString?, val struck: AnnotatedString?, val tone: Tone, val actual: Boolean)
+
+internal fun endTimes(f: Flight, departure: Boolean, taxi: TaxiTimes?, inUtc: Boolean): EndTimes {
     val scheduledKind = if (departure) FlightTimes.Kind.SCHEDULED_DEPARTURE else FlightTimes.Kind.SCHEDULED_ARRIVAL
     val gateKind = if (departure) FlightTimes.Kind.ACTUAL_DEPARTURE else FlightTimes.Kind.ACTUAL_ARRIVAL
     val scheduled = FlightTimes.clock(f, scheduledKind, inUtc)
@@ -375,31 +378,47 @@ private fun Times(f: Flight, departure: Boolean, taxi: TaxiTimes?) {
     val timed = estimatedGate?.let { if (departure) f.copy(actualDepUtc = it) else f.copy(actualArrUtc = it) } ?: f
     val actual = FlightTimes.clock(timed, gateKind, inUtc)
     val delay = FlightTimes.delayMinutes(timed, departure)
-    val status = statusColors
-    val colors = MaterialTheme.colorScheme
-    val actualColor = when {
-        delay == null -> colors.onSurface
-        delay >= TimeStats.ON_TIME_MINUTES -> status.late
-        delay < 0 -> status.early
-        else -> colors.onSurface
-    }
     val sameTime = scheduled != null && actual != null &&
         scheduled.hour == actual.hour && scheduled.minute == actual.minute && scheduled.dayShift == actual.dayShift
-    val struck = scheduled.takeIf { actual != null && !sameTime }
     val estimated = estimatedGate != null && !sameTime
     val main = if (estimatedGate != null && sameTime) scheduled else actual ?: scheduled
+    val tone = when {
+        actual == null || sameTime || delay == null -> Tone.PLAIN
+        delay >= TimeStats.ON_TIME_MINUTES -> Tone.LATE
+        delay < 0 -> Tone.EARLY
+        else -> Tone.PLAIN
+    }
+    return EndTimes(
+        main = main?.let { clockText(it, estimated || (actual == null && FlightTimes.isEstimated(f, scheduledKind)), inUtc) },
+        struck = scheduled.takeIf { actual != null && !sameTime }?.let { clockText(it, false, inUtc) },
+        tone = tone,
+        actual = actual != null,
+    )
+}
+
+/** The colour of an actual time of [tone]. */
+@Composable
+internal fun toneColor(tone: Tone): Color = when (tone) {
+    Tone.LATE -> statusColors.late
+    Tone.EARLY -> statusColors.early
+    Tone.PLAIN -> MaterialTheme.colorScheme.onSurface
+}
+
+/**
+ * The scheduled time and the actual one ([endTimes]). When they differ, the scheduled time is struck through, before
+ * the actual departure and after the actual arrival; the actual time is red when 15 minutes or more late and green when
+ * early.
+ */
+@Composable
+private fun Times(f: Flight, departure: Boolean, taxi: TaxiTimes?) {
+    val times = endTimes(f, departure, taxi, Units.time == TimeMode.UTC)
+    val colors = MaterialTheme.colorScheme
     val big = TextStyle(fontSize = 18.sp, fontWeight = FontWeight.Medium)
     val small = TextStyle(fontSize = 14.sp, color = colors.onSurfaceVariant, textDecoration = TextDecoration.LineThrough)
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (departure && struck != null) Text(clockText(struck, false, inUtc), Modifier.alignByBaseline(), style = small)
-        Text(
-            if (main == null) AnnotatedString("—")
-            else clockText(main, estimated || (actual == null && FlightTimes.isEstimated(f, scheduledKind)), inUtc),
-            Modifier.alignByBaseline(),
-            style = big,
-            color = if (actual != null && !sameTime) actualColor else colors.onSurface,
-        )
-        if (!departure && struck != null) Text(clockText(struck, false, inUtc), Modifier.alignByBaseline(), style = small)
+        if (departure && times.struck != null) Text(times.struck, Modifier.alignByBaseline(), style = small)
+        Text(times.main ?: AnnotatedString("—"), Modifier.alignByBaseline(), style = big, color = toneColor(times.tone))
+        if (!departure && times.struck != null) Text(times.struck, Modifier.alignByBaseline(), style = small)
     }
 }
 
@@ -418,7 +437,7 @@ private fun estimatedGateTime(f: Flight, departure: Boolean, taxi: TaxiTimes): L
  * "11:07", "~10:15", "09:05" with a small raised "+1". Bare in the zone the user chose; a small "UTC" (local mode) or
  * "local" (UTC mode) when the airport's UTC offset is unknown, as Format.timeShort says.
  */
-private fun clockText(c: FlightTimes.Clock, estimated: Boolean, inUtc: Boolean) = buildAnnotatedString {
+internal fun clockText(c: FlightTimes.Clock, estimated: Boolean, inUtc: Boolean) = buildAnnotatedString {
     if (estimated) append("~")
     append(Format.time(c.hour, c.minute))
     val shift = when {

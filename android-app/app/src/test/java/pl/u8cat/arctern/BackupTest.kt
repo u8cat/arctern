@@ -39,6 +39,7 @@ class BackupTest {
         cancelled = true, divertedTo = "BOS",
         operatingAirlineCode = "UA", operatingAirlineName = "United Airlines", operatingFlightNumber = "UA9001",
         trackDistance = 11500.123, scheduledEstimated = true, arrLocalDate = 1_709_510_400_000L, grouped = true,
+        dataSource = "Airline e-mail; boarding pass", depLocalDate = 1_709_337_600_000L,
     )
 
     private val gpx = """<?xml version="1.0"?><gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg>""" +

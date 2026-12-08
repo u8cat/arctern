@@ -12,7 +12,7 @@ object FlightFields {
     enum class Key {
         DEPARTURE, ACTUAL_DEPARTURE, TAKEOFF, LANDING, ARRIVAL, ACTUAL_ARRIVAL, FLIGHT_NUMBER, AIRLINE, OPERATED_BY,
         AIRCRAFT, REGISTRATION, DEPARTURE_INFO, ARRIVAL_INFO, BAGGAGE_BELT, SEAT, SEAT_TYPE, CLASS, REASON, BOOKING,
-        PRICE, PURCHASE_DATE, STATUS, NOTES, DURATION,
+        PRICE, PURCHASE_DATE, STATUS, NOTES, DATA_SOURCE, DURATION,
     }
 
     /** A value that is compared and copied as a unit; [read] gives its comparable form, "" when empty. */
@@ -31,7 +31,7 @@ object FlightFields {
         Part({ normalize(get(it)) }, { to, from -> to.set(get(from)) })
 
     private fun departure(f: Flight): String =
-        f.depUtc?.toString() ?: if (f.depHour >= 0) "local ${f.flightDate} ${f.depHour}:${f.depMinute}" else ""
+        f.depUtc?.toString() ?: if (f.depHour >= 0) "local ${f.depLocalDate ?: f.flightDate} ${f.depHour}:${f.depMinute}" else ""
 
     private fun arrival(f: Flight): String =
         f.arrUtc?.toString() ?: if (f.arrHour >= 0) "local ${f.arrLocalDate ?: ""} ${f.arrHour}:${f.arrMinute}" else ""
@@ -48,7 +48,7 @@ object FlightFields {
         Field(Key.DEPARTURE, "Scheduled departure", listOf(
             Part(::departure) { to, from ->
                 to.copy(flightDate = from.flightDate, depHour = from.depHour, depMinute = from.depMinute,
-                    depUtc = from.depUtc, depUtcOffset = from.depUtcOffset)
+                    depLocalDate = from.depLocalDate, depUtc = from.depUtc, depUtcOffset = from.depUtcOffset)
             },
             Part({ if (it.scheduledEstimated) "estimated" else "" }, { to, from -> to.copy(scheduledEstimated = from.scheduledEstimated) }),
         )),
@@ -104,6 +104,7 @@ object FlightFields {
             text(Flight::divertedTo, { copy(divertedTo = it) }, ::code),
         )),
         Field(Key.NOTES, "Notes", listOf(text(Flight::notes, { copy(notes = it) }, String::trim))),
+        Field(Key.DATA_SOURCE, "Data source", listOf(text(Flight::dataSource, { copy(dataSource = it) }, String::trim))),
         Field(Key.DURATION, "Duration", listOf(Part(::duration) { to, from -> to.copy(durationMinutes = from.durationMinutes) })),
     )
 

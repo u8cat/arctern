@@ -377,6 +377,7 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
     flightDetail?.let { f ->
         FlightDetailScreen(
             flight = f,
+            taxi = ref?.taxiTimes,
             issues = issues[f.id].orEmpty(),
             milestones = milestones.filter { it.flight.id == f.id }.map { it.text },
             onBack = { flightDetail = null },

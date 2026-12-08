@@ -136,234 +136,6 @@ private fun matchesQuery(f: Flight, query: String): Boolean {
 }
 
 @Composable
-private fun DetailRow(label: String, value: String) {
-    if (value.isBlank()) return
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-        Text(
-            label,
-            modifier = Modifier.width(120.dp),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-    }
-}
-
-@Composable
-internal fun FlightDetailScreen(
-    flight: Flight,
-    onBack: () -> Unit,
-    onEdit: (() -> Unit)? = null,
-    onDelete: (() -> Unit)? = null,
-    issues: List<Connections.Issue> = emptyList(),
-    track: FlightTrack? = null,
-    onAttachTrack: (() -> Unit)? = null,
-    onRemoveTrack: (() -> Unit)? = null,
-    milestones: List<String> = emptyList(),
-) {
-    var iconSheet by remember { mutableStateOf(false) }
-    if (iconSheet) AirlineIconSheet(flight, onDismiss = { iconSheet = false })
-    Scaffold(
-        topBar = {
-            ScreenTopBar(
-                title = "Flight Details",
-                navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.size(32.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
-                },
-                actions = {
-                    if (onEdit != null) {
-                        IconButton(onClick = onEdit, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.Edit, contentDescription = "Edit") }
-                    }
-                    if (onDelete != null) {
-                        IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.error) }
-                    }
-                },
-            )
-        },
-        contentWindowInsets = WindowInsets(0),
-    ) { pad ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(pad)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-        ) {
-            // Route header
-            PanelCard {
-                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            Format.code(flight.departureIata, flight.departureIcao),
-                            style = MaterialTheme.typography.displaySmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        Text("  →  ", style = MaterialTheme.typography.titleLarge)
-                        Text(
-                            Format.code(flight.arrivalIata, flight.arrivalIcao),
-                            style = MaterialTheme.typography.displaySmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.tertiary,
-                        )
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        buildString {
-                            append(Format.date(flight.flightDate))
-                            if (flight.airlineName.isNotEmpty() || flight.airlineIata.isNotEmpty()) {
-                                append(" · ").append(flight.airlineName.ifEmpty { flight.airlineIata })
-                            }
-                            if (flight.flightNumber.isNotEmpty()) append(" · ").append(flight.flightNumber)
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(12.dp))
-
-            if (issues.isNotEmpty()) {
-                PanelCard {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        issues.forEach { issue ->
-                            Row(verticalAlignment = Alignment.Top) {
-                                IssueMarker(issue.level, Modifier.padding(top = 1.dp), size = 16.dp)
-                                Spacer(Modifier.width(8.dp))
-                                Text(issueText(issue), style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                        if (flight.confirmed && issues.any { it.level == Connections.Level.WARNING }) {
-                            Text(
-                                "You confirmed this flight's data is accurate, so My Flights doesn't show its \u26A0\uFE0F.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-            }
-
-            // Departure / Arrival
-            PanelCard {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SectionHeader("Route")
-                    Spacer(Modifier.height(2.dp))
-                    Text("DEPARTURE", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(
-                        buildString {
-                            append(flight.departureName.ifEmpty { Format.code(flight.departureIata, flight.departureIcao) })
-                            if (flight.departureCity.isNotEmpty()) append(", ").append(flight.departureCity)
-                            if (flight.departureCountry.isNotEmpty()) append(", ").append(flight.departureCountry)
-                        },
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.Medium,
-                    )
-                    Text(
-                        "${Format.code(flight.departureIata, flight.departureIcao)}${if (flight.departureIcao.isNotEmpty()) " / ${flight.departureIcao}" else ""} · ${Format.departureShort(flight)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    airportInfo("Terminal" to flight.depTerminal, "Gate" to flight.depGate, "Runway" to flight.depRunway)?.let {
-                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-                    Text("ARRIVAL", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(
-                        buildString {
-                            append(flight.arrivalName.ifEmpty { Format.code(flight.arrivalIata, flight.arrivalIcao) })
-                            if (flight.arrivalCity.isNotEmpty()) append(", ").append(flight.arrivalCity)
-                            if (flight.arrivalCountry.isNotEmpty()) append(", ").append(flight.arrivalCountry)
-                        },
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.Medium,
-                    )
-                    Text(
-                        "${Format.code(flight.arrivalIata, flight.arrivalIcao)}${if (flight.arrivalIcao.isNotEmpty()) " / ${flight.arrivalIcao}" else ""} · ${Format.arrivalShort(flight)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    airportInfo(
-                        "Terminal" to flight.arrTerminal, "Gate" to flight.arrGate, "Runway" to flight.arrRunway,
-                        "Belt" to flight.baggageBelt,
-                    )?.let {
-                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(12.dp))
-
-            // Details
-            PanelCard {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SectionHeader("Details")
-                    Spacer(Modifier.height(2.dp))
-                    DetailRow("Status", statusText(flight))
-                    if (flight.grouped) DetailRow("Trip", "Connection flight: continues the trip of the flight before it")
-                    AirlineDetailRow(flight, onClick = if (AirlineIcons.key(flight) != null) ({ iconSheet = true }) else null)
-                    DetailRow("Flight No.", flight.flightNumber)
-                    DetailRow(
-                        "Operated by",
-                        listOf(flight.operatingAirlineName.ifEmpty { flight.operatingAirlineCode }, flight.operatingFlightNumber)
-                            .filter { it.isNotBlank() }.joinToString(" "),
-                    )
-                    DetailRow("Aircraft", flight.aircraftName.ifEmpty { flight.aircraftType })
-                    DetailRow("Registration", flight.registration)
-                    DetailRow("Flight date", Format.date(flight.flightDate))
-                    TimeRow("Scheduled dep.", flight, FlightTimes.Kind.SCHEDULED_DEPARTURE)
-                    TimeRow("Actual dep.", flight, FlightTimes.Kind.ACTUAL_DEPARTURE, FlightTimes.delayMinutes(flight, departure = true))
-                    TimeRow("Takeoff", flight, FlightTimes.Kind.TAKEOFF)
-                    TimeRow("Landing", flight, FlightTimes.Kind.LANDING)
-                    TimeRow("Scheduled arr.", flight, FlightTimes.Kind.SCHEDULED_ARRIVAL)
-                    TimeRow("Actual arr.", flight, FlightTimes.Kind.ACTUAL_ARRIVAL, FlightTimes.delayMinutes(flight, departure = false))
-                    FlightTimes.span(flight.actualDepUtc, flight.takeoffUtc)?.let { DetailRow("Taxi out", Format.duration(it)) }
-                    FlightTimes.span(flight.takeoffUtc, flight.landingUtc)?.let { DetailRow("Air time", Format.duration(it)) }
-                    FlightTimes.span(flight.landingUtc, flight.actualArrUtc)?.let { DetailRow("Taxi in", Format.duration(it)) }
-                    DetailRow("Duration", Format.flightDuration(flight))
-                    DetailRow("Distance", Format.distance(flight.distance) + if (flight.trackDistance != null) " (track)" else "")
-                    DetailRow("Seat", flight.seatNumber)
-                    DetailRow("Seat Type", flight.seatType)
-                    DetailRow("Class", flight.cabinClass)
-                    DetailRow("Reason", flight.flightReason)
-                    DetailRow("Booking ref.", flight.bookingReference)
-                    DetailRow("Price", Format.price(flight))
-                    DetailRow("Purchased", flight.purchaseDate?.let { Format.date(it) }.orEmpty())
-                    if (flight.notes.isNotBlank()) {
-                        DetailRow("Notes", flight.notes)
-                    }
-                    DetailRow("Milestones", milestones.joinToString("\n"))
-                }
-            }
-
-            if (onAttachTrack != null) {
-                Spacer(Modifier.height(12.dp))
-                PanelCard {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SectionHeader("Track")
-                        val points = remember(track) { track?.let { Tracks.decode(it.points).size } ?: 0 }
-                        Text(
-                            if (track == null) "Attach a GPX or KML recording of this flight; its length becomes the flight's distance."
-                            else "${track.name} · $points points · ${Format.distance(flight.trackDistance ?: 0.0)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = onAttachTrack) { Text(if (track == null) "Attach GPX/KML" else "Replace") }
-                            if (track != null && onRemoveTrack != null) {
-                                OutlinedButton(onClick = onRemoveTrack) { Text("Remove") }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 fun FlightsScreen(vm: ArcternViewModel = viewModel()) {
     val flights by vm.flights.collectAsStateWithLifecycle()
     val ref by vm.refData.collectAsStateWithLifecycle()
@@ -488,7 +260,11 @@ fun FlightsScreen(vm: ArcternViewModel = viewModel()) {
     detail?.let { shown ->
         val flight = flights.find { it.id == shown.id } ?: shown // stays current after an edit or a track change
         var track by remember(flight.id) { mutableStateOf<FlightTrack?>(null) }
-        LaunchedEffect(flight.id, flight.trackDistance) { track = vm.track(flight.id) }
+        var altitudes by remember(flight.id) { mutableStateOf(emptyList<Double>()) }
+        LaunchedEffect(flight.id, flight.trackDistance) {
+            track = vm.track(flight.id)
+            altitudes = vm.trackAltitudes(flight.id)
+        }
         var trackResult by remember(flight.id) { mutableStateOf<ArcternViewModel.TrackResult?>(null) }
         var trackReview by remember(flight.id) { mutableStateOf<FlightMerge.Conflict?>(null) }
         fun attach(name: String, text: String) {
@@ -554,11 +330,16 @@ fun FlightsScreen(vm: ArcternViewModel = viewModel()) {
         }
         FlightDetailScreen(
             flight = flight,
+            trip = trips.firstOrNull { trip -> trip.any { it.id == flight.id } } ?: listOf(flight),
+            now = now,
+            taxi = ref?.taxiTimes,
             issues = issues[flight.id].orEmpty(),
             milestones = milestones.filter { it.flight.id == flight.id }.map { it.text },
             track = track,
+            altitudes = altitudes,
             onAttachTrack = { trackPicker.launch("*/*") },
             onRemoveTrack = { vm.removeTrack(flight.id) },
+            onOpenFlight = { detail = it },
             onBack = { detail = null },
             onEdit = {
                 editing = flight
@@ -832,16 +613,4 @@ internal fun statusText(f: Flight): String = when {
     f.cancelled -> "Cancelled"
     f.divertedTo.isNotEmpty() -> "Diverted to ${f.divertedTo}"
     else -> ""
-}
-
-/** "Terminal 1 · Gate A12 · Runway 27L" (or "Evans Terminal · Gate D10"), or null when none is known. */
-private fun airportInfo(vararg parts: Pair<String, String>): String? =
-    parts.filter { it.second.isNotBlank() }.joinToString(" · ") { Format.labelled(it.first, it.second) }.ifEmpty { null }
-
-/** One of the flight's times, with how late or early it was when [delay] is given; nothing when unknown. */
-@Composable
-private fun TimeRow(label: String, flight: Flight, kind: FlightTimes.Kind, delay: Int? = null) {
-    val text = Format.timeDetail(flight, kind)
-    if (text == "—") return
-    DetailRow(label, if (delay != null) "$text · ${Format.delay(delay)}" else text)
 }

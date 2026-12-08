@@ -133,6 +133,11 @@ class FlightRecordTest {
         assertEquals(4321.05, back.price!!, 0.0)
         assertEquals("CNY", back.priceCurrency)
         assertEquals(day("2026-05-20"), back.purchaseDate)
+        // The data source, kept apart from the notes; multi-line text survives the quoting.
+        val sourced = f.copy(notes = "Window seat", dataSource = "Airline e-mail\nFlightera: \"takeoff 01:12\", landing 05:40")
+        val sourcedBack = Csv.parseFlights(Csv.serialize(listOf(sourced))).single()
+        assertEquals("Window seat", sourcedBack.notes)
+        assertEquals(sourced.dataSource, sourcedBack.dataSource)
         val cancelled = Csv.parseFlights(Csv.serialize(listOf(f.copy(cancelled = true)))).single()
         assertTrue(cancelled.cancelled)
     }
@@ -315,12 +320,12 @@ class FlightRecordTest {
 
     @Test
     fun localDateTimeCells_keepTheirDate_onImport() {
-        // A local departure cell's own date is the flight date; other local cells keep theirs.
+        // The date column is the flight date, an anchor; local cells with a date keep theirs, the departure's too.
         val csv = "Date,From,To,Gate Departure (Scheduled),Gate Arrival (Scheduled),Gate Arrival (Actual)\n" +
             "2026-07-01,CDG,JFK,2026-07-02T00:30,2026-07-02T02:55,2026-07-03T01:10\n"
         val f = Enricher.enrich(Csv.parseFlights(csv).single(), ref)
-        assertEquals(day("2026-07-02"), f.flightDate)
-        assertEquals(utc("2026-07-01T22:30:00Z"), f.depUtc)
+        assertEquals(day("2026-07-01"), f.flightDate)
+        assertEquals(utc("2026-07-01T22:30:00Z"), f.depUtc) // 00:30 on 2 July in Paris
         assertEquals(utc("2026-07-02T06:55:00Z"), f.arrUtc)
         assertEquals(utc("2026-07-03T05:10:00Z"), f.actualArrUtc) // a day late, as dated
     }

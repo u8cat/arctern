@@ -8,7 +8,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import pl.u8cat.arctern.util.Groups
 
-@Database(entities = [Flight::class, FlightTrack::class], version = 2, exportSchema = false)
+@Database(entities = [Flight::class, FlightTrack::class], version = 3, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun flightDao(): FlightDao
     abstract fun trackDao(): TrackDao
@@ -70,6 +70,17 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v3 (app 0.1.2): `dataSource`, where a flight's data came from, apart from its notes; `depLocalDate`, the local
+         * date of a scheduled departure still waiting for its time zone, when it isn't the flight date.
+         */
+        internal val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE flights ADD COLUMN dataSource TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE flights ADD COLUMN depLocalDate INTEGER")
+            }
+        }
+
         fun get(context: Context): AppDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -77,7 +88,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "arctern.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { instance = it }
             }

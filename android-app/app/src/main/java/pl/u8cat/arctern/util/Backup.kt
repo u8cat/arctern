@@ -277,6 +277,8 @@ object Backup {
         put("scheduledEstimated", f.scheduledEstimated)
         put("grouped", f.grouped)
         putIfKnown("arrLocalDate", f.arrLocalDate)
+        put("dataSource", f.dataSource)
+        putIfKnown("depLocalDate", f.depLocalDate)
     }
 
     /** The flight [flightToJson] wrote; fields missing from the file get the defaults. */
@@ -349,6 +351,8 @@ object Backup {
             scheduledEstimated = o.optBoolean("scheduledEstimated"),
             arrLocalDate = long("arrLocalDate"),
             grouped = o.optBoolean("grouped"),
+            dataSource = str("dataSource"),
+            depLocalDate = long("depLocalDate"),
         )
     }
 }

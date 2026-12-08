@@ -14,7 +14,8 @@ import kotlin.math.roundToInt
  * Flight times. A flight stores UTC instants — scheduled departure/arrival (depUtc/arrUtc), actual gate departure and
  * arrival, takeoff and landing — plus each airport's UTC offset (depUtcOffset/arrUtcOffset, shared by the times at
  * that airport). A local time whose airport has no known time zone is kept as a local date and time (depHour/arrHour
- * on the flight date/arrLocalDate, or the …Local wall clocks) and converted by [resolve] once the zone is known.
+ * on depLocalDate/arrLocalDate, by default the flight date, or the …Local wall clocks) and converted by [resolve] once
+ * the zone is known. The flight date is an anchor that the user and the airline give; each time has its own date.
  *
  * The flight date is the date flight trackers give a flight: the local date of the scheduled departure. It is the
  * same in local and UTC time mode, so lists and statistics by date don't change with the setting, and every time's
@@ -43,7 +44,8 @@ object FlightTimes {
     data class Clock(val hour: Int, val minute: Int, val dayShift: Int, val utc: Boolean, val offsetMinutes: Int?)
 
     /**
-     * Wall clocks in minutes after midnight, null where not given. [schedArrDays]: the scheduled arrival is on the
+     * Wall clocks in minutes after midnight, null where not given. [schedDepDays]: the scheduled departure is on the
+     * flight date plus that many days (null: on the flight date). [schedArrDays]: the scheduled arrival is on the
      * flight date plus that many days (an explicitly chosen arrival date; null = first such time after departure).
      */
     data class Clocks(
@@ -54,6 +56,7 @@ object FlightTimes {
         val takeoff: Int? = null,
         val landing: Int? = null,
         val schedArrDays: Int? = null,
+        val schedDepDays: Int? = null,
     )
 
     /** UTC instants (epoch millis), null where unknown. */
@@ -80,7 +83,7 @@ object FlightTimes {
      * it were UTC). The scheduled departure is on the flight date; a scheduled arrival without a date is shown on it too.
      */
     fun localWall(f: Flight, kind: Kind): Long? = when (kind) {
-        Kind.SCHEDULED_DEPARTURE -> clockOf(f.depHour, f.depMinute)?.let { f.flightDate + it * MINUTE }
+        Kind.SCHEDULED_DEPARTURE -> clockOf(f.depHour, f.depMinute)?.let { (f.depLocalDate ?: f.flightDate) + it * MINUTE }
         Kind.ACTUAL_DEPARTURE -> f.actualDepLocal
         Kind.TAKEOFF -> f.takeoffLocal
         Kind.LANDING -> f.landingLocal
@@ -132,7 +135,7 @@ object FlightTimes {
     /** When the flight leaves, as [departedBy] reckons it (a local clock without its zone read as UTC). */
     fun leavesAt(f: Flight): Long =
         f.actualDepUtc ?: f.takeoffUtc ?: f.depUtc ?: f.actualDepLocal ?: f.takeoffLocal
-            ?: (f.flightDate + if (f.depHour >= 0) (f.depHour * 60L + f.depMinute) * MINUTE else 0L)
+            ?: ((f.depLocalDate ?: f.flightDate) + if (f.depHour >= 0) (f.depHour * 60L + f.depMinute) * MINUTE else 0L)
 
     /** Local hour of departure (for early/night statistics), or null if unknown. */
     fun localDepartureHour(f: Flight): Int? = effectiveDepartureClock(f, inUtc = false)?.takeIf { !it.utc }?.hour
@@ -242,7 +245,7 @@ object FlightTimes {
         var la = known.landing
         fun waiting(clock: Int?, instant: Long?) = clock != null && instant == null
 
-        if (sd == null && clocks.schedDep != null && depZone != null) sd = at(date, clocks.schedDep, depZone)
+        if (sd == null && clocks.schedDep != null && depZone != null) sd = at(date.plusDays((clocks.schedDepDays ?: 0).toLong()), clocks.schedDep, depZone)
         val depWaits = waiting(clocks.schedDep, sd)
         if (sa == null && clocks.schedArr != null && arrZone != null && clocks.schedArrDays != null) {
             sa = at(date.plusDays(clocks.schedArrDays.toLong()), clocks.schedArr, arrZone)
@@ -281,8 +284,8 @@ object FlightTimes {
 
     /**
      * Brings a flight's times into stored form with the airports' time zones: converts waiting local times to UTC
-     * once the zone is known (a dated one directly; a scheduled arrival without a date by [place]), fills in the UTC
-     * offsets, and makes the flight date the local date of the scheduled departure once that is known.
+     * once the zone is known (a dated one directly; a scheduled arrival without a date by [place]) and fills in the UTC
+     * offsets. The flight date stays as given: an anchor, not necessarily the scheduled departure's local date.
      */
     fun resolve(f: Flight, dep: Airport?, arr: Airport?): Flight {
         val depZone = zoneOf(dep)
@@ -297,6 +300,7 @@ object FlightTimes {
         val clocks = Clocks(
             schedDep = clockOf(f.depHour, f.depMinute), schedArr = clockOf(f.arrHour, f.arrMinute),
             schedArrDays = f.arrLocalDate?.let { ((it - f.flightDate) / DAY).toInt() },
+            schedDepDays = f.depLocalDate?.let { ((it - f.flightDate) / DAY).toInt() },
         )
         val p = place(known, clocks, date, depZone, arrZone)
         val depWaits = clocks.schedDep != null && p.schedDep == null
@@ -304,12 +308,12 @@ object FlightTimes {
         val depAnchor = p.schedDep ?: p.actualDep ?: p.takeoff
         val arrAnchor = p.schedArr ?: p.actualArr ?: p.landing
         return f.copy(
-            flightDate = if (p.schedDep != null && depZone != null) localDateMillis(p.schedDep, depZone) else f.flightDate,
             depHour = if (depWaits) f.depHour else -1,
             depMinute = if (depWaits) f.depMinute else -1,
             arrHour = if (arrWaits) f.arrHour else -1,
             arrMinute = if (arrWaits) f.arrMinute else -1,
             arrLocalDate = if (arrWaits) f.arrLocalDate else null,
+            depLocalDate = if (depWaits) f.depLocalDate else null,
             depUtc = p.schedDep,
             arrUtc = p.schedArr,
             actualDepUtc = p.actualDep,

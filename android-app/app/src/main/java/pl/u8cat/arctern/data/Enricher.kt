@@ -251,7 +251,7 @@ object Enricher {
         if (f.durationMinutes > 0) return f.durationMinutes
         val d = FlightTimes.departure(f, inUtc = false) ?: return 0
         val a = FlightTimes.arrival(f, inUtc = false) ?: return 0
-        return durationMinutes(f.flightDate, d.hour, d.minute, a.hour, a.minute, dep.takeIf { !d.utc }, arr.takeIf { !a.utc })
+        return durationMinutes(f.depLocalDate ?: f.flightDate, d.hour, d.minute, a.hour, a.minute, dep.takeIf { !d.utc }, arr.takeIf { !a.utc })
     }
 
     fun enrich(flight: Flight, ref: ReferenceData): Flight {

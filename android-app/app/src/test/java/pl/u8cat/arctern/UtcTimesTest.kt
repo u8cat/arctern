@@ -126,22 +126,34 @@ class UtcTimesTest {
     }
 
     @Test
-    fun utcEntry_isExact_andTheStoredDateBecomesLocal() {
-        // 15:30 UTC on 1 March is 00:30 on 2 March in Tokyo.
+    fun utcEntry_isExact_andTheFlightDateStaysAsGiven() {
+        // 15:30 UTC on 1 March is 00:30 on 2 March in Tokyo. The flight date is an anchor: it stays 1 March, and each
+        // time shows its own day around it.
         val (dep, arr) = FlightTimes.utcTimes(day("2026-03-01"), 15, 30, 23, 0)
         val f = Enricher.enrich(Flight(id = "1", flightDate = day("2026-03-01"), departureIata = "NRT", arrivalIata = "HNL",
             depUtc = dep, arrUtc = arr), all)
         assertEquals(utc("2026-03-01T15:30:00Z"), f.depUtc)
         assertEquals(utc("2026-03-01T23:00:00Z"), f.arrUtc)
-        assertEquals(day("2026-03-02"), f.flightDate) // stored: the local departure date
+        assertEquals(day("2026-03-01"), f.flightDate)
         assertEquals(450, f.durationMinutes)
-        assertEquals("00:30 · UTC+09:00", Format.departureDetail(f))
-        assertEquals("13:00\u22121 · UTC\u221210:00", Format.arrivalDetail(f)) // lands the day before, by the clock
+        assertEquals("00:30+1 · UTC+09:00", Format.departureDetail(f)) // the day after the flight date, in Tokyo
+        assertEquals("13:00 · UTC\u221210:00", Format.arrivalDetail(f))
 
         Units.time = TimeMode.UTC
-        assertEquals(day("2026-03-02"), f.flightDate) // the same in UTC mode
-        assertEquals("15:30\u22121 · UTC", Format.departureDetail(f)) // the day before the flight date, in UTC
-        assertEquals("23:00\u22121 · UTC", Format.arrivalDetail(f))
+        assertEquals(day("2026-03-01"), f.flightDate) // the same in UTC mode
+        assertEquals("15:30 · UTC", Format.departureDetail(f))
+        assertEquals("23:00 · UTC", Format.arrivalDetail(f))
+    }
+
+    @Test
+    fun aPlannedDepartureWaitingForItsTimeZone_keepsItsOwnDate() {
+        // Typed as 01:10 local on 2 March for a flight dated 1 March, before the airport's zone is known.
+        val waiting = Flight(id = "1", flightDate = day("2026-03-01"), departureIata = "NRT", arrivalIata = "HNL",
+            depHour = 1, depMinute = 10, depLocalDate = day("2026-03-02"))
+        val f = Enricher.enrich(waiting, all)
+        assertEquals(utc("2026-03-01T16:10:00Z"), f.depUtc) // 01:10 on 2 March in Tokyo
+        assertEquals(day("2026-03-01"), f.flightDate)
+        assertEquals(null, f.depLocalDate) // converted, so no longer waiting
     }
 
     @Test

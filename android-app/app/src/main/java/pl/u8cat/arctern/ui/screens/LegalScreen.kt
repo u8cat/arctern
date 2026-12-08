@@ -92,6 +92,7 @@ internal object Legal {
 
     val data = listOf(
         Notice("mwgg/Airports", "MIT License", "licenses/mwgg-Airports.txt", "Airport time zones."),
+        Notice("flag-icons", "MIT License", "flags/LICENSE", "Country flags."),
         Notice(
             "OpenTravelData", "CC BY 4.0", null,
             "The cities airports are sold under (such as New York for Newark) are adapted from OpenTravelData.",

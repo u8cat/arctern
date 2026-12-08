@@ -33,8 +33,8 @@ data class Flight(
     val flightReason: String = "", // "Leisure" / "Business" / "Crew" / "Other" (added in DB v2)
     val notes: String = "",
     // Local times not yet converted to UTC because the airport's time zone is unknown (-1 = none). FlightTimes.resolve
-    // converts them into depUtc/arrUtc as soon as the zone is known. The scheduled departure's date is the flight
-    // date; the scheduled arrival's is arrLocalDate (null: the first such time after the departure).
+    // converts them into depUtc/arrUtc as soon as the zone is known. The scheduled departure's date is depLocalDate
+    // (null: the flight date); the scheduled arrival's is arrLocalDate (null: the first such time after the departure).
     val depHour: Int = -1,
     val depMinute: Int = -1,
     val arrHour: Int = -1,
@@ -84,4 +84,11 @@ data class Flight(
     // DB v2: a connection — this flight continues the trip of the flight before it (see util/Groups); that first
     // flight carries the trip's price and booking reference.
     val grouped: Boolean = false,
+    // DB v3: where the flight's data came from (trackers, receipts, photos…), kept apart from the user's notes and shown
+    // only on request (the details' menu, "View data source").
+    val dataSource: String = "",
+    // DB v3: local date of the scheduled departure while its clock (depHour/depMinute) waits for the airport's time zone,
+    // when it isn't the flight date: the flight date is an anchor the user and the airline give, and each time has its
+    // own date around it. UTC-midnight millis like flightDate; null: on the flight date.
+    val depLocalDate: Long? = null,
 )

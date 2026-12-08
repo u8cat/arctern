@@ -1,8 +1,30 @@
 package pl.u8cat.arctern.ui.screens
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.rememberTimePickerState
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
+import pl.u8cat.arctern.ui.PanelCard
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,10 +41,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -52,7 +72,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
@@ -156,43 +175,6 @@ internal fun rankedSuggestions(suggestions: List<String>, query: String, max: In
 
 private const val MAX_SUGGESTIONS = 8
 
-/** Read-only dropdown over a fixed set of values; "—" clears the field. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun ChoiceField(
-    label: String,
-    value: String,
-    onChange: (String) -> Unit,
-    options: List<String>,
-    modifier: Modifier = Modifier,
-) {
-    var expanded by remember { mutableStateOf(false) }
-    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }, modifier = modifier) {
-        OutlinedTextField(
-            value = value,
-            onValueChange = {},
-            readOnly = true,
-            label = { Text(label) },
-            singleLine = true,
-            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-            modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryNotEditable),
-        )
-        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            (listOf("") + options).forEach { opt ->
-                DropdownMenuItem(
-                    text = {
-                        if (opt.isEmpty()) Text("—", color = MaterialTheme.colorScheme.onSurfaceVariant) else Text(opt)
-                    },
-                    onClick = {
-                        onChange(opt)
-                        expanded = false
-                    },
-                )
-            }
-        }
-    }
-}
-
 private fun airportSuggestions(ref: ReferenceData): List<String> =
     ref.airports.values
         .map { a -> a to a.iata.ifEmpty { a.icao } }
@@ -243,7 +225,6 @@ fun FlightFormScreen(
     onCancel: () -> Unit,
     hasWarnings: Boolean = false, // the flight shows ⚠️, which the user may confirm away
 ) {
-    val context = LocalContext.current
     val today = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
 
     var flightDate by remember { mutableLongStateOf(editing?.flightDate ?: utcDateMillis(today.get(Calendar.YEAR), today.get(Calendar.MONTH), today.get(Calendar.DAY_OF_MONTH))) }
@@ -258,6 +239,7 @@ fun FlightFormScreen(
     var seatType by remember { mutableStateOf(editing?.seatType ?: "") }
     var flightReason by remember { mutableStateOf(editing?.flightReason ?: "") }
     var notes by remember { mutableStateOf(editing?.notes ?: "") }
+    var dataSource by remember { mutableStateOf(editing?.dataSource ?: "") }
     var confirmed by remember { mutableStateOf(editing?.confirmed ?: false) }
     // Times are typed in the user's time mode, unless this flight's stored times can only be shown the other way: a
     // UTC time whose airport offset is unknown, or a local time still waiting for its airport's time zone.
@@ -309,7 +291,6 @@ fun FlightFormScreen(
         val code = Csv.extractCode(text).takeIf { it.isNotEmpty() } ?: return null
         return ref?.let { r -> FlightTimes.zoneOf(r.airportOn(code, flightDate) ?: r.airport(code)) }
     }
-    val scheduledDeparture = FlightTimes.Kind.SCHEDULED_DEPARTURE.ordinal
 
     /** Every time's date: as picked, else from the flight date and the other times (null without a time or date). */
     fun datesFor(picked: List<Long?>): List<Long?> {
@@ -326,33 +307,14 @@ fun FlightFormScreen(
         }
     }
     val shownDates = datesFor(pickedDates)
-    // The flight date. Typed in UTC with a picked date, the scheduled departure gives it (its local date).
-    val shownFlightDate = run {
-        val day = pickedDates[scheduledDeparture]
-        val clock = parseClock(times[scheduledDeparture])
-        val zone = zoneOf(dep)
-        if (timeInUtc && day != null && clock != null && zone != null) FlightTimes.localDateMillis(day + clock * 60_000L, zone) else flightDate
-    }
+    // The flight date: an anchor, as the date field sets it. Each time has its own date around it.
+    val shownFlightDate = flightDate
 
     /** A new flight date moves the whole flight: picked dates move along. */
     fun setFlightDate(picked: Long) {
         val delta = picked - shownFlightDate
         for (i in pickedDates.indices) pickedDates[i] = pickedDates[i]?.plus(delta)
         flightDate = picked
-    }
-
-    fun showDatePicker(initial: Long, onPicked: (Long) -> Unit) {
-        val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = initial }
-        android.app.DatePickerDialog(
-            context,
-            { _, y, m, d -> onPicked(utcDateMillis(y, m, d)) },
-            cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH),
-        ).show()
-    }
-
-    /** Picks a time's date. In local time the scheduled departure's date is the flight date itself. */
-    fun pickDate(i: Int) = showDatePicker(shownDates[i] ?: shownFlightDate) { picked ->
-        if (i == scheduledDeparture && !timeInUtc) setFlightDate(picked) else pickedDates[i] = picked
     }
 
     fun save() {
@@ -389,8 +351,10 @@ fun FlightFormScreen(
             seatType = seatType,
             flightReason = flightReason,
             notes = notes.trim(),
-            depHour = localDep?.div(60) ?: -1, // on the flight date
+            dataSource = dataSource.trim(),
+            depHour = localDep?.div(60) ?: -1,
             depMinute = localDep?.rem(60) ?: -1,
+            depLocalDate = localDep?.let { day(FlightTimes.Kind.SCHEDULED_DEPARTURE).takeIf { it != shownFlightDate } },
             arrHour = localArr?.div(60) ?: -1,
             arrMinute = localArr?.rem(60) ?: -1,
             arrLocalDate = localArr?.let { day(FlightTimes.Kind.SCHEDULED_ARRIVAL) },
@@ -428,12 +392,62 @@ fun FlightFormScreen(
         onSave(flight)
     }
 
+    // The date or time being picked, if any.
+    var pickingDate by remember { mutableStateOf<DateTarget?>(null) }
+    var pickingTime by remember { mutableStateOf<FlightTimes.Kind?>(null) }
+    // The sections folded away until opened.
+    val open = remember { mutableStateListOf<String>() }
+    fun toggle(section: String) { if (section in open) open.remove(section) else open.add(section) }
+
+    /** "Frankfurt · UTC+1": an end's airport, and in local time its offset from UTC on the flight date. */
+    fun placeLabel(text: String, fallback: String): String {
+        val code = Csv.extractCode(text)
+        val airport = if (code.isEmpty()) null else ref?.let { r -> r.airportOn(code, flightDate) ?: r.airport(code) }
+        val city = airport?.city?.ifEmpty { airport.name }.orEmpty().ifEmpty { code.ifEmpty { fallback } }
+        if (timeInUtc) return city
+        val zone = FlightTimes.zoneOf(airport) ?: return city
+        val offset = zone.rules.getOffset(java.time.Instant.ofEpochMilli(flightDate + DAY_MS / 2)).totalSeconds / 60
+        return "$city · ${utcLabel(offset)}"
+    }
+
+    /** Days after the flight date of the time of [kind] (0 without a date). */
+    fun dayOf(kind: FlightTimes.Kind): Int = shownDates[kind.ordinal]?.let { Math.floorDiv(it - shownFlightDate, DAY_MS).toInt() } ?: 0
+
+    pickingDate?.let { target ->
+        DateDialog(
+            initial = if (target == DateTarget.FLIGHT) shownFlightDate else purchaseDate ?: shownFlightDate,
+            onPicked = { if (target == DateTarget.FLIGHT) setFlightDate(it) else purchaseDate = it },
+            onDismiss = { pickingDate = null },
+        )
+    }
+    pickingTime?.let { kind ->
+        val i = kind.ordinal
+        val day = dayOf(kind)
+        TimeDialog(
+            title = timeTitles.getValue(kind) + " · " + placeLabel(if (kind.departureSide) dep else arr, if (kind.departureSide) "Departure" else "Arrival").substringBefore(" · "),
+            initial = parseClock(times[i]),
+            day = day,
+            flightDate = shownFlightDate,
+            onSet = { minutes, chosen ->
+                times[i] = Format.time(minutes / 60, minutes % 60)
+                // A day picked here is kept; otherwise the time's date keeps following the flight date and the times before it.
+                if (chosen != null && chosen != day) pickedDates[i] = shownFlightDate + chosen * DAY_MS
+            },
+            onClear = if (times[i].isNotBlank()) ({ times[i] = ""; pickedDates[i] = null }) else null,
+            onDismiss = { pickingTime = null },
+        )
+    }
+
+    val canSave = Csv.extractCode(dep).isNotBlank() && Csv.extractCode(arr).isNotBlank()
     Scaffold(
         topBar = {
             ScreenTopBar(
-                title = if (editing == null) "Add Flight" else "Edit Flight",
+                title = if (editing == null) "Add flight" else "Edit flight",
                 navigationIcon = {
-                    IconButton(onClick = onCancel, modifier = Modifier.size(32.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+                    IconButton(onClick = onCancel) { Icon(Icons.Default.Close, contentDescription = "Close without saving") }
+                },
+                actions = {
+                    Button(onClick = { save() }, enabled = canSave, modifier = Modifier.padding(end = 8.dp)) { Text("Save") }
                 },
             )
         },
@@ -444,169 +458,165 @@ fun FlightFormScreen(
                 .fillMaxSize()
                 .padding(pad)
                 .verticalScroll(rememberScrollState())
-                .padding(16.dp)
+                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 20.dp)
                 .imePadding(),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            DateField(
-                "Flight Date",
-                shownFlightDate,
-                onPick = { showDatePicker(shownFlightDate) { setFlightDate(it) } },
-                modifier = Modifier.fillMaxWidth(),
-                supporting = "Local date of the scheduled departure, as flight trackers show it",
-            )
-
-            OutlinedTextField(
-                value = flightNumber,
-                onValueChange = { flightNumber = it.uppercase(Locale.ROOT) },
-                label = { Text("Flight Number") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            AutoCompleteField("Airline", airline, { airline = it }, airlineOpts)
-            AutoCompleteField("From", dep, { dep = it }, airportOpts)
-            AutoCompleteField("To", arr, { arr = it }, airportOpts)
-            AutoCompleteField("Aircraft", aircraft, { aircraft = it }, planeOpts)
-
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
-                    value = registration,
-                    onValueChange = { registration = it },
-                    label = { Text("Registration") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                )
-                OutlinedTextField(
-                    value = seat,
-                    onValueChange = { seat = it },
-                    label = { Text("Seat") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-
-            AutoCompleteField("Class", cabinClass, { cabinClass = Enricher.normalizeCabinClass(it) }, cabinClassOptions)
-
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                ChoiceField("Seat Type", seatType, { seatType = it }, seatTypeOptions, Modifier.weight(1f))
-                ChoiceField("Flight Reason", flightReason, { flightReason = it }, flightReasonOptions, Modifier.weight(1f))
-            }
-
-            Text(
-                if (timeInUtc) "Dates and times in UTC" else "Local dates and times at each airport",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                "A date follows the flight date and the times before it until you pick one.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            for (kind in listOf(
-                FlightTimes.Kind.SCHEDULED_DEPARTURE, FlightTimes.Kind.SCHEDULED_ARRIVAL, FlightTimes.Kind.ACTUAL_DEPARTURE,
-                FlightTimes.Kind.TAKEOFF, FlightTimes.Kind.LANDING, FlightTimes.Kind.ACTUAL_ARRIVAL,
-            )) {
-                val i = kind.ordinal
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    DateField(
-                        kind.label,
-                        shownDates[i],
-                        onPick = { pickDate(i) },
-                        onAutomatic = if (pickedDates[i] != null) ({ pickedDates[i] = null }) else null,
-                        modifier = Modifier.weight(1.5f),
+            // Always open: the flight and its times.
+            FormSection("Flight") {
+                PickerField("Date", Format.dateWithWeekday(shownFlightDate), onClick = { pickingDate = DateTarget.FLIGHT }, Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = flightNumber,
+                        onValueChange = { flightNumber = it.uppercase(Locale.ROOT) },
+                        label = { Text("Flight number") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                        modifier = Modifier.weight(1f),
                     )
-                    TimeField("Time", times[i], { times[i] = it }, Modifier.weight(1f))
+                    AutoCompleteField("Airline", airline, { airline = it }, airlineOpts, Modifier.weight(1f))
                 }
-                if (kind == FlightTimes.Kind.SCHEDULED_ARRIVAL) {
-                    CheckRow("Estimated", estimated, { estimated = it },
-                        info = "The scheduled times are estimates, for example for an old flight added from memory.")
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        AutoCompleteField("From", dep, { dep = it }, airportOpts)
+                        AutoCompleteField("To", arr, { arr = it }, airportOpts)
+                    }
+                    IconButton(onClick = { val d = dep; dep = arr; arr = d }) {
+                        Icon(Icons.Default.SwapVert, contentDescription = "Swap the airports", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
+            FormSection("Times", trailing = if (timeInUtc) "Times in UTC" else "Local time at each airport") {
+                for ((side, kinds) in listOf(
+                    true to listOf(FlightTimes.Kind.SCHEDULED_DEPARTURE, FlightTimes.Kind.ACTUAL_DEPARTURE, FlightTimes.Kind.TAKEOFF),
+                    false to listOf(FlightTimes.Kind.LANDING, FlightTimes.Kind.ACTUAL_ARRIVAL, FlightTimes.Kind.SCHEDULED_ARRIVAL),
+                )) {
+                    Text(
+                        placeLabel(if (side) dep else arr, if (side) "Departure" else "Arrival"),
+                        style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        kinds.forEach { kind ->
+                            TimeSlot(timeLabels.getValue(kind), times[kind.ordinal], dayOf(kind), onClick = { pickingTime = kind }, Modifier.weight(1f))
+                        }
+                    }
+                }
+                CheckRow("Planned times are estimates", estimated, { estimated = it },
+                    info = "The scheduled times are estimates, for example for an old flight added from memory.")
+            }
 
-            Text("Departure airport", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            TerminalField(depTerminal) { depTerminal = it }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                SmallField("Gate", depGate, { depGate = it }, Modifier.weight(1f))
-                SmallField("Runway", depRunway, { depRunway = it }, Modifier.weight(1f))
+            // Folded until opened, each with what it holds.
+            FoldedSection("Gates and runways", gatesSummary(depTerminal, depGate, depRunway, arrTerminal, arrGate, arrRunway, baggageBelt), "gates" in open, { toggle("gates") }) {
+                Text("Departure", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TerminalField(depTerminal) { depTerminal = it }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SmallField("Gate", depGate, { depGate = it }, Modifier.weight(1f))
+                    SmallField("Runway", depRunway, { depRunway = it }, Modifier.weight(1f))
+                }
+                Text("Arrival", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TerminalField(arrTerminal) { arrTerminal = it }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SmallField("Gate", arrGate, { arrGate = it }, Modifier.weight(1f))
+                    SmallField("Runway", arrRunway, { arrRunway = it }, Modifier.weight(1f))
+                }
+                SmallField("Baggage belt", baggageBelt, { baggageBelt = it }, Modifier.fillMaxWidth())
             }
-            Text("Arrival airport", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            TerminalField(arrTerminal) { arrTerminal = it }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                SmallField("Gate", arrGate, { arrGate = it }, Modifier.weight(1f))
-                SmallField("Runway", arrRunway, { arrRunway = it }, Modifier.weight(1f))
+            FoldedSection("Aircraft", summaryOf(aircraft, registration), "aircraft" in open, { toggle("aircraft") }) {
+                AutoCompleteField("Aircraft", aircraft, { aircraft = it }, planeOpts)
+                SmallField("Registration", registration, { registration = it }, Modifier.fillMaxWidth())
             }
-            SmallField("Baggage belt", baggageBelt, { baggageBelt = it }, Modifier.fillMaxWidth())
-            // A connection flight's trip has its price and booking reference on its first flight; values it already
-            // has are kept (and marked ⚠️).
-            if (grouped) {
-                Text(
-                    "This flight continues a trip. The trip's booking reference and price go on its first flight.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+            FoldedSection("Seat", summaryOf(seat, cabinClass, seatType, flightReason), "seat" in open, { toggle("seat") }) {
+                SmallField("Seat", seat, { seat = it }, Modifier.fillMaxWidth())
+                ChipChoice("Class", cabinClass, cabinClassOptions) { cabinClass = it }
+                ChipChoice("Seat type", seatType, seatTypeOptions) { seatType = it }
+                ChipChoice("Reason", flightReason, flightReasonOptions) { flightReason = it }
+            }
+            val priceText = Format.parsePrice(price)?.let { (amount, currency) -> Format.money(amount, priceCurrency.ifBlank { currency }) }
+            FoldedSection(
+                "Booking and price",
+                summaryOf(booking, priceText.orEmpty(), purchaseDate?.let { "bought " + Format.date(it) }.orEmpty()),
+                "booking" in open, { toggle("booking") },
+            ) {
+                // A connection flight's trip has its price and booking reference on its first flight; values it already
+                // has are kept (and marked ⚠️).
+                if (grouped) {
+                    Text(
+                        "This flight continues a trip. The trip's booking reference and price go on its first flight.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                SmallField("Booking reference", booking, { booking = it }, Modifier.fillMaxWidth(), enabled = !grouped)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = price,
+                        onValueChange = { price = it },
+                        label = { Text("Price") },
+                        singleLine = true,
+                        enabled = !grouped,
+                        isError = price.isNotBlank() && Format.parsePrice(price) == null,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(2f),
+                    )
+                    OutlinedTextField(
+                        value = priceCurrency,
+                        onValueChange = { priceCurrency = it.uppercase(Locale.ROOT).take(3) },
+                        label = { Text("Currency") },
+                        placeholder = { Text("e.g. CNY") },
+                        singleLine = true,
+                        enabled = !grouped,
+                        isError = priceCurrency.isNotBlank() && !priceCurrency.matches(Regex("[A-Z]{3}")),
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                PickerField(
+                    "Bought on", purchaseDate?.let { Format.dateWithWeekday(it) }.orEmpty(),
+                    onClick = { pickingDate = DateTarget.PURCHASE }, Modifier.fillMaxWidth(), enabled = !grouped,
+                    onClear = purchaseDate?.let { { purchaseDate = null } },
                 )
             }
-            SmallField("Booking ref.", booking, { booking = it }, Modifier.fillMaxWidth(), enabled = !grouped)
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            FoldedSection(
+                "Codeshare, cancellation, diversion",
+                when {
+                    cancelled -> "Cancelled"
+                    divertedTo.isNotBlank() -> "Diverted to ${Csv.extractCode(divertedTo).ifEmpty { divertedTo.trim() }}"
+                    operatingAirline.isNotBlank() || operatingNumber.isNotBlank() -> "Operated by " + summaryOf(operatingAirline, operatingNumber)
+                    else -> "Flown as booked"
+                },
+                "status" in open, { toggle("status") },
+            ) {
+                AutoCompleteField("Operating airline (codeshare)", operatingAirline, { operatingAirline = it }, airlineOpts)
+                SmallField("Operating flight number", operatingNumber, { operatingNumber = it }, Modifier.fillMaxWidth())
+                CheckRow("Cancelled", cancelled, { cancelled = it },
+                    info = "Cancelled flights stay in your list but are left out of statistics and the map.")
+                AutoCompleteField("Diverted to", divertedTo, { divertedTo = it }, airportOpts)
+            }
+            FoldedSection(
+                "Notes and data source",
+                notes.trim().lineSequence().firstOrNull().orEmpty().ifEmpty { if (dataSource.isNotBlank()) "Data source recorded" else "" },
+                "notes" in open, { toggle("notes") },
+            ) {
                 OutlinedTextField(
-                    value = price,
-                    onValueChange = { price = it },
-                    label = { Text("Price") },
-                    singleLine = true,
-                    enabled = !grouped,
-                    isError = price.isNotBlank() && Format.parsePrice(price) == null,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.weight(1f),
+                    value = notes,
+                    onValueChange = { notes = it },
+                    label = { Text("Notes") },
+                    minLines = 3, // and grows with the text
+                    modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
-                    value = priceCurrency,
-                    onValueChange = { priceCurrency = it.uppercase(Locale.ROOT).take(3) },
-                    label = { Text("Currency") },
-                    placeholder = { Text("e.g. CNY") },
-                    singleLine = true,
-                    enabled = !grouped,
-                    isError = priceCurrency.isNotBlank() && !priceCurrency.matches(Regex("[A-Z]{3}")),
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
-                    modifier = Modifier.weight(1f),
+                    value = dataSource,
+                    onValueChange = { dataSource = it },
+                    label = { Text("Data source") },
+                    supportingText = { Text("Where this flight's details came from. The flight's page shows it from its menu only.") },
+                    minLines = 2,
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
-            DateField(
-                "Purchase date",
-                purchaseDate,
-                onPick = { showDatePicker(purchaseDate ?: shownFlightDate) { purchaseDate = it } },
-                modifier = Modifier.fillMaxWidth(),
-                onAutomatic = purchaseDate?.let { { purchaseDate = null } },
-                clearDescription = "Clear the purchase date",
-                supporting = "When the ticket was bought",
-                enabled = !grouped,
-            )
-
-            AutoCompleteField("Operating airline (codeshare)", operatingAirline, { operatingAirline = it }, airlineOpts)
-            SmallField("Operating flight number", operatingNumber, { operatingNumber = it }, Modifier.fillMaxWidth())
-
-            CheckRow("Cancelled", cancelled, { cancelled = it },
-                info = "Cancelled flights stay in your list but are left out of statistics and the map.")
-            AutoCompleteField("Diverted to", divertedTo, { divertedTo = it }, airportOpts)
-
-            OutlinedTextField(
-                value = notes,
-                onValueChange = { notes = it },
-                label = { Text("Notes") },
-                minLines = 3, // and grows with the text
-                modifier = Modifier.fillMaxWidth(),
-            )
 
             if (hasWarnings || confirmed) {
                 CheckRow("Confirm data is accurate", confirmed, { confirmed = it },
-                    info = "Hides this flight's \u26A0\uFE0F warnings. Errors can't be hidden; fix the data instead.")
-            }
-
-            Button(
-                onClick = { save() },
-                enabled = Csv.extractCode(dep).isNotBlank() && Csv.extractCode(arr).isNotBlank(),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(if (editing == null) "Add Flight" else "Save Changes")
+                    info = "Hides this flight's ⚠️ warnings. Errors can't be hidden; fix the data instead.")
             }
         }
     }
@@ -618,62 +628,6 @@ internal fun parseClock(text: String): Int? {
     val h = m.groupValues[1].toInt()
     val min = m.groupValues[2].toInt()
     return if (h in 0..23 && min in 0..59) h * 60 + min else null
-}
-
-/** A time typed as "HH:MM" (or "HHMM"); flagged when it isn't a valid time. */
-@Composable
-private fun TimeField(label: String, value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onChange,
-        label = { Text(label) },
-        placeholder = { Text("HH:MM") },
-        singleLine = true,
-        isError = value.isNotBlank() && parseClock(value) == null,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-        modifier = modifier,
-    )
-}
-
-/**
- * A date ("2026-12-05"), picked by tapping the field. [onAutomatic], when given, shows a button that lets the date
- * follow the other times again.
- */
-@Composable
-private fun DateField(
-    label: String,
-    date: Long?,
-    onPick: () -> Unit,
-    modifier: Modifier = Modifier,
-    onAutomatic: (() -> Unit)? = null,
-    supporting: String? = null,
-    clearDescription: String = "Date from the other times",
-    enabled: Boolean = true,
-) {
-    val interaction = remember { MutableInteractionSource() }
-    LaunchedEffect(interaction, enabled) {
-        interaction.interactions.collect { if (it is PressInteraction.Release && enabled) onPick() }
-    }
-    OutlinedTextField(
-        value = date?.let { Format.iso(it) }.orEmpty(),
-        onValueChange = {},
-        readOnly = true,
-        enabled = enabled,
-        singleLine = true,
-        label = { Text(label) },
-        supportingText = supporting?.let { { Text(it) } },
-        trailingIcon = {
-            if (onAutomatic != null) {
-                IconButton(onClick = onAutomatic, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Default.Close, contentDescription = clearDescription)
-                }
-            } else {
-                Icon(Icons.Default.DateRange, contentDescription = null)
-            }
-        },
-        interactionSource = interaction,
-        modifier = modifier,
-    )
 }
 
 /** A checkbox with its label; the (i) button next to it explains it in a dialog. */
@@ -725,3 +679,235 @@ private fun TerminalField(value: String, onChange: (String) -> Unit) {
 }
 
 private const val DAY_MS = 86_400_000L
+
+private enum class DateTarget { FLIGHT, PURCHASE }
+
+/** The times as the form's slots name them, and as the time picker's title does. */
+private val timeLabels = mapOf(
+    FlightTimes.Kind.SCHEDULED_DEPARTURE to "Planned",
+    FlightTimes.Kind.ACTUAL_DEPARTURE to "Gate out",
+    FlightTimes.Kind.TAKEOFF to "Takeoff",
+    FlightTimes.Kind.LANDING to "Landing",
+    FlightTimes.Kind.ACTUAL_ARRIVAL to "Gate in",
+    FlightTimes.Kind.SCHEDULED_ARRIVAL to "Planned",
+)
+private val timeTitles = mapOf(
+    FlightTimes.Kind.SCHEDULED_DEPARTURE to "Planned departure",
+    FlightTimes.Kind.ACTUAL_DEPARTURE to "Gate out",
+    FlightTimes.Kind.TAKEOFF to "Takeoff",
+    FlightTimes.Kind.LANDING to "Landing",
+    FlightTimes.Kind.ACTUAL_ARRIVAL to "Gate in",
+    FlightTimes.Kind.SCHEDULED_ARRIVAL to "Planned arrival",
+)
+
+/** The days a time can be on, around the flight date. */
+private val DAY_CHOICES = listOf(-2, -1, 0, 1, 2)
+
+/** "+1", "−2", "0". */
+private fun dayLabel(day: Int): String = when {
+    day > 0 -> "+$day"
+    day < 0 -> "−${-day}"
+    else -> "0"
+}
+
+/** "UTC+1", "UTC+5:30", "UTC−4", "UTC". */
+private fun utcLabel(minutes: Int): String {
+    if (minutes == 0) return "UTC"
+    val a = kotlin.math.abs(minutes)
+    return "UTC" + (if (minutes > 0) "+" else "−") + (a / 60) + if (a % 60 != 0) ":%02d".format(Locale.ROOT, a % 60) else ""
+}
+
+/** The values that are given, " · " between them. */
+private fun summaryOf(vararg parts: String): String = parts.map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" · ")
+
+/** "T1 · Gate Z25 · 25C → T1 · Gate 7 · 04L · Belt 12". */
+private fun gatesSummary(depT: String, depG: String, depR: String, arrT: String, arrG: String, arrR: String, belt: String): String {
+    fun end(t: String, g: String, r: String) = summaryOf(terminalAndGate(t, g), r)
+    val d = end(depT, depG, depR)
+    val a = end(arrT, arrG, arrR)
+    return summaryOf(if (d.isEmpty() && a.isEmpty()) "" else "${d.ifEmpty { "—" }} → ${a.ifEmpty { "—" }}", belt.trim().takeIf { it.isNotEmpty() }?.let { "Belt $it" }.orEmpty())
+}
+
+private val fieldShape = RoundedCornerShape(4.dp) // as the outlined text fields
+
+/** A section that is always open. */
+@Composable
+private fun FormSection(title: String, trailing: String? = null, content: @Composable ColumnScope.() -> Unit) {
+    PanelCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+            trailing?.let { Text(it, style = TextStyle(fontSize = 12.sp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+        Spacer(Modifier.height(10.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+    }
+}
+
+/** A section folded to one line, its title and what it holds, until a tap opens it. */
+@Composable
+private fun FoldedSection(title: String, summary: String, open: Boolean, onToggle: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    PanelCard(contentPadding = PaddingValues(0.dp)) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 60.dp)
+                .clickable(onClickLabel = if (open) "Fold $title" else "Open $title", onClick = onToggle)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+                if (!open) {
+                    Text(summary.ifEmpty { "None" }, style = TextStyle(fontSize = 13.sp), color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            Icon(if (open) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, contentDescription = null, tint = colors.onSurfaceVariant)
+        }
+        if (open) {
+            Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+        }
+    }
+}
+
+/** A date, shown like a text field; a tap opens the date picker. [onClear], when given, empties it. */
+@Composable
+private fun PickerField(
+    label: String,
+    value: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    onClear: (() -> Unit)? = null,
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier
+            .heightIn(min = 56.dp)
+            .clip(fieldShape)
+            .border(1.dp, if (enabled) colors.outline else colors.outline.copy(alpha = 0.4f), fieldShape)
+            .clickable(enabled = enabled, onClickLabel = "Pick the ${label.lowercase()}", onClick = onClick)
+            .padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(label, style = TextStyle(fontSize = 12.sp), color = colors.onSurfaceVariant)
+            Text(
+                value.ifEmpty { "—" }, style = MaterialTheme.typography.bodyLarge,
+                color = if (value.isEmpty() || !enabled) colors.onSurfaceVariant else colors.onSurface,
+            )
+        }
+        if (onClear != null && enabled) {
+            IconButton(onClick = onClear) { Icon(Icons.Default.Close, contentDescription = "Clear the ${label.lowercase()}") }
+        } else {
+            Icon(Icons.Default.DateRange, contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.padding(end = 12.dp))
+        }
+    }
+}
+
+/** One time: its name, the time and, on another day than the flight date, "+1"; a tap opens the time picker. */
+@Composable
+private fun TimeSlot(label: String, time: String, day: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        modifier
+            .heightIn(min = 56.dp)
+            .clip(fieldShape)
+            .border(1.dp, colors.outline, fieldShape)
+            .clickable(onClickLabel = "Pick the time: $label", onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+    ) {
+        Text(label, style = TextStyle(fontSize = 12.sp), color = colors.onSurfaceVariant, maxLines = 1)
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(
+                time.ifEmpty { "—" }, style = MaterialTheme.typography.bodyLarge,
+                fontWeight = if (time.isEmpty()) FontWeight.Normal else FontWeight.Medium,
+                color = if (time.isEmpty()) colors.onSurfaceVariant else colors.onSurface,
+            )
+            if (time.isNotEmpty() && day != 0) {
+                Text(dayLabel(day), Modifier.padding(start = 3.dp, bottom = 2.dp), style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Bold), color = colors.primary)
+            }
+        }
+    }
+}
+
+/**
+ * Picks a time on the dial and, when [day] is given, its day: −2 to +2 days from [flightDate], with the date it makes.
+ * [onSet] gets the minutes after midnight and the day (null without the day choice). [onClear] empties the time.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TimeDialog(
+    title: String,
+    initial: Int?,
+    day: Int?,
+    flightDate: Long,
+    onSet: (minutes: Int, day: Int?) -> Unit,
+    onClear: (() -> Unit)?,
+    onDismiss: () -> Unit,
+) {
+    val state = rememberTimePickerState(initialHour = (initial ?: 12 * 60) / 60, initialMinute = (initial ?: 0) % 60, is24Hour = true)
+    var chosen by remember { mutableStateOf(day) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                TimePicker(state)
+                if (day != null) {
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                        DAY_CHOICES.forEachIndexed { i, d ->
+                            SegmentedButton(
+                                selected = chosen == d,
+                                onClick = { chosen = d },
+                                shape = SegmentedButtonDefaults.itemShape(i, DAY_CHOICES.size),
+                                icon = {},
+                            ) { Text(dayLabel(d)) }
+                        }
+                    }
+                    Text(
+                        Format.dateWithWeekday(flightDate + (chosen ?: 0) * DAY_MS),
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSet(state.hour * 60 + state.minute, chosen); onDismiss() }) { Text("OK") }
+        },
+        dismissButton = {
+            Row {
+                if (onClear != null) TextButton(onClick = { onClear(); onDismiss() }) { Text("Clear") }
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        },
+    )
+}
+
+/** Picks a date ([initial] and the result as UTC-midnight millis, as flight dates are kept). */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DateDialog(initial: Long, onPicked: (Long) -> Unit, onDismiss: () -> Unit) {
+    val state = rememberDatePickerState(initialSelectedDateMillis = initial)
+    DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { TextButton(onClick = { state.selectedDateMillis?.let(onPicked); onDismiss() }) { Text("OK") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    ) { DatePicker(state) }
+}
+
+/** One of [options] as buttons; a tap on the chosen one clears it. A value from elsewhere shows as an option too. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ChipChoice(label: String, value: String, options: List<String>, onChange: (String) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val shown = if (value.isBlank() || options.any { it.equals(value, ignoreCase = true) }) options else options + value
+            shown.forEach { option ->
+                val selected = option.equals(value, ignoreCase = true)
+                FilterChip(selected = selected, onClick = { onChange(if (selected) "" else option) }, label = { Text(option) })
+            }
+        }
+    }
+}

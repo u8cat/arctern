@@ -65,6 +65,7 @@ fun DashboardScreen(vm: ArcternViewModel = viewModel()) {
     detail?.let { f ->
         FlightDetailScreen(
             flight = f,
+            taxi = ref?.taxiTimes,
             issues = issues[f.id].orEmpty(),
             milestones = milestones.filter { it.flight.id == f.id }.map { it.text },
             onBack = { detail = null },
