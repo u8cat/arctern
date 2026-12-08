@@ -30,6 +30,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import pl.u8cat.arctern.data.Flight
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.FlightTakeoff
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Timeline
+import pl.u8cat.arctern.data.TaxiTimes
+import pl.u8cat.arctern.ui.CyclingStatTile
+import pl.u8cat.arctern.ui.StatTile
+import pl.u8cat.arctern.ui.rememberBeat
 import pl.u8cat.arctern.ui.PanelCard
 import pl.u8cat.arctern.ui.SectionHeader
 import pl.u8cat.arctern.util.Emissions
@@ -164,6 +175,53 @@ internal fun BreakdownPanel(
 
 /** The astronomical unit (IAU 2012), in km: the Earth's mean distance from the Sun. */
 internal const val SUN_KM = 149_597_870.7
+
+/**
+ * The six totals of [flights]: flights; distance, then round the Earth, to the Moon and to the Sun, in turn (as
+ * myFlightradar24 shows it); time in the air in days, then hours and minutes, months and years, in turn; airlines,
+ * countries and airports; and a note on what was estimated. The two cycling tiles turn together. The Dashboard shows
+ * them for every flight taken, Stats for the year picked.
+ */
+@Composable
+internal fun TotalsTiles(flights: List<Flight>, taxi: TaxiTimes) {
+    val stats = remember(flights) { Stats.overall(flights) }
+    val air = remember(flights, taxi) { TimeStats.airTotal(flights, taxi) }
+    val beat by rememberBeat()
+    val colors = MaterialTheme.colorScheme
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            StatTile("${stats.totalFlights}", "Flights", Icons.Default.FlightTakeoff, colors.primary, Modifier.weight(1f))
+            val km = stats.totalDistanceKm
+            CyclingStatTile(
+                listOf(
+                    Format.distance(km) to "Distance",
+                    Format.times(km / Milestones.EARTH_KM) to "round the Earth",
+                    Format.times(km / Milestones.MOON_KM) to "to the Moon",
+                    Format.times(km / SUN_KM) to "to the Sun",
+                ),
+                { beat },
+                Icons.Default.Timeline, colors.tertiary, Modifier.weight(1f),
+            )
+        }
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            // Totals carry no "~"; the note below says what was estimated.
+            CyclingStatTile(Format.airTimes(air.minutes).map { it to "in the air" }, { beat }, Icons.Default.Schedule, colors.secondary, Modifier.weight(1f))
+            StatTile("${stats.uniqueAirlines}", "Airlines", Icons.Default.Public, colors.primary, Modifier.weight(1f))
+        }
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            StatTile("${stats.uniqueCountries}", "Countries", Icons.Default.Public, colors.primary, Modifier.weight(1f))
+            StatTile("${stats.uniqueAirports}", "Airports", Icons.Default.Place, colors.primary, Modifier.weight(1f))
+        }
+        if (air.estimatedFlights > 0 || air.withoutTime > 0) {
+            FinePrint(
+                listOfNotNull(
+                    if (air.estimatedFlights > 0) "Time in the air is estimated for ${air.estimatedFlights} flights." else null,
+                    if (air.withoutTime > 0) "${air.withoutTime} flights without times are left out." else null,
+                ).joinToString(" ")
+            )
+        }
+    }
+}
 
 /** Air time, delays: the time figures. */
 @Composable

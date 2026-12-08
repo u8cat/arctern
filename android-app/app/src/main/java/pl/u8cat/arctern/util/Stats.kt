@@ -205,11 +205,13 @@ object Stats {
     /** Local hour of departure, -1 if unknown. Early/night statistics are about the clock at the airport. */
     private fun localHour(f: Flight): Int = FlightTimes.localDepartureHour(f) ?: -1
 
-    fun earlyFlightList(flights: List<Flight>): List<Flight> = flights.filter { localHour(it) in 0..7 }
+    /** Flights that left between 05:00 and 07:59, local time at the departure airport. */
+    fun earlyFlightList(flights: List<Flight>): List<Flight> = flights.filter { localHour(it) in 5..7 }
 
     fun earlyFlights(flights: List<Flight>): Int = earlyFlightList(flights).size
 
-    fun nightFlightList(flights: List<Flight>): List<Flight> = flights.filter { localHour(it) >= 22 }
+    /** Flights that left between 22:00 and 04:59, local time at the departure airport (after midnight included). */
+    fun nightFlightList(flights: List<Flight>): List<Flight> = flights.filter { localHour(it).let { h -> h >= 22 || h in 0..4 } }
 
     fun nightFlights(flights: List<Flight>): Int = nightFlightList(flights).size
 

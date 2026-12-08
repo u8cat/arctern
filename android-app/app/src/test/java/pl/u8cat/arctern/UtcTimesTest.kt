@@ -208,9 +208,24 @@ class UtcTimesTest {
         val early = Flight(id = "1", flightDate = day("2026-07-01"), depUtc = utc("2026-07-01T05:00:00Z"), depUtcOffset = 120)
         val evening = Flight(id = "2", flightDate = day("2026-07-01"), depUtc = utc("2026-07-01T23:00:00Z"), depUtcOffset = -240)
         val waiting = Flight(id = "3", flightDate = day("2026-07-01"), depHour = 23, depMinute = 15)
-        val flights = listOf(early, evening, waiting)
-        assertEquals(listOf("1"), Stats.earlyFlightList(flights).map { it.id }) // 07:00 in Paris
-        assertEquals(listOf("3"), Stats.nightFlightList(flights).map { it.id }) // 19:00 in New York is not night
+        // After midnight is night, not early: 01:10 and 04:59 in Paris; 05:00 is early.
+        val afterMidnight = Flight(id = "4", flightDate = day("2026-07-02"), depUtc = utc("2026-07-01T23:10:00Z"), depUtcOffset = 120)
+        val lastNight = Flight(id = "5", flightDate = day("2026-07-02"), depUtc = utc("2026-07-02T02:59:00Z"), depUtcOffset = 120)
+        val firstEarly = Flight(id = "6", flightDate = day("2026-07-02"), depUtc = utc("2026-07-02T03:00:00Z"), depUtcOffset = 120)
+        val flights = listOf(early, evening, waiting, afterMidnight, lastNight, firstEarly)
+        assertEquals(listOf("1", "6"), Stats.earlyFlightList(flights).map { it.id }) // 07:00 and 05:00 in Paris
+        assertEquals(listOf("3", "4", "5"), Stats.nightFlightList(flights).map { it.id }) // 19:00 in New York is not night
+    }
+
+    @Test
+    fun earlyAndNightLists_showTheTimes_inTheChosenTimeMode() {
+        // Leaves Paris at 23:15 on 1 July, lands in New York at 05:40 the next day.
+        val f = Flight(id = "1", flightDate = day("2026-07-01"), depUtc = utc("2026-07-01T21:15:00Z"), depUtcOffset = 120,
+            arrUtc = utc("2026-07-02T09:40:00Z"), arrUtcOffset = -240)
+        Units.time = TimeMode.LOCAL
+        assertEquals("23:15 → 05:40+1", Format.departureArrival(f))
+        Units.time = TimeMode.UTC
+        assertEquals("21:15 → 09:40+1", Format.departureArrival(f))
     }
 
     @Test

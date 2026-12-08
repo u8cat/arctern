@@ -172,8 +172,12 @@ private fun HighlightTile(
     }
 }
 
+/**
+ * A flight in a statistics list: route, date, airline, flight number and registration; with [times], its departure
+ * and arrival times (in the chosen time mode) in place of the airline and registration (for the early and night flights).
+ */
 @Composable
-private fun CompactFlightRow(flight: Flight, onClick: () -> Unit) {
+private fun CompactFlightRow(flight: Flight, onClick: () -> Unit, times: Boolean = false) {
     PanelCard(onClick = onClick, contentPadding = PaddingValues(12.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -195,11 +199,12 @@ private fun CompactFlightRow(flight: Flight, onClick: () -> Unit) {
                 Text(
                     buildString {
                         append(Format.date(flight.flightDate))
-                        if (flight.airlineName.isNotEmpty() || flight.airlineIata.isNotEmpty()) {
+                        if (!times && (flight.airlineName.isNotEmpty() || flight.airlineIata.isNotEmpty())) {
                             append(" · ").append(flight.airlineName.ifEmpty { flight.airlineIata })
                         }
                         if (flight.flightNumber.isNotEmpty()) append(" · ").append(flight.flightNumber)
-                        if (flight.registration.isNotEmpty()) append(" · ").append(flight.registration)
+                        if (times) append(" · ").append(Format.departureArrival(flight))
+                        else if (flight.registration.isNotEmpty()) append(" · ").append(flight.registration)
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -221,6 +226,7 @@ private fun RankingDetailScreen(
     listState: androidx.compose.foundation.lazy.LazyListState,
     onBack: () -> Unit,
     onFlightClick: (Flight) -> Unit,
+    times: Boolean = false, // rows show departure and arrival times (see CompactFlightRow)
 ) {
     Scaffold(
         topBar = {
@@ -250,7 +256,7 @@ private fun RankingDetailScreen(
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(flights, key = { it.id }) { f -> CompactFlightRow(f, onClick = { onFlightClick(f) }) }
+                    items(flights, key = { it.id }) { f -> CompactFlightRow(f, onClick = { onFlightClick(f) }, times = times) }
                 }
             }
         }
@@ -363,10 +369,8 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
     val early = remember(flights) { Stats.earlyFlightList(flights) }
     val night = remember(flights) { Stats.nightFlightList(flights) }
     val wideBody = remember(flights) { Stats.wideBodyFlights(flights) }
-    val avgDistance = remember(flights) { Stats.averageDistance(flights) }
     val busiestYear = remember(flights) { Stats.busiestYear(flights) }
     val delays = remember(flights, taxi) { TimeStats.delays(flights, taxi) }
-    val air = remember(flights, taxi) { TimeStats.airTotal(flights, taxi) }
     val records = remember(flights, ref) { Records.of(flights, ref) }
     val seatPositions = remember(flights) { Stats.seatPositions(flights) }
     val classes = remember(flights) { Stats.cabinClasses(flights) }
@@ -424,7 +428,9 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
     }
 
     detail?.let { (title, list) ->
-        RankingDetailScreen(title, list, rankingListState, onBack = { detail = null }, onFlightClick = { flightDetail = it })
+        // The early and night flights: what matters is when they left and landed.
+        RankingDetailScreen(title, list, rankingListState, onBack = { detail = null }, onFlightClick = { flightDetail = it },
+            times = list === early || list === night)
         return
     }
 
@@ -503,23 +509,8 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
                 }
             }
 
-            // Averages
-            PanelCard {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SectionHeader("Averages")
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        StatTile(Format.distance(avgDistance), "Avg distance", Icons.Default.Public, MaterialTheme.colorScheme.tertiary, Modifier.weight(1f))
-                        StatTile(
-                            Format.duration(if (air.flights == 0) 0 else (air.minutes / air.flights).toInt()),
-                            "Avg time in air", Icons.Default.Schedule, MaterialTheme.colorScheme.primary, Modifier.weight(1f),
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        StatTile("${flights.size}", "Flights", Icons.Default.Place, MaterialTheme.colorScheme.primary, Modifier.weight(1f))
-                        StatTile("${airports.size}", "Airports", Icons.Default.Place, MaterialTheme.colorScheme.secondary, Modifier.weight(1f))
-                    }
-                }
-            }
+            // The totals, as on the dashboard, for the year picked.
+            TotalsTiles(flights, taxi)
 
             DelayPanel(delays, onFlightClick = { flightDetail = it }, detailed = true)
             if (delays.mostDelayed.isNotEmpty()) {
@@ -572,10 +563,10 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SectionHeader("Highlights")
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        StatTile("${early.size}", "Early (before 8am)", Icons.Default.Schedule, MaterialTheme.colorScheme.primary, Modifier.weight(1f),
-                            onClick = { detail = "Early flights (before 8am)" to early })
-                        StatTile("${night.size}", "Night (after 10pm)", Icons.Default.Schedule, MaterialTheme.colorScheme.tertiary, Modifier.weight(1f),
-                            onClick = { detail = "Night flights (after 10pm)" to night })
+                        StatTile("${early.size}", "Early (5–8am)", Icons.Default.Schedule, MaterialTheme.colorScheme.primary, Modifier.weight(1f),
+                            onClick = { detail = "Early flights (leaving 5–8am)" to early })
+                        StatTile("${night.size}", "Night (10pm–5am)", Icons.Default.Schedule, MaterialTheme.colorScheme.tertiary, Modifier.weight(1f),
+                            onClick = { detail = "Night flights (leaving 10pm–5am)" to night })
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         StatTile("${wideBody.size}", "Wide-body", Icons.Default.FlightTakeoff, MaterialTheme.colorScheme.secondary, Modifier.weight(1f),

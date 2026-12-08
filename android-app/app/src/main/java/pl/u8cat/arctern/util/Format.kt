@@ -132,6 +132,9 @@ object Format {
         if (FlightTimes.clock(f, FlightTimes.Kind.ACTUAL_ARRIVAL, false) != null) timeShort(f, FlightTimes.Kind.ACTUAL_ARRIVAL)
         else timeShort(f, FlightTimes.Kind.SCHEDULED_ARRIVAL)
 
+    /** "23:15 → 05:40+1": departure and arrival in the chosen time mode, the actual gate times when known. */
+    fun departureArrival(f: Flight): String = departureShort(f) + " → " + arrivalShort(f)
+
     fun departureDetail(f: Flight): String = timeDetail(f, FlightTimes.Kind.SCHEDULED_DEPARTURE)
 
     fun arrivalDetail(f: Flight): String = timeDetail(f, FlightTimes.Kind.SCHEDULED_ARRIVAL)
