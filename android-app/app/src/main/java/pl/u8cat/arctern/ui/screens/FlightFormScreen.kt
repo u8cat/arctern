@@ -487,9 +487,10 @@ fun FlightFormScreen(
                 }
             }
             FormSection("Times", trailing = if (timeInUtc) "Times in UTC" else "Local time at each airport") {
+                // Each arrival time under its departure counterpart: planned, gate, runway.
                 for ((side, kinds) in listOf(
                     true to listOf(FlightTimes.Kind.SCHEDULED_DEPARTURE, FlightTimes.Kind.ACTUAL_DEPARTURE, FlightTimes.Kind.TAKEOFF),
-                    false to listOf(FlightTimes.Kind.LANDING, FlightTimes.Kind.ACTUAL_ARRIVAL, FlightTimes.Kind.SCHEDULED_ARRIVAL),
+                    false to listOf(FlightTimes.Kind.SCHEDULED_ARRIVAL, FlightTimes.Kind.ACTUAL_ARRIVAL, FlightTimes.Kind.LANDING),
                 )) {
                     Text(
                         placeLabel(if (side) dep else arr, if (side) "Departure" else "Arrival"),
