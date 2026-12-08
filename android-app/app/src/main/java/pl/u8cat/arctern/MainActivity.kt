@@ -35,6 +35,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,6 +43,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -58,7 +60,10 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import kotlinx.coroutines.launch
+import pl.u8cat.arctern.data.EditHistory
 import pl.u8cat.arctern.ui.ArcternTheme
+import pl.u8cat.arctern.ui.Undo
 import pl.u8cat.arctern.ui.isAppInDarkTheme
 import androidx.compose.runtime.DisposableEffect
 import pl.u8cat.arctern.ui.screens.StartWith
@@ -71,6 +76,12 @@ import pl.u8cat.arctern.ui.screens.SettingsScreen
 import pl.u8cat.arctern.ui.screens.StatsScreen
 
 class MainActivity : ComponentActivity() {
+    override fun onStop() {
+        super.onStop()
+        // In the background now: the edit history goes to the cache, in case Android closes the app meanwhile.
+        if (!isChangingConfigurations) EditHistory.saveSoon()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
@@ -168,6 +179,16 @@ private fun ArcternRoot(start: StartWith, message: String?, onStarted: () -> Uni
     var openForm by remember { mutableStateOf(start == StartWith.ADD_FLIGHT) }
     var openImport by remember { mutableStateOf(start == StartWith.IMPORT) }
     val firstMessage = remember { message }
+    val scope = rememberCoroutineScope()
+    // A change that can be taken back (a deleted flight, a merge, a split): a snackbar with Undo, in place of an
+    // "Are you sure?". It replaces any earlier one; the undo runs here, so it still works after changing tabs.
+    fun offerUndo(text: String, undo: Undo) {
+        scope.launch {
+            snackbar.currentSnackbarData?.dismiss()
+            val result = snackbar.showSnackbar(text, actionLabel = "Undo", withDismissAction = true, duration = SnackbarDuration.Long)
+            if (result == SnackbarResult.ActionPerformed) undo()
+        }
+    }
     fun go(route: String) {
         navController.navigate(route) {
             popUpTo(navController.graph.findStartDestination().id) {
@@ -239,7 +260,8 @@ private fun ArcternRoot(start: StartWith, message: String?, onStarted: () -> Uni
                 CompactBottomBar(selectedRoute = currentRoute, onSelect = ::go)
             }
         },
-        snackbarHost = { SnackbarHost(snackbar) },
+        // My Flights shows the snackbars in its own Scaffold, above its + button.
+        snackbarHost = { if (currentRoute != "flights") SnackbarHost(snackbar) },
     ) { innerPadding ->
         NavHost(
             navController = navController,
@@ -249,7 +271,9 @@ private fun ArcternRoot(start: StartWith, message: String?, onStarted: () -> Uni
                 .padding(innerPadding),
         ) {
             composable("dashboard") { DashboardScreen() }
-            composable("flights") { FlightsScreen(openForm = openForm, onFormOpened = { openForm = false }) }
+            composable("flights") {
+                FlightsScreen(openForm = openForm, onFormOpened = { openForm = false }, snackbar = snackbar, onUndoable = ::offerUndo)
+            }
             composable("map") { MapScreen() }
             composable("stats") { StatsScreen() }
             composable("settings") { SettingsScreen(openImport = openImport, onImportOpened = { openImport = false }) }

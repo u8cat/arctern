@@ -28,6 +28,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -43,6 +45,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -89,10 +93,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import pl.u8cat.arctern.data.Flight
+import pl.u8cat.arctern.data.EditHistory
 import pl.u8cat.arctern.ui.ArcternViewModel
 import pl.u8cat.arctern.ui.PanelCard
 import pl.u8cat.arctern.ui.ScreenTopBar
 import pl.u8cat.arctern.ui.SectionHeader
+import pl.u8cat.arctern.ui.Undo
 import pl.u8cat.arctern.ui.YearChip
 import pl.u8cat.arctern.util.AirlineIcons
 import pl.u8cat.arctern.util.Connections
@@ -136,7 +142,13 @@ private fun matchesQuery(f: Flight, query: String): Boolean {
 }
 
 @Composable
-fun FlightsScreen(vm: ArcternViewModel = viewModel(), openForm: Boolean = false, onFormOpened: () -> Unit = {}) {
+fun FlightsScreen(
+    vm: ArcternViewModel = viewModel(),
+    openForm: Boolean = false,
+    onFormOpened: () -> Unit = {},
+    snackbar: SnackbarHostState? = null,
+    onUndoable: (String, Undo) -> Unit = { _, _ -> },
+) {
     val flights by vm.flights.collectAsStateWithLifecycle()
     val ref by vm.refData.collectAsStateWithLifecycle()
     val issues by vm.flightIssues.collectAsStateWithLifecycle()
@@ -154,11 +166,18 @@ fun FlightsScreen(vm: ArcternViewModel = viewModel(), openForm: Boolean = false,
     var searchVisible by rememberSaveable { mutableStateOf(true) }
     var searchFocused by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(emptySet<String>()) } // flights picked by a long press
-    var splitAt by remember { mutableStateOf<Flight?>(null) } // asked: split its trip before this flight?
     var mergeProblem by remember { mutableStateOf<Groups.MergeProblem?>(null) }
-    var confirmDelete by remember { mutableStateOf(false) }
 
     val now by vm.now.collectAsStateWithLifecycle()
+    val history by vm.history.collectAsStateWithLifecycle()
+    // What Undo or Redo did, in the snackbar.
+    fun tell(change: EditHistory.Change?, done: String) {
+        if (change == null) return
+        scope.launch {
+            snackbar?.currentSnackbarData?.dismiss()
+            snackbar?.showSnackbar("$done: ${change.label.replaceFirstChar { it.lowercase() }}", withDismissAction = true)
+        }
+    }
     val milestones by vm.milestones.collectAsStateWithLifecycle()
     // One card per trip. "All" and the years list the trips that are over; "Upcoming" those with a flight still to
     // leave, soonest first when sorted by date. A trip counts in the year of its first flight; a search finds a trip
@@ -353,7 +372,18 @@ fun FlightsScreen(vm: ArcternViewModel = viewModel(), openForm: Boolean = false,
     Scaffold(
         topBar = {
             if (selection.isEmpty()) {
-                ScreenTopBar(title = "My Flights")
+                ScreenTopBar(
+                    title = "My Flights",
+                    // The edit history: any edit of the last 30 minutes can be undone and redone.
+                    actions = {
+                        IconButton(onClick = { vm.undo { tell(it, "Undone") } }, enabled = history.canUndo(now)) {
+                            Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Undo")
+                        }
+                        IconButton(onClick = { vm.redo { tell(it, "Redone") } }, enabled = history.canRedo(now)) {
+                            Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "Redo")
+                        }
+                    },
+                )
             } else {
                 ScreenTopBar(
                     title = "${selection.size} selected",
@@ -364,13 +394,17 @@ fun FlightsScreen(vm: ArcternViewModel = viewModel(), openForm: Boolean = false,
                         TextButton(onClick = {
                             val problem = Groups.merge(flights, selection).first
                             if (problem == null) {
-                                vm.mergeTrips(selection)
+                                val merged = trips.count { trip -> trip.any { it.id in selection } }
+                                vm.mergeTrips(selection) { onUndoable("Merged $merged trips", it) }
                                 selected = emptySet()
                             } else {
                                 mergeProblem = problem
                             }
                         }) { Text("Merge trips") }
-                        IconButton(onClick = { confirmDelete = true }) {
+                        IconButton(onClick = {
+                            vm.deleteFlights(selection)
+                            selected = emptySet()
+                        }) {
                             Icon(Icons.Default.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.error)
                         }
                     },
@@ -378,6 +412,7 @@ fun FlightsScreen(vm: ArcternViewModel = viewModel(), openForm: Boolean = false,
             }
         },
         contentWindowInsets = WindowInsets(0),
+        snackbarHost = { snackbar?.let { SnackbarHost(it) } },
         floatingActionButton = {
             if (selection.isEmpty()) FloatingActionButton(onClick = {
                 editing = null
@@ -496,7 +531,7 @@ fun FlightsScreen(vm: ArcternViewModel = viewModel(), openForm: Boolean = false,
                                 selected = selection,
                                 onClick = { f -> if (selection.isEmpty()) detail = f else selected = selection.toggled(f.id) },
                                 onLongClick = { f -> selected = selection.toggled(f.id) },
-                                onSplit = { f -> if (selection.isEmpty()) splitAt = f },
+                                onSplit = { f -> vm.splitTrip(f.id) },
                             )
                         }
                     }
@@ -505,43 +540,12 @@ fun FlightsScreen(vm: ArcternViewModel = viewModel(), openForm: Boolean = false,
         }
     }
 
-    splitAt?.let { f ->
-        val code = Format.code(f.departureIata, f.departureIcao)
-        AlertDialog(
-            onDismissRequest = { splitAt = null },
-            title = { Text("Split the trip at $code?") },
-            text = { Text("The flights before and after $code become separate trips. To join trips, touch and hold a flight in each and choose Merge trips.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    vm.splitTrip(f.id)
-                    splitAt = null
-                }) { Text("Split") }
-            },
-            dismissButton = { TextButton(onClick = { splitAt = null }) { Text("Cancel") } },
-        )
-    }
     mergeProblem?.let { p ->
         AlertDialog(
             onDismissRequest = { mergeProblem = null },
             title = { Text("Can't merge these trips") },
             text = { Text(mergeProblemText(p, selection.size)) },
             confirmButton = { TextButton(onClick = { mergeProblem = null }) { Text("OK") } },
-        )
-    }
-    if (confirmDelete) {
-        val n = selection.size
-        AlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = { Text(if (n == 1) "Delete this flight?" else "Delete $n flights?") },
-            text = { Text("${if (n == 1) "It is" else "They are"} removed from your logbook, with any track attached.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    vm.deleteFlights(selection)
-                    selected = emptySet()
-                    confirmDelete = false
-                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
         )
     }
 }

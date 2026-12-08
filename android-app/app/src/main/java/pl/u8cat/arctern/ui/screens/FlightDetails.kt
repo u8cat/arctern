@@ -119,21 +119,9 @@ internal fun FlightDetailScreen(
 ) {
     var iconSheet by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
-    var confirmDelete by remember { mutableStateOf(false) }
     var showSource by remember { mutableStateOf(false) }
     if (showSource) DataSourceDialog(flight.dataSource, onDismiss = { showSource = false })
     if (iconSheet) AirlineIconSheet(CardSettings.shown(flight), onDismiss = { iconSheet = false })
-    if (confirmDelete) {
-        AlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = { Text("Delete this flight?") },
-            text = { Text("${listOf(CardSettings.shown(flight).flightNumber, Format.dateWithWeekday(flight.flightDate)).filter { it.isNotEmpty() }.joinToString(" on ")} goes from your logbook, with its track.") },
-            confirmButton = {
-                TextButton(onClick = { confirmDelete = false; onDelete?.invoke() }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
-        )
-    }
     Scaffold(
         topBar = {
             ScreenTopBar(
@@ -159,7 +147,7 @@ internal fun FlightDetailScreen(
                             if (onDelete != null) {
                                 DropdownMenuItem(
                                     text = { Text("Delete flight", color = MaterialTheme.colorScheme.error) },
-                                    onClick = { menu = false; confirmDelete = true },
+                                    onClick = { menu = false; onDelete() },
                                 )
                             }
                         }

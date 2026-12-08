@@ -4,7 +4,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -18,9 +17,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Flight
+import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.outlined.Circle
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -136,8 +137,8 @@ private fun countdown(f: Flight, now: Long): String {
 
 /**
  * One trip's card. A tap on a flight opens it, a long press selects it ([selected]: the selected flights; while any
- * are, a tap selects too). The row between two connected flights offers to split the trip there ([onSplit] with the
- * later flight).
+ * are, a tap selects too). While flights are being selected, the row between two connected flights has an unlink
+ * button that splits the trip there ([onSplit] with the later flight).
  */
 @Composable
 internal fun TripCard(
@@ -162,7 +163,7 @@ internal fun TripCard(
             .border(if (upcoming) 1.5.dp else 1.dp, if (upcoming) colors.primary else colors.outlineVariant, shape),
     ) {
         trip.forEachIndexed { i, f ->
-            if (i > 0) ConnectionRow(trip[i - 1], f, onClick = { onSplit(f) })
+            if (i > 0) ConnectionRow(trip[i - 1], f, selecting = selected.isNotEmpty(), onSplit = { onSplit(f) })
             FlightSection(
                 f,
                 marker = Connections.marker(f, issues[f.id]),
@@ -466,10 +467,11 @@ internal fun clockText(c: FlightTimes.Clock, estimated: Boolean, inUtc: Boolean)
 
 /**
  * Between two connected flights: "5 h 27 m at HEL · Helsinki". Flights that don't meet at one airport say so (a trip's
- * flights should). A tap offers to split the trip here.
+ * flights should). While flights are being selected ([selecting]), an unlink button at its end splits the trip here:
+ * only there, so a stray tap on the row can't split a trip.
  */
 @Composable
-private fun ConnectionRow(prev: Flight, next: Flight, onClick: () -> Unit) {
+private fun ConnectionRow(prev: Flight, next: Flight, selecting: Boolean, onSplit: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val meets = FlightMerge.sameAirport(prev.arrivalIata, prev.arrivalIcao, next.departureIata, next.departureIcao)
     val code = Format.code(next.departureIata, next.departureIcao)
@@ -485,14 +487,18 @@ private fun ConnectionRow(prev: Flight, next: Flight, onClick: () -> Unit) {
         Modifier
             .fillMaxWidth()
             .heightIn(min = 44.dp)
-            .clickable(onClickLabel = "Split the trip here", onClick = onClick)
             .background(if (meets) colors.primaryContainer.copy(alpha = 0.5f) else colors.error.copy(alpha = 0.08f))
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(start = 16.dp, end = if (selecting) 4.dp else 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Icon(if (meets) Icons.Outlined.Schedule else Icons.Outlined.WarningAmber, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
-        Text(text, style = headerStyle, fontWeight = FontWeight.Medium, color = tint)
+        Text(text, Modifier.weight(1f).padding(vertical = 8.dp), style = headerStyle, fontWeight = FontWeight.Medium, color = tint)
+        if (selecting) {
+            IconButton(onClick = onSplit) {
+                Icon(Icons.Filled.LinkOff, contentDescription = "Split the trip at $code", tint = tint)
+            }
+        }
     }
 }
 

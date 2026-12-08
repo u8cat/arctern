@@ -6,6 +6,7 @@ import android.os.Build
 import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import pl.u8cat.arctern.data.EditHistory
 import pl.u8cat.arctern.data.Enricher
 import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.FlightRepository
@@ -68,6 +69,9 @@ data class RestoreProgress(
         get() = ((if (flightsDone) 1 else 0) + (if (settingsDone) 1 else 0) + tracksDone).toFloat() /
             (1 + (if (settings) 1 else 0) + tracks)
 }
+
+/** Puts back what a change replaced: the Undo of a deleted flight, a merge or a split. */
+typealias Undo = suspend () -> Unit
 
 class ArcternViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -132,16 +136,37 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
     fun addFlight(flight: Flight) {
         viewModelScope.launch {
             val f = Enricher.enrich(flight, ensureRef())
-            val (added, next) = withContext(Dispatchers.Default) { Groups.onAdded(repo.getAll(), f, keepAddedFlag = false) }
-            repo.add(added)
-            next?.let { repo.update(it) }
+            EditHistory.record(repo, "Added ${short(f)}") {
+                val (added, next) = withContext(Dispatchers.Default) { Groups.onAdded(repo.getAll(), f, keepAddedFlag = false) }
+                repo.add(added)
+                next?.let { repo.update(it) }
+            }
         }
     }
 
     fun updateFlight(flight: Flight) {
         viewModelScope.launch {
-            repo.update(Enricher.enrich(flight, ensureRef()))
+            val f = Enricher.enrich(flight, ensureRef())
+            EditHistory.record(repo, "Edited ${short(f)}") { repo.update(f) }
         }
+    }
+
+    /** What Undo and Redo would do now ([EditHistory]). */
+    val history: StateFlow<EditHistory.State> = EditHistory.state
+
+    /** Undoes the newest edit of the last 30 minutes; [onDone] gets it, or null when there was none. */
+    fun undo(onDone: (EditHistory.Change?) -> Unit = {}) {
+        viewModelScope.launch { onDone(EditHistory.undo(repo)) }
+    }
+
+    /** Redoes the edit undone last; [onDone] gets it, or null when there was none. */
+    fun redo(onDone: (EditHistory.Change?) -> Unit = {}) {
+        viewModelScope.launch { onDone(EditHistory.redo(repo)) }
+    }
+
+    /** A flight in a few characters, for the edit history: its flight number, else its route. */
+    private fun short(f: Flight): String = CardSettings.shown(f).flightNumber.ifEmpty {
+        "${Format.code(f.departureIata, f.departureIcao)} → ${Format.code(f.arrivalIata, f.arrivalIcao)}"
     }
 
     /** The track attached to a flight, if any. */
@@ -171,7 +196,6 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         val points = withContext(Dispatchers.Default) { Tracks.parse(text) }
         if (points.size < 2) return@async TrackResult(0)
         val stored = repo.getAll().find { it.id == flightId } ?: return@async TrackResult(0)
-        repo.putTrack(FlightTrack(flightId, fileName, Tracks.encode(points)), text, TrackPreview.of(points))
         val ref = ensureRef()
         val km = withContext(Dispatchers.Default) { Tracks.lengthKm(points) }
         var f = stored.copy(trackDistance = Math.round(km * 1000) / 1000.0)
@@ -275,7 +299,11 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
             }
         }
         val saved = Enricher.enrich(f, ref)
-        repo.update(saved)
+        // The track and what it filled in: one step of the edit history.
+        EditHistory.record(repo, "Attached a track to ${short(stored)}", setOf(flightId)) {
+            repo.putTrack(FlightTrack(flightId, fileName, Tracks.encode(points)), text, TrackPreview.of(points))
+            repo.update(saved)
+        }
         val times = filledKinds.map { (label, kind) -> label to Format.timeDetail(saved, kind) }
         val review = if (proposed != f) FlightMerge.Conflict(saved, Enricher.enrich(proposed, ref)) else null
         TrackResult(points.size, times + filledText, notes, review)
@@ -284,40 +312,62 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
     /** Removes a flight's track; the distance goes back to the one between the airports. */
     fun removeTrack(flightId: String) {
         viewModelScope.launch {
-            repo.deleteTrack(flightId)
             val flight = repo.getAll().find { it.id == flightId } ?: return@launch
-            repo.update(Enricher.enrich(flight.copy(trackDistance = null), ensureRef()))
+            val ref = ensureRef()
+            EditHistory.record(repo, "Removed the track of ${short(flight)}", setOf(flightId)) {
+                repo.deleteTrack(flightId)
+                repo.getAll().find { it.id == flightId }?.let { repo.update(Enricher.enrich(it.copy(trackDistance = null), ref)) }
+            }
         }
     }
 
     fun deleteFlight(id: String) = deleteFlights(setOf(id))
 
-    /** Deletes flights; a flight that continued the trip of a deleted one starts a trip of its own. */
+    /**
+     * Deletes flights, with their tracks; a flight that continued the trip of a deleted one starts a trip of its own.
+     * One step of the edit history.
+     */
     fun deleteFlights(ids: Set<String>) {
         viewModelScope.launch {
-            val starts = Groups.afterDeleting(repo.getAll(), ids)
-            ids.forEach { repo.delete(it) }
-            if (starts.isNotEmpty()) repo.updateAll(starts)
+            val gone = repo.getAll().filter { it.id in ids }
+            if (gone.isEmpty()) return@launch
+            val label = gone.singleOrNull()?.let { "Deleted ${short(it)}" } ?: "Deleted ${gone.size} flights"
+            EditHistory.record(repo, label, gone.mapTo(HashSet()) { it.id }) {
+                val starts = Groups.afterDeleting(repo.getAll(), ids)
+                ids.forEach { repo.delete(it) }
+                if (starts.isNotEmpty()) repo.updateAll(starts)
+            }
         }
     }
 
-    /** Merges the trips holding [ids] into one, when [Groups.merge] allows it. */
-    fun mergeTrips(ids: Set<String>) {
+    /** Merges the trips holding [ids] into one, when [Groups.merge] allows it; [onUndo] gets what undoes it (a snackbar's Undo). */
+    fun mergeTrips(ids: Set<String>, onUndo: (Undo) -> Unit = {}) {
         viewModelScope.launch {
-            val (problem, changed) = Groups.merge(repo.getAll(), ids)
-            if (problem == null && changed.isNotEmpty()) repo.updateAll(changed)
+            val (problem, joining) = Groups.merge(repo.getAll(), ids)
+            if (problem != null || joining.isEmpty()) return@launch
+            val (_, change) = EditHistory.record(repo, "Merged ${joining.size + 1} trips") {
+                val (again, changed) = Groups.merge(repo.getAll(), ids)
+                if (again == null && changed.isNotEmpty()) repo.updateAll(changed)
+            }
+            change?.let { onUndo { EditHistory.undoIfLatest(repo, it) } }
         }
     }
 
     /** Splits a trip before [flightId]: that flight starts a trip of its own. */
     fun splitTrip(flightId: String) {
         viewModelScope.launch {
-            repo.getAll().find { it.id == flightId }?.takeIf { it.grouped }?.let { repo.update(it.copy(grouped = false)) }
+            val flight = repo.getAll().find { it.id == flightId }?.takeIf { it.grouped } ?: return@launch
+            EditHistory.record(repo, "Split the trip at ${Format.code(flight.departureIata, flight.departureIcao)}") {
+                repo.getAll().find { it.id == flightId }?.takeIf { it.grouped }?.let { repo.update(it.copy(grouped = false)) }
+            }
         }
     }
 
     fun clearAll() {
-        viewModelScope.launch { repo.clear() }
+        viewModelScope.launch {
+            repo.clear()
+            EditHistory.clear() // a new logbook
+        }
     }
 
     /**
@@ -358,7 +408,15 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
      * away.
      */
     suspend fun importFlights(parsed: List<Flight>, replace: Boolean, connectionsKnown: Boolean = false): ImportCheck.Report =
-        viewModelScope.async { importNow(parsed, replace, ensureRef(), connectionsKnown).first }.await()
+        viewModelScope.async {
+            val ref = ensureRef()
+            if (replace) {
+                importNow(parsed, replace = true, ref, connectionsKnown).first.also { EditHistory.clear() } // a new logbook
+            } else {
+                val count = if (parsed.size == 1) "1 flight" else "${parsed.size} flights"
+                EditHistory.record(repo, "Imported $count") { importNow(parsed, replace = false, ref, connectionsKnown).first }.first
+            }
+        }.await()
 
     /**
      * [importFlights], also giving the merge plan (for a backup's tracks). Call in the view model's scope. Unless the
@@ -469,6 +527,7 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         val icons = restoreIcons(archive, replace)
         // An icon pack holds only icons: even "Replace all" replaces only the icons.
         if (archive.iconsOnly) return ImportCheck.Report(0, 0, 0, emptyList(), 0, icons = icons)
+        EditHistory.clear() // flights, tracks and settings come in at once: the edit history starts afresh
         _restoreProgress.value = RestoreProgress(archive.flights.size, archive.tracks.size, settings = replace && archive.settings != null)
         if (replace) {
             val flights = if (archive.connectionsKnown) archive.flights else Groups.applyRule(archive.flights)
@@ -565,16 +624,21 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
     fun resolveConflict(conflict: FlightMerge.Conflict, choice: FlightMerge.Choice) {
         _importConflicts.update { it - conflict }
         viewModelScope.launch {
-            when (choice) {
-                FlightMerge.Choice.KEEP_EXISTING -> saveResolved(FlightMerge.keepExisting(conflict.existing, conflict.imported))
-                FlightMerge.Choice.OVERRIDE -> saveResolved(FlightMerge.override(conflict.existing, conflict.imported))
-                FlightMerge.Choice.KEEP_BOTH -> repo.add(conflict.imported)
-            }
-            // A backup's track for this flight goes with the imported entry if both are kept, else onto the existing one.
-            pendingTracks.remove(conflict.imported.id)?.let { (name, text) ->
-                val target = if (choice == FlightMerge.Choice.KEEP_BOTH) conflict.imported.id else conflict.existing.id
-                restoreTrack(target, name, text, onlyIfNone = true, ensureRef())
-            }
+            val label = "Settled the import of ${short(conflict.existing)}"
+            EditHistory.record(repo, label, setOf(conflict.existing.id, conflict.imported.id)) { settle(conflict, choice) }
+        }
+    }
+
+    private suspend fun settle(conflict: FlightMerge.Conflict, choice: FlightMerge.Choice) {
+        when (choice) {
+            FlightMerge.Choice.KEEP_EXISTING -> saveResolved(FlightMerge.keepExisting(conflict.existing, conflict.imported))
+            FlightMerge.Choice.OVERRIDE -> saveResolved(FlightMerge.override(conflict.existing, conflict.imported))
+            FlightMerge.Choice.KEEP_BOTH -> repo.add(conflict.imported)
+        }
+        // A backup's track for this flight goes with the imported entry if both are kept, else onto the existing one.
+        pendingTracks.remove(conflict.imported.id)?.let { (name, text) ->
+            val target = if (choice == FlightMerge.Choice.KEEP_BOTH) conflict.imported.id else conflict.existing.id
+            restoreTrack(target, name, text, onlyIfNone = true, ensureRef())
         }
     }
 
@@ -582,10 +646,16 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
     fun resolveConflict(conflict: FlightMerge.Conflict, fromImported: Set<FlightFields.Key>) {
         _importConflicts.update { it - conflict }
         viewModelScope.launch {
-            saveResolved(FlightMerge.choose(conflict.existing, conflict.imported, fromImported))
-            pendingTracks.remove(conflict.imported.id)?.let { (name, text) ->
-                restoreTrack(conflict.existing.id, name, text, onlyIfNone = true, ensureRef())
+            EditHistory.record(repo, "Chose values for ${short(conflict.existing)}", setOf(conflict.existing.id)) {
+                settle(conflict, fromImported)
             }
+        }
+    }
+
+    private suspend fun settle(conflict: FlightMerge.Conflict, fromImported: Set<FlightFields.Key>) {
+        saveResolved(FlightMerge.choose(conflict.existing, conflict.imported, fromImported))
+        pendingTracks.remove(conflict.imported.id)?.let { (name, text) ->
+            restoreTrack(conflict.existing.id, name, text, onlyIfNone = true, ensureRef())
         }
     }
 
@@ -598,6 +668,7 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
                 Groups.applyRule(flights.map { Enricher.enrich(it, ref) })
             }
             repo.replaceAll(enriched)
+            EditHistory.clear() // a new logbook
         }
     }
 }
