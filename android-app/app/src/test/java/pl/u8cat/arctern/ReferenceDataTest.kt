@@ -147,6 +147,20 @@ class ReferenceDataTest {
     }
 
     @Test
+    fun airlinesHaveTheirOwnCodes_whenTheyFlew() {
+        fun codes(code: String, date: String) = ref.airlineOn(code, day(date))!!.let { "${it.name} ${it.iata}/${it.icao}" }
+        assertEquals("American Airlines AA/AAL", codes("AAL", "2010-06-01")) // not US Airways
+        assertEquals("US Airways US/USA", codes("US", "2005-06-01"))
+        assertEquals("US Airways US/AWE", codes("US", "2012-06-01")) // America West's code after the merger
+        assertEquals("Qantas QF/QFA", codes("QF", "1995-06-01"))
+        assertEquals("Jambojet JM/JMA", codes("JM", "2024-06-01"))
+        assertEquals("Kenya Airways KQ/KQA", codes("KQA", "2024-06-01"))
+        assertEquals("Tiger Airways TR/TGW", codes("TR", "2015-06-01"))
+        assertEquals("Scoot TZ/SCO", codes("TZ", "2015-06-01"))
+        assertEquals("Scoot TR/TGW", codes("TGW", "2019-06-01")) // Tigerair's codes since the 2017 merger
+    }
+
+    @Test
     fun genericBoeing737() {
         assertEquals("Boeing 737", ref.plane("B73X")!!.name)
     }

@@ -3,9 +3,12 @@ package pl.u8cat.arctern
 import androidx.compose.ui.graphics.vector.PathParser
 import pl.u8cat.arctern.util.AirlineIcons
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.time.LocalDate
+import java.time.ZoneOffset
 
 /** The bundled airline icons (assets/airline-icons.json) as the app reads them. */
 class AirlineIconsTest {
@@ -17,7 +20,13 @@ class AirlineIconsTest {
     @Test
     fun everyIcon_hasCodes_aSize_andDrawablePaths() {
         assertTrue(icons.size >= 50)
-        assertEquals(icons.size, icons.map { it.icao }.toSet().size) // one icon per airline
+        // One icon per code at a time: one undated icon per ICAO code, and dated ones for a code never overlap.
+        val undated = icons.filter { !it.dated }
+        assertEquals(undated.size, undated.map { it.icao }.toSet().size)
+        for ((code, dated) in icons.filter { it.dated }.groupBy { it.icao }) {
+            val periods = dated.sortedBy { it.from ?: Long.MIN_VALUE }
+            periods.zipWithNext().forEach { (a, b) -> assertTrue(code, a.to!! <= (b.from ?: Long.MIN_VALUE)) }
+        }
         for (icon in icons) {
             assertTrue(icon.icao, icon.icao.length == 3 && icon.iata.isNotEmpty())
             assertTrue(icon.icao, icon.width > 0 && icon.height > 0 && icon.shapes.isNotEmpty())
@@ -33,6 +42,30 @@ class AirlineIconsTest {
         val lufthansa = icons.single { it.icao == "DLH" }
         assertEquals("LH", lufthansa.iata)
         assertEquals(1, lufthansa.shapes.size) // the crane in its ring, no wordmark
+    }
+
+    @Test
+    fun usAirways_hasItsFlagUnderBothItsIcaoCodes() {
+        // ICAO USA until 2008, then America West's AWE: icons are found by ICAO code, so one under each.
+        val (usa, awe) = listOf("USA", "AWE").map { code -> icons.single { it.icao == code } }
+        assertEquals("US", usa.iata)
+        assertEquals(usa.shapes.map { it.path }, awe.shapes.map { it.path })
+    }
+
+    @Test
+    fun anAirlineWhoseCodesChangedHands_showsOnItsOwnFlightsOnly() {
+        val index = AirlineIcons.Index(icons)
+        fun on(icao: String, iata: String, date: String) =
+            index.find(icao, iata, LocalDate.parse(date).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())?.name
+        assertEquals("Swissair", on("SWR", "SR", "2002-03-31"))
+        assertEquals("Swiss International Air Lines", on("SWR", "LX", "2002-04-01"))
+        assertEquals("Air Berlin", on("BER", "AB", "2015-06-01"))
+        assertNull(on("BER", "2T", "2024-06-01")) // Bermudair has its ICAO code now
+        assertNull(on("", "AB", "2024-06-01")) // and Bonza its IATA code
+        assertEquals("Trans World Airlines", on("", "TW", "1999-06-01"))
+        assertNull(on("", "TW", "2024-06-01")) // T'way's
+        assertEquals("Air Italy", on("ISS", "IG", "2019-06-01"))
+        assertNull(on("ISS", "IG", "2010-06-01")) // Meridiana's, which has no icon
     }
 
     @Test

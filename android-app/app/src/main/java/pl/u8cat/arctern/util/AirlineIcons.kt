@@ -52,7 +52,9 @@ object AirlineIcons {
 
     /**
      * A bundled icon. [lettering]: the airline's name written out (a wordmark, its only logo), wider than tall.
-     * [onDark]: chosen by eye for this icon, or null to let the app judge by its colours.
+     * [onDark]: chosen by eye for this icon, or null to let the app judge by its colours. [from] (inclusive) and [to]
+     * (exclusive), UTC-midnight millis: the period the codes were this airline's, for an airline whose codes another
+     * airline uses now or used before; null: the icon serves the codes on any date.
      */
     class Bundled(
         val icao: String,
@@ -63,7 +65,30 @@ object AirlineIcons {
         val shapes: List<Shape>,
         val lettering: Boolean = false,
         val onDark: OnDark? = null,
-    )
+        val from: Long? = null,
+        val to: Long? = null,
+    ) {
+        val dated: Boolean get() = from != null || to != null
+
+        fun servesOn(date: Long): Boolean = (from == null || date >= from) && (to == null || date < to)
+    }
+
+    /**
+     * The bundled icons by code. An icon dated for the flight's date comes first; an undated one serves any other date,
+     * so an airline that no longer flies shows on its own old flights only, not on those of the airline that has its
+     * codes now.
+     */
+    class Index(icons: List<Bundled>) {
+        private val byIcao = icons.filter { it.icao.isNotEmpty() }.groupBy { it.icao }
+        private val byIata = icons.filter { it.iata.isNotEmpty() }.groupBy { it.iata }
+
+        /** By the ICAO code, or by the IATA code when there is no ICAO code. */
+        fun find(icao: String, iata: String, date: Long): Bundled? {
+            val code = icao.trim().uppercase(Locale.ROOT)
+            val icons = if (code.isNotEmpty()) byIcao[code] else byIata[iata.trim().uppercase(Locale.ROOT)]
+            return icons?.firstOrNull { it.dated && it.servesOn(date) } ?: icons?.firstOrNull { !it.dated }
+        }
+    }
 
     /** Widest an icon of the user's is kept (width / height); a wider image is cut at both ends. */
     private const val MAX_ASPECT = 4f
@@ -111,8 +136,7 @@ object AirlineIcons {
     /** The user's icons by [key]; Compose state, so cards change as soon as one is set. */
     private val own = mutableStateMapOf<String, Own>()
 
-    private var bundledByIcao by mutableStateOf<Map<String, Bundled>>(emptyMap())
-    private var bundledByIata by mutableStateOf<Map<String, Bundled>>(emptyMap())
+    private var bundled by mutableStateOf(Index(emptyList()))
 
     @Volatile
     private var loaded = false
@@ -129,23 +153,20 @@ object AirlineIcons {
     /** Whether the user has an icon of their own for the airline with [key]. */
     fun hasOwn(key: String?): Boolean = key != null && key in own
 
-    /** The bundled icon of [f]'s airline: by its ICAO code, or by its IATA code when it has no ICAO code. */
-    fun bundled(f: Flight): Bundled? {
-        val icao = f.airlineIcao.trim().uppercase(Locale.ROOT)
-        return if (icao.isNotEmpty()) bundledByIcao[icao] else bundledByIata[f.airlineIata.trim().uppercase(Locale.ROOT)]
-    }
+    /** The bundled icon of [f]'s airline on its date: by its ICAO code, or by its IATA code when it has no ICAO code. */
+    fun bundled(f: Flight): Bundled? = bundled.find(f.airlineIcao, f.airlineIata, f.flightDate)
 
     /** Reads the bundled icons and the user's (blocking: call off the main thread). */
     fun load(context: Context) {
         if (loaded) return
         loaded = true
-        val bundled = try {
-            context.assets.open(ASSET).bufferedReader().use { parse(it.readText()) }
-        } catch (e: java.io.FileNotFoundException) {
-            emptyList()
-        }
-        bundledByIcao = bundled.filter { it.icao.isNotEmpty() }.associateBy { it.icao }
-        bundledByIata = bundled.filter { it.iata.isNotEmpty() }.associateBy { it.iata }
+        bundled = Index(
+            try {
+                context.assets.open(ASSET).bufferedReader().use { parse(it.readText()) }
+            } catch (e: java.io.FileNotFoundException) {
+                emptyList()
+            }
+        )
         dir(context).listFiles()?.forEach { file ->
             read(file.extension, file.readBytes())?.let { own[file.nameWithoutExtension] = it }
         }
@@ -182,8 +203,15 @@ object AirlineIcons {
             },
             lettering = o.optBoolean("lettering", false),
             onDark = OnDark.entries.find { it.name.equals(o.optString("dark"), ignoreCase = true) },
+            from = o.day("from"),
+            to = o.day("to"),
         )
     }
+
+    /** An ISO date field ("2017-10-28") as UTC-midnight millis; null when missing. */
+    private fun JSONObject.day(key: String): Long? =
+        if (isNull(key)) null else optString(key).takeIf { it.isNotEmpty() }
+            ?.let { java.time.LocalDate.parse(it).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli() }
 
     /** "#RRGGBB" or "#AARRGGBB" as ARGB. */
     private fun color(hex: String): Long {

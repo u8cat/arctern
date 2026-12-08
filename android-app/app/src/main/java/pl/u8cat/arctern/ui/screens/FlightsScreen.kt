@@ -58,6 +58,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.AlertDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import pl.u8cat.arctern.util.Tracks
 import pl.u8cat.arctern.data.FlightTimes
@@ -65,6 +66,8 @@ import pl.u8cat.arctern.data.FlightTrack
 import android.provider.OpenableColumns
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalContext
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -370,11 +373,12 @@ fun FlightsScreen(vm: ArcternViewModel = viewModel()) {
     var showForm by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Flight?>(null) }
     var detail by remember { mutableStateOf<Flight?>(null) }
-    var sortKey by remember { mutableStateOf("date") }
-    var selectedYear by remember { mutableIntStateOf(0) }
+    // The order, the year, the search and the place in the list are kept while another tab is open.
+    var sortKey by rememberSaveable { mutableStateOf("date") }
+    var selectedYear by rememberSaveable { mutableIntStateOf(0) }
     var sortMenuOpen by remember { mutableStateOf(false) }
-    var query by remember { mutableStateOf("") }
-    var searchVisible by remember { mutableStateOf(true) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var searchVisible by rememberSaveable { mutableStateOf(true) }
     var searchFocused by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(emptySet<String>()) } // flights picked by a long press
     var splitAt by remember { mutableStateOf<Flight?>(null) } // asked: split its trip before this flight?
@@ -389,7 +393,11 @@ fun FlightsScreen(vm: ArcternViewModel = viewModel()) {
     val trips = remember(flights) { listTrips(flights) }
     val (upcomingTrips, pastTrips) = remember(trips, now) { trips.partition { !FlightTimes.departedBy(it.last(), now) } }
     val years = remember(pastTrips) { pastTrips.map { Format.year(it.first().flightDate) }.toSet().sortedDescending() }
-    if (selectedYear == UPCOMING && upcomingTrips.isEmpty()) selectedYear = 0
+    // A chosen year or "Upcoming" with nothing left in it (e.g. after a restore) goes back to "All"; not before the
+    // flights have loaded.
+    if (trips.isNotEmpty() && (if (selectedYear == UPCOMING) upcomingTrips.isEmpty() else selectedYear != 0 && selectedYear !in years)) {
+        selectedYear = 0
+    }
     val display = remember(pastTrips, upcomingTrips, sortKey, selectedYear, query) {
         val shown = when (selectedYear) {
             UPCOMING -> sortTrips(upcomingTrips, sortKey, soonestFirst = true)
@@ -433,10 +441,13 @@ fun FlightsScreen(vm: ArcternViewModel = viewModel()) {
         }
     }
 
-    // Jump to the top so the new order is immediately visible; a split, merge or edit keeps the place in the list.
-    LaunchedEffect(sortKey, selectedYear, query) {
-        listState.scrollToItem(0)
-        searchVisible = true
+    // Jump to the top when the order, year or search changes, so the new order is immediately visible; coming back
+    // from another tab, or a split, merge or edit, keeps the place in the list.
+    LaunchedEffect(Unit) {
+        snapshotFlow { Triple(sortKey, selectedYear, query) }.drop(1).collect {
+            listState.scrollToItem(0)
+            searchVisible = true
+        }
     }
 
     LaunchedEffect(keepSearchVisible) {

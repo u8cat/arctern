@@ -12,8 +12,10 @@ Where Commons has a public-domain symbol, only the symbol is bundled ("symbol" b
 the wordmark is dropped. Where an airline's only free logo is its name written out, the
 wordmark itself is bundled ("wordmark" below, `"lettering": true` in the asset), keeping
 its aspect ratio and colours, without taglines. Airlines that no longer fly are included
-under the codes of their dated entry in `airlines.json` when no current airline uses those
-codes ("airline ended" below). `svg/` holds each file exactly as downloaded from Commons
+under the codes of their dated entry in `airlines.json` ("airline ended" below). Where another
+airline uses those codes now or used them before, the icon is dated: the asset gives the
+period of that entry (`"from"`, `"to"`) and the app shows the icon only on flights in it
+("dated" below). `svg/` holds each file exactly as downloaded from Commons
 (named by the airline's ICAO code); `build_icons.py` drops the parts listed in its
 `CONFIG`, flattens the rest into plain paths and writes the asset. Where an icon uses a
 gradient in the original, the asset uses the gradient's average colour instead
@@ -49,6 +51,7 @@ the Commons API.
 | Air Serbia | ASL / JU | wordmark | [Air Serbia logo.svg](https://commons.wikimedia.org/wiki/File:Air_Serbia_logo.svg) | 2021-09-13T20:56:02Z | `66a10a649d8f0367681da97d294c498455f6846e` | `{{PD-textlogo}}` | unchanged |
 | Austrian Airlines | AUA / OS | symbol | [Austrian Airlines Logo 2018.svg](https://commons.wikimedia.org/wiki/File:Austrian_Airlines_Logo_2018.svg) | 2022-11-19T20:18:10Z | `4ac8cdee34a3db9794abc101bdacf3b994e4958f` | `{{PD-textlogo}}` `{{Trademarked}}` | wordmark removed |
 | Avianca | AVA / AV | wordmark | [Avianca logo red.svg](https://commons.wikimedia.org/wiki/File:Avianca_logo_red.svg) | 2016-05-01T09:08:12Z | `55ce04428ea56660839ff6f8d5d6a666104765e8` | `{{PD-textlogo}}` `{{Trademark}}` | unchanged |
+| US Airways | AWE / US | symbol (the flag); airline ended 2015-10-17, ICAO AWE from 2008-09-01 | [US Airways Logo Star Alliance 2011.svg](https://commons.wikimedia.org/wiki/File:US_Airways_Logo_Star_Alliance_2011.svg) | 2015-09-06T13:26:54Z | `ae7e7c5645feaea34dae8640db08f8886096c2f1` | `{{PD-textlogo}}` `{{Trademark}}` | wordmark removed |
 | Indonesia AirAsia | AWQ / QZ | symbol | [AirAsia New Logo.svg](https://commons.wikimedia.org/wiki/File:AirAsia_New_Logo.svg) | 2025-03-12T02:38:43Z | `0bd5b0d1269ba0f21854a4c6793a96c577e17af9` | `{{PD-textlogo}}` `{{Trademarked}}` | unchanged (same file as `svg/AXM.svg`) |
 | Air India Express | AXB / IX | wordmark | [Air India Express Logo.svg](https://commons.wikimedia.org/wiki/File:Air_India_Express_Logo.svg) | 2021-09-10T00:56:22Z | `d8a5ece1db308369c6dcbaa9a877065eb61b1b35` | `{{PD-textlogo}}` `{{Trademark}}` | unchanged |
 | AirAsia | AXM / AK | symbol | [AirAsia New Logo.svg](https://commons.wikimedia.org/wiki/File:AirAsia_New_Logo.svg) | 2025-03-12T02:38:43Z | `0bd5b0d1269ba0f21854a4c6793a96c577e17af9` | `{{PD-textlogo}}` `{{Trademarked}}` | unchanged |
@@ -59,6 +62,7 @@ the Commons API.
 | Biman Bangladesh Airlines | BBA / BG | symbol | [Biman Airlines logo.svg](https://commons.wikimedia.org/wiki/File:Biman_Airlines_logo.svg) | 2025-11-21T01:30:34Z | `60fc5708c18151d06ceb5c55084718df70a3d757` | `{{PD-shape}}` `{{Trademark}}` | wordmark removed |
 | Flybe | BEE / BE | wordmark; airline ended 2023-01-29 | [Flybe (purple).svg](https://commons.wikimedia.org/wiki/File:Flybe_(purple).svg) | 2018-04-27T17:06:19Z | `16f8e570af152619eac0aceccad572b4da479afe` | `{{PD-textlogo}}` `{{Trademark}}` | unchanged |
 | Brussels Airlines | BEL / SN | symbol | [Brussels airlines logo 2021.svg](https://commons.wikimedia.org/wiki/File:Brussels_airlines_logo_2021.svg) | 2021-11-18T11:11:48Z | `014e6a001c0855ecdb2923178716afdcbedbc588` | `{{PD-textlogo}}` | wordmark removed |
+| Air Berlin | BER / AB | symbol; airline ended 2017-10-28, dated from 1978-01-01 (BER is Bermudair's now, AB Bonza's) | [Logo airberlin.svg](https://commons.wikimedia.org/wiki/File:Logo_airberlin.svg) | 2018-01-05T21:29:11Z | `faad07f18478a7889505363ae05e20532773ccce` | `{{PD-textlogo}}` `{{Trademark}}` | wordmark removed |
 | Bangkok Airways | BKP / PG | symbol | [Bangkok Airways Logo.svg](https://commons.wikimedia.org/wiki/File:Bangkok_Airways_Logo.svg) | 2025-12-21T00:59:17Z | `7f2fe03191b08edbb346c261b17446db816a7e81` | `{{PD-textlogo}}` `{{trademark}}` | wordmark removed |
 | TUIfly Nordic | BLX / 6B | symbol | [TUIfly Nordic Logo.svg](https://commons.wikimedia.org/wiki/File:TUIfly_Nordic_Logo.svg) | 2015-07-08T14:26:54Z | `6df7ed1783cd94393264f68993196c760035933a` | `{{PD-textlogo}}` `{{Trademarked}}` | wordmark removed |
 | British Midland Airways Limited | BMA / BD | wordmark; airline ended 2012-10-28 | [Bmi wordmark.svg](https://commons.wikimedia.org/wiki/File:Bmi_wordmark.svg) | 2007-08-21T20:36:32Z | `37f0869c51a007170e459f45bab9dfeada080802` | `{{PD-textlogo}}` `{{trademark}}` | unchanged |
@@ -102,6 +106,7 @@ the Commons API.
 | Iberia | IBE / IB | symbol | [Logotipo de Iberia.svg](https://commons.wikimedia.org/wiki/File:Logotipo_de_Iberia.svg) | 2017-03-17T20:38:17Z | `f13cc475d93fc3924eb5ff4b62de81cc313da15e` | `{{PD-textlogo}}` `{{Trademarked}}` | wordmark removed; gradient → solid |
 | IndiGo | IGO / 6E | wordmark | [IndiGo Airlines logo.svg](https://commons.wikimedia.org/wiki/File:IndiGo_Airlines_logo.svg) | 2022-12-18T14:00:51Z | `fc945227200ff8569f05f2d6b3b27cfe5b05ff8b` | `{{PD-textlogo}}` `{{Trademarked}}` | unchanged |
 | Israir Airlines | ISR / 6H | symbol | [Israir Airlines Logo.svg](https://commons.wikimedia.org/wiki/File:Israir_Airlines_Logo.svg) | 2024-04-06T19:55:29Z | `92cd6157b87ca054dc9823fd2cb0644d796776bc` | `{{PD-logo}}` | wordmark removed |
+| Air Italy | ISS / IG | wordmark; airline ended 2020-02-12, dated from 2018-03-01 (ISS was Meridiana's before) | [Air Italy logo.svg](https://commons.wikimedia.org/wiki/File:Air_Italy_logo.svg) | 2018-10-26T17:03:04Z | `4066cb365180f00d1abebe9b1b74b359b9c1c772` | `{{PD-textlogo}}` `{{TOO-Italy}}` `{{Trademarked}}` | — |
 | JetBlue Airways | JBU / B6 | wordmark | [JetBlue Airways Logo.svg](https://commons.wikimedia.org/wiki/File:JetBlue_Airways_Logo.svg) | 2012-08-31T22:17:00Z | `94d2d8e212e475ae7509b2a7d231b2db895c57a5` | `{{PD-textlogo}}` `{{Trademark}}` | unchanged |
 | Jetstar Japan | JJP / GK | symbol | [Jetstar logo.svg](https://commons.wikimedia.org/wiki/File:Jetstar_logo.svg) | 2014-05-22T08:09:54Z | `e53906765c1ca1d7c98d3cd6512b6c1f9310c956` | `{{PD-textlogo}}` `{{trademark}}` | wordmark removed (same file as `svg/JST.svg`) |
 | Jetstar | JST / JQ | symbol | [Jetstar logo.svg](https://commons.wikimedia.org/wiki/File:Jetstar_logo.svg) | 2014-05-22T08:09:54Z | `e53906765c1ca1d7c98d3cd6512b6c1f9310c956` | `{{PD-textlogo}}` `{{trademark}}` | wordmark removed |
@@ -145,6 +150,7 @@ the Commons API.
 | Saudia | SVA / SV | wordmark | [Saudia wordmark logo.svg](https://commons.wikimedia.org/wiki/File:Saudia_wordmark_logo.svg) | 2026-09-27T09:19:35Z | `3ec93d49f582cacb498478227e359c816d8ab848` | `{{PD-textlogo}}` | unchanged |
 | Southwest Airlines | SWA / WN | symbol | [Southwest Airlines logo 2014.svg](https://commons.wikimedia.org/wiki/File:Southwest_Airlines_logo_2014.svg) | 2026-06-01T09:22:34Z | `72970fa272aef1add7381e4431f5b255acff251e` | `{{PD-textlogo}}` `{{trademarked}}` | wordmark removed; gradient → solid |
 | Swiss International Air Lines | SWR / LX | symbol | [Swiss International Air Lines Logo 2011.svg](https://commons.wikimedia.org/wiki/File:Swiss_International_Air_Lines_Logo_2011.svg) | 2011-10-23T03:05:16Z | `154b503e4e8ac0fae0aa1103fcb8cdc4233fe364` | `{{PD-textlogo}}` `{{Trademark}}` | wordmark removed |
+| Swissair | SWR / SR | wordmark (the name and its flag: SWISS's icon, under the same ICAO code, is the flag alone); airline ended 2002-04-01, dated from 1931-03-26 | [Swissair Logo.svg](https://commons.wikimedia.org/wiki/File:Swissair_Logo.svg) | 2015-05-25T13:37:36Z | `c1208b692626ee663f2b34ad260048f82b5b3eaa` | `{{PD-textlogo}}` `{{Trademark}}` | white background removed |
 | Sun Express | SXS / XQ | symbol | [SunExpress Logo.svg](https://commons.wikimedia.org/wiki/File:SunExpress_Logo.svg) | 2015-05-25T11:35:26Z | `5cb53c9599669fe9571edb4583ea87fc89bdb151` | `{{PD-textlogo}}` `{{Trademark}}` | wordmark removed |
 | LATAM Brasil | TAM / JJ | symbol | [Latam-logo -v (Indigo).svg](https://commons.wikimedia.org/wiki/File:Latam-logo_-v_(Indigo).svg) | 2015-09-23T16:01:29Z | `2d63b9c5ed294e9f9a451e57f47ab93c9d293f24` | `{{PD-textlogo}}` `{{Trademarked}}` | wordmark removed (same file as `svg/LAN.svg`) |
 | TAP Portugal | TAP / TP | wordmark | [TAP Air Portugal logo.svg](https://commons.wikimedia.org/wiki/File:TAP_Air_Portugal_logo.svg) | 2021-09-01T03:43:41Z | `d09466f7763a70a3f4af4860209cc918d3307a19` | `{{PD-shape}}` `{{Trademark}}` | “AIR PORTUGAL” removed |
@@ -158,7 +164,9 @@ the Commons API.
 | Air Transat | TSC / TS | symbol | [Air Transat logo.svg](https://commons.wikimedia.org/wiki/File:Air_Transat_logo.svg) | 2026-08-19T17:38:00Z | `1b4a2135a25b733dbfad6e67610fc73b766eaadd` | `{{PD-textlogo}}` `{{Trademark}}` | wordmark removed |
 | Transaero Airlines | TSO / UN | wordmark; airline ended 2015-10-26 | [Transaero EN.svg](https://commons.wikimedia.org/wiki/File:Transaero_EN.svg) | 2015-10-20T09:34:47Z | `f95da3e9950f258b92f0ca5045317a0e34158074` | `{{PD-textlogo}}` `{{Trademarked}}` | unchanged |
 | Transavia | TVF / TO | wordmark | [Transavia 2025 logo.svg](https://commons.wikimedia.org/wiki/File:Transavia_2025_logo.svg) | 2026-06-26T23:08:05Z | `522aa9cf55403a9ebfc175e3339b0fa9a1c42394` | `{{PD-shape}}` `{{Trademark}}` | unchanged (same file as `svg/TRA.svg`) |
+| Trans World Airlines | TWA / TW | wordmark; airline ended 2002-01-01, dated from 1926-01-01 (TW is T'way's now) | [TWA 1975 logo.svg](https://commons.wikimedia.org/wiki/File:TWA_1975_logo.svg) | 2025-12-07T14:14:42Z | `dcb7475d2140534d63a1666ba34d796730a363c6` | `{{PD-textlogo}}` `{{trademarked}}` | — |
 | Emirates | UAE / EK | symbol | [Emirates Logo.svg](https://commons.wikimedia.org/wiki/File:Emirates_Logo.svg) | 2026-04-18T12:58:15Z | `37b2377d8443390297a1cf0633393328f131f07f` | `{{PD-shape}}` `{{Trademark}}` | “Emirates” removed |
+| US Airways | USA / US | symbol (the flag); ICAO USA until 2008-09-01 | [US Airways Logo Star Alliance 2011.svg](https://commons.wikimedia.org/wiki/File:US_Airways_Logo_Star_Alliance_2011.svg) | 2015-09-06T13:26:54Z | `ae7e7c5645feaea34dae8640db08f8886096c2f1` | `{{PD-textlogo}}` `{{Trademark}}` | wordmark removed |
 | Virgin Atlantic | VIR / VS | wordmark | [Virgin Atlantic logo 2018.svg](https://commons.wikimedia.org/wiki/File:Virgin_Atlantic_logo_2018.svg) | 2021-07-14T21:02:51Z | `266934c1b22cea02df96fe93d189f32bd240ea3e` | `{{PD-textlogo}}` | unchanged |
 | Vueling | VLG / VY | wordmark | [Logo Vueling.svg](https://commons.wikimedia.org/wiki/File:Logo_Vueling.svg) | 2021-12-30T15:10:49Z | `023cf698f6d0ba4adbce0bc9940b0c07820ca923` | `{{PD-textlogo}}` `{{Trademarked}}` | unchanged |
 | Volaris | VOI / Y4 | symbol | [Volaris logo.svg](https://commons.wikimedia.org/wiki/File:Volaris_logo.svg) | 2016-01-08T03:05:42Z | `9f5eb21784420fab3aaa0096b2d4ee1deb3b6522` | `{{PD-textlogo}}` `{{Trademark}}` | wordmark and white background removed |
@@ -200,11 +208,10 @@ These airlines get the app's generic icon (state of Wikimedia Commons in Decembe
   Aeroitalia, El Al's emblem file and the crown-only KLM file (CC BY-SA, not public domain);
   `British Airways.svg` (open deletion request; the bundled British Airways icon comes from
   another file).
-- **Codes now used by another airline** (the app finds icons by ICAO code, so an ended airline
-  is left out when a current airline uses its ICAO code, or uses its IATA code without an ICAO
-  code): Air Berlin (BER is Bermudair, AB is Bonza), Monarch (MON is Monacair), Swissair (SWR
-  is SWISS), Olympic Airways (OAL is Olympic Air), TWA (TW is T'way), US Airways (listed under
-  AAL), Cathay Dragon (KA is Aero Nomad's code), Meridiana and Air Italy (share ISS).
+- **Ended airlines whose codes another airline uses, without a usable vector logo**: Monarch
+  (Commons has only a JPEG), Olympic Airways (only a PNG), Cathay Dragon and Meridiana (none;
+  `Hda logo.svg` is a German university's). Air Berlin, Swissair, TWA and Air Italy are
+  bundled as dated icons.
 - **Ended airlines without a usable free logo**: Jet Airways, Thomas Cook Airlines, Niki,
   Germania, Primera Air, Cyprus Airways (only the 2017 successor's logo), Air Namibia; Mexicana
   and Spanair (their files draw the logo through clipping paths the converter can't reproduce).

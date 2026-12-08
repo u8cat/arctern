@@ -51,7 +51,12 @@ MARGIN = 2.0     # even margin on all four sides, in viewport units
 #            multi-colour icon is below 1.5:1) looks wrong: "plain" (as is), "disc" (on a
 #            light disc or pill) or "ink" (one colour, in the text colour)
 #   ended    the validTo date of an airline that no longer flies, as in airlines.json; its
-#            codes are those of that dated entry and must not belong to a current airline
+#            codes are those of that dated entry and must not belong to a current airline,
+#            unless the icon is dated
+#   dated    with ended: the icon serves its codes only from the validFrom to the validTo of
+#            that dated entry (written to the asset as "from" and "to"), for an airline whose
+#            codes another airline uses now or used before; the app then picks the icon by the
+#            flight's date
 #   iataOnly note for an airline that airlines.json lists only under its IATA code (no ICAO):
 #            icao is then the airline's real ICAO code, and the check against airlines.json
 #            matches IATA code and name instead (the app finds these icons by IATA code)
@@ -81,6 +86,7 @@ CONFIG = [
     {'icao': 'ASL', 'iata': 'JU', 'name': 'Air Serbia', 'sha1': '66a10a649d8f0367681da97d294c498455f6846e', 'lettering': True},
     {'icao': 'AUA', 'iata': 'OS', 'name': 'Austrian Airlines', 'sha1': '4ac8cdee34a3db9794abc101bdacf3b994e4958f', 'region': [188, 0, 251, 37], 'split': True},
     {'icao': 'AVA', 'iata': 'AV', 'name': 'Avianca', 'sha1': '55ce04428ea56660839ff6f8d5d6a666104765e8', 'lettering': True},
+    {'icao': 'AWE', 'iata': 'US', 'name': 'US Airways', 'sha1': 'ae7e7c5645feaea34dae8640db08f8886096c2f1', 'keep': ['10-15'], 'ended': '2015-10-17'},
     {'icao': 'AWQ', 'iata': 'QZ', 'name': 'Indonesia AirAsia', 'src': 'AXM.svg', 'sha1': '0bd5b0d1269ba0f21854a4c6793a96c577e17af9'},
     {'icao': 'AXB', 'iata': 'IX', 'name': 'Air India Express', 'sha1': 'd8a5ece1db308369c6dcbaa9a877065eb61b1b35', 'lettering': True},
     {'icao': 'AXM', 'iata': 'AK', 'name': 'AirAsia', 'sha1': '0bd5b0d1269ba0f21854a4c6793a96c577e17af9'},
@@ -91,6 +97,7 @@ CONFIG = [
     {'icao': 'BBA', 'iata': 'BG', 'name': 'Biman Bangladesh Airlines', 'sha1': '60fc5708c18151d06ceb5c55084718df70a3d757', 'keep': ['0', '1']},
     {'icao': 'BEE', 'iata': 'BE', 'name': 'Flybe', 'sha1': '16f8e570af152619eac0aceccad572b4da479afe', 'lettering': True, 'ended': '2023-01-29'},
     {'icao': 'BEL', 'iata': 'SN', 'name': 'Brussels Airlines', 'sha1': '014e6a001c0855ecdb2923178716afdcbedbc588', 'keep': ['2-10']},
+    {'icao': 'BER', 'iata': 'AB', 'name': 'Air Berlin', 'sha1': 'faad07f18478a7889505363ae05e20532773ccce', 'keep': ['0-3'], 'ended': '2017-10-28', 'dated': True},
     {'icao': 'BKP', 'iata': 'PG', 'name': 'Bangkok Airways', 'sha1': '7f2fe03191b08edbb346c261b17446db816a7e81', 'keep': ['1-3']},
     {'icao': 'BLX', 'iata': '6B', 'name': 'TUIfly Nordic', 'sha1': '6df7ed1783cd94393264f68993196c760035933a', 'keep': ['9', '10']},
     {'icao': 'BMA', 'iata': 'BD', 'name': 'British Midland Airways Limited', 'sha1': '37f0869c51a007170e459f45bab9dfeada080802', 'lettering': True, 'ended': '2012-10-28'},
@@ -134,6 +141,7 @@ CONFIG = [
     {'icao': 'IBE', 'iata': 'IB', 'name': 'Iberia', 'sha1': 'f13cc475d93fc3924eb5ff4b62de81cc313da15e', 'keep': ['1', '2']},
     {'icao': 'IGO', 'iata': '6E', 'name': 'IndiGo', 'sha1': 'fc945227200ff8569f05f2d6b3b27cfe5b05ff8b', 'lettering': True},
     {'icao': 'ISR', 'iata': '6H', 'name': 'Israir Airlines', 'sha1': '92cd6157b87ca054dc9823fd2cb0644d796776bc', 'keep': ['13']},
+    {'icao': 'ISS', 'iata': 'IG', 'name': 'Air Italy', 'sha1': '4066cb365180f00d1abebe9b1b74b359b9c1c772', 'lettering': True, 'ended': '2020-02-12', 'dated': True},
     {'icao': 'JBU', 'iata': 'B6', 'name': 'JetBlue Airways', 'sha1': '94d2d8e212e475ae7509b2a7d231b2db895c57a5', 'lettering': True},
     {'icao': 'JJP', 'iata': 'GK', 'name': 'Jetstar Japan', 'src': 'JST.svg', 'sha1': 'e53906765c1ca1d7c98d3cd6512b6c1f9310c956', 'keep': ['1']},
     {'icao': 'JST', 'iata': 'JQ', 'name': 'Jetstar', 'sha1': 'e53906765c1ca1d7c98d3cd6512b6c1f9310c956', 'keep': ['1']},
@@ -177,6 +185,7 @@ CONFIG = [
     {'icao': 'SVA', 'iata': 'SV', 'name': 'Saudia', 'sha1': '3ec93d49f582cacb498478227e359c816d8ab848', 'lettering': True},
     {'icao': 'SWA', 'iata': 'WN', 'name': 'Southwest Airlines', 'sha1': '72970fa272aef1add7381e4431f5b255acff251e', 'keep': ['1-4']},
     {'icao': 'SWR', 'iata': 'LX', 'name': 'Swiss International Air Lines', 'sha1': '154b503e4e8ac0fae0aa1103fcb8cdc4233fe364', 'region': [0, 0, 47, 35]},
+    {'icao': 'SWR', 'iata': 'SR', 'name': 'Swissair', 'src': 'SWR-Swissair.svg', 'sha1': 'c1208b692626ee663f2b34ad260048f82b5b3eaa', 'drop': ['0'], 'lettering': True, 'ended': '2002-04-01', 'dated': True},
     {'icao': 'SXS', 'iata': 'XQ', 'name': 'Sun Express', 'sha1': '5cb53c9599669fe9571edb4583ea87fc89bdb151', 'keep': ['10-18']},
     {'icao': 'TAM', 'iata': 'JJ', 'name': 'LATAM Brasil', 'src': 'LAN.svg', 'sha1': '2d63b9c5ed294e9f9a451e57f47ab93c9d293f24', 'keep': ['5-11']},
     {'icao': 'TAP', 'iata': 'TP', 'name': 'TAP Portugal', 'sha1': 'd09466f7763a70a3f4af4860209cc918d3307a19', 'keep': ['0-3'], 'lettering': True},
@@ -190,7 +199,9 @@ CONFIG = [
     {'icao': 'TSC', 'iata': 'TS', 'name': 'Air Transat', 'sha1': '1b4a2135a25b733dbfad6e67610fc73b766eaadd', 'keep': ['2', '3']},
     {'icao': 'TSO', 'iata': 'UN', 'name': 'Transaero Airlines', 'sha1': 'f95da3e9950f258b92f0ca5045317a0e34158074', 'lettering': True, 'ended': '2015-10-26'},
     {'icao': 'TVF', 'iata': 'TO', 'name': 'Transavia', 'src': 'TRA.svg', 'sha1': '522aa9cf55403a9ebfc175e3339b0fa9a1c42394', 'lettering': True},
+    {'icao': 'TWA', 'iata': 'TW', 'name': 'Trans World Airlines', 'sha1': 'dcb7475d2140534d63a1666ba34d796730a363c6', 'lettering': True, 'ended': '2002-01-01', 'dated': True},
     {'icao': 'UAE', 'iata': 'EK', 'name': 'Emirates', 'sha1': '37b2377d8443390297a1cf0633393328f131f07f', 'region': [0, 0, 255, 133], 'split': True},
+    {'icao': 'USA', 'iata': 'US', 'name': 'US Airways', 'src': 'AWE.svg', 'sha1': 'ae7e7c5645feaea34dae8640db08f8886096c2f1', 'keep': ['10-15'], 'ended': '2008-09-01'},
     {'icao': 'VIR', 'iata': 'VS', 'name': 'Virgin Atlantic', 'sha1': '266934c1b22cea02df96fe93d189f32bd240ea3e', 'lettering': True},
     {'icao': 'VLG', 'iata': 'VY', 'name': 'Vueling', 'sha1': '023cf698f6d0ba4adbce0bc9940b0c07820ca923', 'lettering': True},
     {'icao': 'VOI', 'iata': 'Y4', 'name': 'Volaris', 'sha1': '9f5eb21784420fab3aaa0096b2d4ee1deb3b6522', 'keep': ['1-17']},
@@ -1040,6 +1051,12 @@ def build(cfg, debug_list=False):
             p['strokeWidth'] = float(fmt(it['sw'] * s))
         paths.append(p)
     out = {'icao': cfg['icao'], 'iata': cfg['iata'], 'name': cfg['name']}
+    if cfg.get('dated'):
+        if not cfg.get('ended'):
+            raise SystemExit('%s: dated needs ended' % cfg['icao'])
+        if cfg.get('since'):
+            out['from'] = cfg['since']
+        out['to'] = cfg['ended']
     if cfg.get('lettering'):
         out['lettering'] = True
     if cfg.get('dark'):
@@ -1094,12 +1111,12 @@ def main(argv):
         return
     svg_dir = argv[argv.index('--svg-dir') + 1] if '--svg-dir' in argv else None
     # Cross-check codes and names with the app's airline list (entries without validTo are current).
-    current, iata_only, ended = {}, set(), set()
+    current, iata_only, ended = {}, set(), {}
     if os.path.exists(AIRLINES):
         with open(AIRLINES, encoding='utf-8') as f:
             for a in json.load(f):
                 if a.get('validTo'):
-                    ended.add((a.get('icao'), a.get('iata'), a.get('name'), a['validTo']))
+                    ended[(a.get('icao'), a.get('iata'), a.get('name'), a['validTo'])] = a.get('validFrom')
                 elif a.get('icao'):
                     current.setdefault(a['icao'], []).append((a.get('iata'), a.get('name')))
                 else:
@@ -1111,10 +1128,13 @@ def main(argv):
             if (cfg['icao'], cfg['iata'], cfg['name'], cfg['ended']) not in ended:
                 print('warning: %s/%s %s ended %s is not in airlines.json' % (
                     cfg['icao'], cfg['iata'], cfg['name'], cfg['ended']))
-            if cfg['icao'] in current:
-                print('warning: ICAO %s now belongs to %s' % (cfg['icao'], current[cfg['icao']]))
-            if any(i == cfg['iata'] for i, _ in iata_only):
-                print('warning: IATA %s is now used by an airline listed without an ICAO code' % cfg['iata'])
+            if cfg.get('dated'):
+                cfg = dict(cfg, since=ended.get((cfg['icao'], cfg['iata'], cfg['name'], cfg['ended'])))
+            else:
+                if cfg['icao'] in current:
+                    print('warning: ICAO %s now belongs to %s' % (cfg['icao'], current[cfg['icao']]))
+                if any(i == cfg['iata'] for i, _ in iata_only):
+                    print('warning: IATA %s is now used by an airline listed without an ICAO code' % cfg['iata'])
         elif current and cfg.get('iataOnly'):
             # listed without an ICAO code: the app finds these icons by IATA code
             if (cfg['iata'], cfg['name']) not in iata_only:

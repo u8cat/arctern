@@ -213,10 +213,21 @@ class UtcTimesTest {
     }
 
     @Test
+    fun timeInTheAir_isShownInDays_hoursAndMinutes_monthsAndYears() {
+        assertEquals(
+            listOf("12.3 days", "295\u2006\u2060h\u00A012\u2006\u2060m", "0.404 months", "0.0337 years"),
+            Format.airTimes(295 * 60 + 12L),
+        )
+        assertEquals(listOf("8\u2006\u2060h\u00A051\u2006\u2060m"), Format.airTimes(531L)) // under two days
+        assertEquals(listOf("—"), Format.airTimes(0L))
+    }
+
+    @Test
     fun numbersAndUnits_areSetApartByASixthOfAnEm_thatNeverBreaks() {
         // SI style: a space between a number and its unit symbol; narrow (U+2006), as siunitx sets it, and never broken (U+2060).
         assertEquals("8\u2006\u2060h\u00A051\u2006\u2060m", Format.duration(531))
         assertEquals("45\u2006\u2060m", Format.duration(45))
+        assertEquals("1,234\u2006\u2060h\u00A05\u2006\u2060m", Format.duration(1234 * 60 + 5))
         assertEquals("850\u2006\u2060kg", Format.mass(850.0))
         assertEquals("12.4\u2006\u2060t", Format.mass(12_400.0))
         assertEquals("37\u2006\u2060%", Format.percent(0.37))

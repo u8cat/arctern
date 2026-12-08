@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -159,24 +160,32 @@ fun FitText(text: String, style: TextStyle, modifier: Modifier = Modifier) {
     )
 }
 
+/** A count that goes up by one every [periodMillis] while on screen: the beat that [CyclingStatTile]s turn on. */
+@Composable
+fun rememberBeat(periodMillis: Long = 3000): State<Int> {
+    val beat = remember { mutableIntStateOf(0) }
+    LaunchedEffect(periodMillis) {
+        while (true) {
+            delay(periodMillis)
+            beat.intValue++
+        }
+    }
+    return beat
+}
+
 /**
- * A stat tile that shows its [items] (value to label) in turn, each for [periodMillis], fading from one to the next.
+ * A stat tile that shows its [items] (value to label) in turn, one per [beat] (see [rememberBeat]), fading from one to
+ * the next. Tiles on the same beat turn together.
  */
 @Composable
 fun CyclingStatTile(
     items: List<Pair<String, String>>,
+    beat: () -> Int,
     icon: ImageVector,
     tint: Color,
     modifier: Modifier = Modifier,
-    periodMillis: Long = 3000,
 ) {
-    var index by remember(items.size) { mutableIntStateOf(0) }
-    LaunchedEffect(items.size, periodMillis) {
-        while (items.size > 1) {
-            delay(periodMillis)
-            index = (index + 1) % items.size
-        }
-    }
+    val index = if (items.isEmpty()) 0 else beat() % items.size
     PanelCard(modifier = modifier, contentPadding = PaddingValues(14.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -190,7 +199,7 @@ fun CyclingStatTile(
             }
             Spacer(Modifier.width(12.dp))
             AnimatedContent(
-                targetState = index.coerceIn(0, (items.size - 1).coerceAtLeast(0)),
+                targetState = index,
                 transitionSpec = { fadeIn(tween(400)) togetherWith fadeOut(tween(400)) },
                 modifier = Modifier.weight(1f),
                 label = "cycling stat",

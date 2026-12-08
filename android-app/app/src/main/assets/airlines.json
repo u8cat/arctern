@@ -112,11 +112,20 @@
   {
     "name": "US Airways",
     "iata": "US",
-    "icao": "AAL",
-    "callsign": "US",
+    "icao": "USA",
+    "callsign": "U S AIR",
     "logo": "https://pics.avs.io/200/200/US@2x.png",
-    "validTo": "2016-01-01",
-    "validFrom": "1937-01-01"
+    "validTo": "2008-09-01",
+    "validFrom": "1988-10-01"
+  },
+  {
+    "name": "US Airways",
+    "iata": "US",
+    "icao": "AWE",
+    "callsign": "CACTUS",
+    "logo": "https://pics.avs.io/200/200/US@2x.png",
+    "validTo": "2015-10-17",
+    "validFrom": "2008-09-01"
   },
   {
     "name": "Pacific Wings",
@@ -3107,8 +3116,8 @@
   {
     "name": "Jambojet",
     "iata": "JM",
-    "icao": "KQA",
-    "callsign": "JAMBOJET",
+    "icao": "JMA",
+    "callsign": "CHUI",
     "logo": "https://pics.avs.io/200/200/JM@2x.png",
     "validFrom": "2013-01-01"
   },
@@ -5575,10 +5584,9 @@
   {
     "name": "Qantas",
     "iata": "QF",
-    "icao": "QAN",
+    "icao": "QFA",
     "callsign": "QANTAS",
-    "logo": "https://pics.avs.io/200/200/QF@2x.png",
-    "validFrom": "2002-01-01"
+    "logo": "https://pics.avs.io/200/200/QF@2x.png"
   },
   {
     "name": "Euro-Asia Air",
@@ -7165,7 +7173,7 @@
     "icao": "SCO",
     "callsign": "SCOOT",
     "logo": "https://pics.avs.io/200/200/TZ@2x.png",
-    "validTo": "2018-01-01",
+    "validTo": "2017-07-25",
     "validFrom": "2012-01-01"
   },
   {
@@ -8131,10 +8139,10 @@
   {
     "name": "Scoot",
     "iata": "TR",
-    "icao": "SCO",
+    "icao": "TGW",
     "callsign": "SCOOT",
     "logo": "https://pics.avs.io/200/200/TR@2x.png",
-    "validFrom": "2011-01-01"
+    "validFrom": "2017-07-25"
   },
   {
     "name": "DOT LT",
@@ -14619,13 +14627,6 @@
     "validTo": "2012-01-05"
   },
   {
-    "name": "MetroJet",
-    "iata": "US",
-    "icao": "USA",
-    "validFrom": "1998-01-01",
-    "validTo": "2001-12-02"
-  },
-  {
     "name": "Mexicana de Aviación",
     "iata": "MX",
     "icao": "MXA",
@@ -16996,7 +16997,7 @@
     "iata": "SR",
     "icao": "SWR",
     "validFrom": "1931-03-26",
-    "validTo": "2003-01-01"
+    "validTo": "2002-04-01"
   },
   {
     "name": "Syphax Airlines",
@@ -17241,7 +17242,7 @@
     "iata": "TR",
     "icao": "TGW",
     "validFrom": "2003-12-12",
-    "validTo": "2017-07-26"
+    "validTo": "2017-07-25"
   },
   {
     "name": "Tikal Jets Airlines",

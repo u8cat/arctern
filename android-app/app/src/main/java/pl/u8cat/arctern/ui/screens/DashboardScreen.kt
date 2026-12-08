@@ -40,6 +40,7 @@ import pl.u8cat.arctern.ui.PanelCard
 import pl.u8cat.arctern.ui.ScreenTopBar
 import pl.u8cat.arctern.ui.SectionHeader
 import pl.u8cat.arctern.ui.CyclingStatTile
+import pl.u8cat.arctern.ui.rememberBeat
 import pl.u8cat.arctern.ui.StatTile
 import pl.u8cat.arctern.ui.YearChip
 import pl.u8cat.arctern.util.Emissions
@@ -94,6 +95,8 @@ fun DashboardScreen(vm: ArcternViewModel = viewModel()) {
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            // The cycling tiles turn together, on one beat.
+            val beat by rememberBeat()
             Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 StatTile("${stats.totalFlights}", "Flights", Icons.Default.FlightTakeoff, MaterialTheme.colorScheme.primary, Modifier.weight(1f))
                 // As myFlightradar24 shows it: the distance, then round the Earth, to the Moon and to the Sun, in turn.
@@ -105,13 +108,17 @@ fun DashboardScreen(vm: ArcternViewModel = viewModel()) {
                         Format.times(km / Milestones.MOON_KM) to "to the Moon",
                         Format.times(km / SUN_KM) to "to the Sun",
                     ),
+                    { beat },
                     Icons.Default.Timeline, MaterialTheme.colorScheme.tertiary, Modifier.weight(1f),
                 )
             }
             Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StatTile(
-                    Format.longDuration(air.minutes), // totals carry no "~"; the note below says what was estimated
-                    "in the air", Icons.Default.Schedule, MaterialTheme.colorScheme.secondary, Modifier.weight(1f),
+                // In days, then hours and minutes, months and years, in turn. Totals carry no "~"; the note below says
+                // what was estimated.
+                CyclingStatTile(
+                    Format.airTimes(air.minutes).map { it to "in the air" },
+                    { beat },
+                    Icons.Default.Schedule, MaterialTheme.colorScheme.secondary, Modifier.weight(1f),
                 )
                 StatTile("${stats.uniqueAirlines}", "Airlines", Icons.Default.Public, MaterialTheme.colorScheme.primary, Modifier.weight(1f))
             }

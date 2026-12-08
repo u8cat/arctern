@@ -82,8 +82,9 @@ object Format {
         if (minutes <= 0) return "—"
         val h = minutes / 60
         val m = minutes % 60
+        val hours = "%,d".format(Locale.getDefault(), h)
         // "8 h 51 m": hours and minutes kept together on one line too.
-        return if (h == 0) "$m${UNIT_SPACE}m" else if (m == 0) "$h${UNIT_SPACE}h" else "$h${UNIT_SPACE}h\u00A0$m${UNIT_SPACE}m"
+        return if (h == 0) "$m${UNIT_SPACE}m" else if (m == 0) "$hours${UNIT_SPACE}h" else "$hours${UNIT_SPACE}h\u00A0$m${UNIT_SPACE}m"
     }
 
     fun time(hour: Int, minute: Int): String =
@@ -249,6 +250,24 @@ object Format {
     fun longDuration(minutes: Long): String =
         if (minutes < 2 * 1440) duration(minutes.toInt()) else "%,.1f days".format(Locale.getDefault(), minutes / 1440.0)
 
+    /** The mean Gregorian year, in days; a month is a twelfth of it. */
+    private const val DAYS_PER_YEAR = 365.2425
+
+    /**
+     * A total time in the air, to show in turn: in days, in hours and minutes, in months and in years ("12.3 days",
+     * "295 h 12 m", "0.404 months", "0.0337 years"). Under two days, just hours and minutes.
+     */
+    fun airTimes(minutes: Long): List<String> {
+        if (minutes < 2 * 1440) return listOf(duration(minutes.toInt()))
+        val days = minutes / 1440.0
+        return listOf(
+            longDuration(minutes),
+            duration(minutes.toInt()),
+            significant(days * 12 / DAYS_PER_YEAR) + " months",
+            significant(days / DAYS_PER_YEAR) + " years",
+        )
+    }
+
     /** A share as a percentage: "37 %", "0.4 %", "<0.1 %". */
     fun percent(share: Double): String = when {
         share <= 0.0 -> "0$UNIT_SPACE%"
@@ -258,11 +277,13 @@ object Format {
     }
 
     /** How many times, always as "×" with three significant digits: "×3.62", "×384", "×0.000937". */
-    fun times(ratio: Double): String {
-        if (ratio <= 0 || ratio.isNaN()) return "×0"
-        val decimals = (2 - kotlin.math.floor(kotlin.math.log10(ratio)).toInt()).coerceAtLeast(0)
-        return "×" + java.text.NumberFormat.getNumberInstance(Locale.getDefault())
-            .apply { minimumFractionDigits = decimals; maximumFractionDigits = decimals }.format(ratio)
+    fun times(ratio: Double): String = if (ratio <= 0 || ratio.isNaN()) "×0" else "×" + significant(ratio)
+
+    /** A positive number to three significant digits: "3.62", "384", "0.000937", "1,234". */
+    private fun significant(x: Double): String {
+        val decimals = (2 - kotlin.math.floor(kotlin.math.log10(x)).toInt()).coerceAtLeast(0)
+        return java.text.NumberFormat.getNumberInstance(Locale.getDefault())
+            .apply { minimumFractionDigits = decimals; maximumFractionDigits = decimals }.format(x)
     }
 
     /** An amount as plain text for files and fields: "1234.5", without grouping or trailing zeros. */
