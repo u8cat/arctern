@@ -38,6 +38,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -49,6 +50,22 @@ import java.io.File
 import java.io.OutputStream
 import java.util.UUID
 import org.json.JSONObject
+
+/** How far a backup's restore has come, shown while it runs. */
+data class RestoreProgress(
+    val flights: Int,
+    val tracks: Int,
+    /** It puts settings back: a backup that has some, restored with Replace all. */
+    val settings: Boolean,
+    val flightsDone: Boolean = false,
+    val settingsDone: Boolean = false,
+    val tracksDone: Int = 0,
+) {
+    /** The flights count as one step, the settings as one, and each track as one. */
+    val fraction: Float
+        get() = ((if (flightsDone) 1 else 0) + (if (settingsDone) 1 else 0) + tracksDone).toFloat() /
+            (1 + (if (settings) 1 else 0) + tracks)
+}
 
 class ArcternViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -383,6 +400,9 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
     /** Track files from a backup whose flight is in a queued conflict: imported flight id to (name, file text). */
     private val pendingTracks = mutableMapOf<String, Pair<String, String>>()
 
+    /** Whether the logbook has any flight yet (the welcome screen asks once, as it opens). */
+    suspend fun hasFlights(): Boolean = repo.count().first() > 0
+
     /** Writes a full backup to [out] (see [Backup]): every flight exactly as stored, and every attached track. */
     suspend fun writeBackup(out: OutputStream) {
         val app = getApplication<Application>()
@@ -427,24 +447,40 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         try {
             withContext(Dispatchers.IO) { Backup.open(file) }.use { restore(it, replace) }
         } finally {
+            _restoreProgress.value = null
             withContext(NonCancellable + Dispatchers.IO) { file.delete() }
         }
     }.await()
+
+    private val _restoreProgress = MutableStateFlow<RestoreProgress?>(null)
+
+    /** How far the backup being restored has come; null when none is. */
+    val restoreProgress: StateFlow<RestoreProgress?> = _restoreProgress
+
+    private fun restoreStep(change: RestoreProgress.() -> RestoreProgress) = _restoreProgress.update { it?.change() }
 
     private suspend fun restore(archive: Backup.Archive, replace: Boolean): ImportCheck.Report {
         val ref = ensureRef()
         val icons = restoreIcons(archive, replace)
         // An icon pack holds only icons: even "Replace all" replaces only the icons.
         if (archive.iconsOnly) return ImportCheck.Report(0, 0, 0, emptyList(), 0, icons = icons)
+        _restoreProgress.value = RestoreProgress(archive.flights.size, archive.tracks.size, settings = replace && archive.settings != null)
         if (replace) {
-            archive.settings?.let(::restoreSettings) // on the main thread: they are Compose state
             val flights = if (archive.connectionsKnown) archive.flights else Groups.applyRule(archive.flights)
             repo.replaceAll(flights)
             resolvePendingTimes(ref) // codes, names and times brought up to date now, not at the next start
             _importConflicts.value = emptyList()
             pendingTracks.clear()
+            restoreStep { copy(flightsDone = true) }
+            archive.settings?.let {
+                restoreSettings(it) // on the main thread: they are Compose state
+                restoreStep { copy(settingsDone = true) }
+            }
             var restored = 0
-            for (t in archive.tracks) if (restoreTrack(t.flightId, t.name, read(t), onlyIfNone = false, ref)) restored++
+            for (t in archive.tracks) {
+                if (restoreTrack(t.flightId, t.name, read(t), onlyIfNone = false, ref)) restored++
+                restoreStep { copy(tracksDone = tracksDone + 1) }
+            }
             val issues = withContext(Dispatchers.Default) { Connections.check(flights, ref) }
             val marked = flights.count { Connections.marker(it, issues[it.id]) != null }
             return ImportCheck.Report(flights.size, 0, 0, emptyList(), marked, restored, icons)
@@ -455,15 +491,19 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         val (report, plan) = importNow(archive.flights.map { it.copy(id = newIds.getValue(it.id)) }, replace = false, ref,
             archive.connectionsKnown)
         val conflicted = plan.conflicts.map { it.imported.id }.toSet()
+        restoreStep { copy(flightsDone = true) }
         var restored = 0
         for (t in archive.tracks) {
             val id = newIds.getValue(t.flightId)
-            val text = read(t) ?: continue
-            when (id) {
-                in conflicted -> pendingTracks[id] = t.name to text
-                in plan.matched -> if (restoreTrack(plan.matched.getValue(id), t.name, text, onlyIfNone = true, ref)) restored++
-                else -> if (restoreTrack(id, t.name, text, onlyIfNone = false, ref)) restored++
+            val text = read(t)
+            if (text != null) {
+                when (id) {
+                    in conflicted -> pendingTracks[id] = t.name to text
+                    in plan.matched -> if (restoreTrack(plan.matched.getValue(id), t.name, text, onlyIfNone = true, ref)) restored++
+                    else -> if (restoreTrack(id, t.name, text, onlyIfNone = false, ref)) restored++
+                }
             }
+            restoreStep { copy(tracksDone = tracksDone + 1) }
         }
         return report.copy(tracks = restored, icons = icons)
     }

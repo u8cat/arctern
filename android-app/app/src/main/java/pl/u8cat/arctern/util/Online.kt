@@ -65,6 +65,11 @@ object Online {
     /** The welcome screen's answer: [services] on, the rest off. */
     fun choose(context: Context, services: Set<Service>) {
         for (s in Service.entries) set(context, s, s in services)
+        confirm(context)
+    }
+
+    /** The welcome screen is done, with the services as they are now (as a restored backup set them, say). */
+    fun confirm(context: Context) {
         chosen = true
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("chosen", true) }
     }

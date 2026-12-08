@@ -56,6 +56,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -109,19 +110,19 @@ private data class PendingImport(val text: String, val count: Int, val utc: Bool
  * An Arctern backup or airline icon pack ([iconsOnly]) waiting for the user to choose Add or Replace all; [file] is a
  * copy in the app's cache; [icons] counts airlines; [settings]: it holds the app's settings.
  */
-private data class PendingBackup(
+internal data class PendingBackup(
     val file: File, val flights: Int, val tracks: Int, val icons: Int, val iconsOnly: Boolean, val settings: Boolean,
 )
 
 /** What a picked file turned out to be. */
-private sealed interface Picked {
+internal sealed interface Picked {
     class Text(val text: String) : Picked
     class Archive(val pending: PendingBackup) : Picked
     class Failed(val reason: String) : Picked
 }
 
 /** Reads a picked file: a ZIP is copied to the cache and checked as an Arctern backup, anything else is read as text. */
-private fun readPicked(context: Context, uri: Uri): Picked? {
+internal fun readPicked(context: Context, uri: Uri): Picked? {
     val input = context.contentResolver.openInputStream(uri) ?: return null
     BufferedInputStream(input).use { stream ->
         stream.mark(16)
@@ -180,11 +181,12 @@ private fun GroupLine(icon: ImageVector, title: String, summary: String, onClick
 }
 
 @Composable
-fun SettingsScreen(vm: ArcternViewModel = viewModel()) {
+fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = false, onImportOpened: () -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val flights by vm.flights.collectAsStateWithLifecycle()
     val conflicts by vm.importConflicts.collectAsStateWithLifecycle()
+    val restoreProgress by vm.restoreProgress.collectAsStateWithLifecycle()
     var resolvingConflict by rememberSaveable { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
     var pendingImport by remember { mutableStateOf<PendingImport?>(null) }
@@ -192,7 +194,8 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel()) {
     var importReport by remember { mutableStateOf<ImportCheck.Report?>(null) }
     var confirmSample by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
-    var page by rememberSaveable { mutableStateOf<SettingsPage?>(null) } // null: the top level
+    // null: the top level; Backup & Restore when the welcome screen asks to import
+    var page by rememberSaveable { mutableStateOf(if (openImport) SettingsPage.BACKUP else null) }
     var themeMenu by remember { mutableStateOf(false) }
     var confirmReset by remember { mutableStateOf(false) }
     val versionName = remember {
@@ -212,6 +215,12 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel()) {
                 }
                 null -> message = "No valid flights found in file"
             }
+        }
+    }
+    LaunchedEffect(Unit) {
+        if (openImport) {
+            onImportOpened()
+            importLauncher.launch("*/*")
         }
     }
 
@@ -697,6 +706,8 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel()) {
         )
     }
 
+    restoreProgress?.let { RestoringSheet(it) }
+
     pendingBackup?.let { backup ->
         fun dismiss() {
             pendingBackup = null
@@ -818,10 +829,10 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel()) {
 /** One unit preference as a row of segmented buttons. */
 @OptIn(ExperimentalMaterial3Api::class)
 /** A date written in [style], for its choice in Settings: "Mar 14, 2026", "14 Mar 2026"… */
-private fun dateChoice(style: DateStyle): String = Format.date(LocalDate.of(2026, 3, 14).toEpochDay() * 86_400_000L, style)
+internal fun dateChoice(style: DateStyle): String = Format.date(LocalDate.of(2026, 3, 14).toEpochDay() * 86_400_000L, style)
 
 /** A number written in [style], for its choice in Settings: "1,234.5", "1.234,5"… */
-private fun numberChoice(style: NumberStyle): String = Format.sampleNumber(style)
+internal fun numberChoice(style: NumberStyle): String = Format.sampleNumber(style)
 
 /** An export: saved to a file on the phone with the button, or sent elsewhere with the share button beside it. */
 @Composable

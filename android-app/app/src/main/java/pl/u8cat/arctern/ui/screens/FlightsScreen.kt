@@ -136,13 +136,14 @@ private fun matchesQuery(f: Flight, query: String): Boolean {
 }
 
 @Composable
-fun FlightsScreen(vm: ArcternViewModel = viewModel()) {
+fun FlightsScreen(vm: ArcternViewModel = viewModel(), openForm: Boolean = false, onFormOpened: () -> Unit = {}) {
     val flights by vm.flights.collectAsStateWithLifecycle()
     val ref by vm.refData.collectAsStateWithLifecycle()
     val issues by vm.flightIssues.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var showForm by remember { mutableStateOf(false) }
+    var showForm by remember { mutableStateOf(openForm) } // opened at once when the welcome screen asks for it
+    LaunchedEffect(Unit) { if (openForm) onFormOpened() }
     var editing by remember { mutableStateOf<Flight?>(null) }
     var detail by remember { mutableStateOf<Flight?>(null) }
     // The order, the year, the search and the place in the list are kept while another tab is open.

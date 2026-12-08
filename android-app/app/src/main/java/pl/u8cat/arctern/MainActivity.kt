@@ -32,6 +32,9 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -39,6 +42,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,6 +61,7 @@ import androidx.navigation.compose.rememberNavController
 import pl.u8cat.arctern.ui.ArcternTheme
 import pl.u8cat.arctern.ui.isAppInDarkTheme
 import androidx.compose.runtime.DisposableEffect
+import pl.u8cat.arctern.ui.screens.StartWith
 import pl.u8cat.arctern.ui.screens.WelcomeScreen
 import pl.u8cat.arctern.util.Online
 import pl.u8cat.arctern.ui.screens.DashboardScreen
@@ -80,9 +85,21 @@ class MainActivity : ComponentActivity() {
                 onDispose {}
             }
             ArcternTheme(dark) {
-                // First launch (and once after updating to 0.1.1): what Arctern does, and the online services choice.
-                if (Online.chosen) ArcternRoot()
-                else WelcomeScreen(onDone = { services -> Online.choose(this, services) })
+                // First launch (and once after updating from a version without it): the welcome screen, which says
+                // where the app opens and what message it shows there.
+                var start by rememberSaveable { mutableStateOf(StartWith.DASHBOARD) }
+                var startMessage by rememberSaveable { mutableStateOf<String?>(null) }
+                if (Online.chosen) {
+                    ArcternRoot(start, startMessage) {
+                        start = StartWith.DASHBOARD
+                        startMessage = null
+                    }
+                } else {
+                    WelcomeScreen(onDone = { where, message ->
+                        start = where
+                        startMessage = message
+                    })
+                }
             }
         }
     }
@@ -143,9 +160,28 @@ private fun CompactBottomBar(selectedRoute: String?, onSelect: (String) -> Unit)
     }
 }
 
+/** The app's tabs. It opens where the welcome screen said ([start]), showing its [message] once; [onStarted] then. */
 @Composable
-private fun ArcternRoot() {
+private fun ArcternRoot(start: StartWith, message: String?, onStarted: () -> Unit) {
     val navController = rememberNavController()
+    val snackbar = remember { SnackbarHostState() }
+    var openForm by remember { mutableStateOf(start == StartWith.ADD_FLIGHT) }
+    var openImport by remember { mutableStateOf(start == StartWith.IMPORT) }
+    val firstMessage = remember { message }
+    fun go(route: String) {
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+    LaunchedEffect(Unit) {
+        onStarted()
+        if (openForm) go("flights") else if (openImport) go("settings")
+        firstMessage?.let { snackbar.showSnackbar(it, withDismissAction = true, duration = SnackbarDuration.Long) }
+    }
     val backStack by navController.currentBackStackEntryAsState()
     val currentDestination = backStack?.destination
     val currentRoute = currentDestination?.route
@@ -200,20 +236,10 @@ private fun ArcternRoot() {
                 exit = slideOutVertically(targetOffsetY = { it }) +
                     shrinkVertically(shrinkTowards = Alignment.Bottom),
             ) {
-                CompactBottomBar(
-                    selectedRoute = currentRoute,
-                    onSelect = { route ->
-                        navController.navigate(route) {
-                            popUpTo(navController.graph.findStartDestination().id) {
-                                saveState = true
-                            }
-                            launchSingleTop = true
-                            restoreState = true
-                        }
-                    },
-                )
+                CompactBottomBar(selectedRoute = currentRoute, onSelect = ::go)
             }
         },
+        snackbarHost = { SnackbarHost(snackbar) },
     ) { innerPadding ->
         NavHost(
             navController = navController,
@@ -223,10 +249,10 @@ private fun ArcternRoot() {
                 .padding(innerPadding),
         ) {
             composable("dashboard") { DashboardScreen() }
-            composable("flights") { FlightsScreen() }
+            composable("flights") { FlightsScreen(openForm = openForm, onFormOpened = { openForm = false }) }
             composable("map") { MapScreen() }
             composable("stats") { StatsScreen() }
-            composable("settings") { SettingsScreen() }
+            composable("settings") { SettingsScreen(openImport = openImport, onImportOpened = { openImport = false }) }
         }
     }
 }
