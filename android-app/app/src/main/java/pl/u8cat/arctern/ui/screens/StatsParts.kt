@@ -43,6 +43,7 @@ import pl.u8cat.arctern.ui.StatTile
 import pl.u8cat.arctern.ui.rememberBeat
 import pl.u8cat.arctern.ui.PanelCard
 import pl.u8cat.arctern.ui.SectionHeader
+import pl.u8cat.arctern.util.CardSettings
 import pl.u8cat.arctern.util.Emissions
 import pl.u8cat.arctern.util.Format
 import pl.u8cat.arctern.util.Milestones
@@ -184,7 +185,7 @@ internal const val SUN_KM = 149_597_870.7
  */
 @Composable
 internal fun TotalsTiles(flights: List<Flight>, taxi: TaxiTimes) {
-    val stats = remember(flights) { Stats.overall(flights) }
+    val stats = remember(flights, CardSettings.codeshare) { Stats.overall(flights) } // airlines: as Settings → Flight card picks
     val air = remember(flights, taxi) { TimeStats.airTotal(flights, taxi) }
     val beat by rememberBeat()
     val colors = MaterialTheme.colorScheme

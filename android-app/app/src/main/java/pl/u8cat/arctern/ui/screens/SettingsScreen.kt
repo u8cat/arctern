@@ -7,6 +7,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.AirplaneTicket
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Palette
@@ -66,7 +67,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import pl.u8cat.arctern.ui.Appearance
 import pl.u8cat.arctern.ui.ThemeMode
+import pl.u8cat.arctern.util.CardSettings
+import pl.u8cat.arctern.util.Codeshare
 import pl.u8cat.arctern.util.ExchangeRates
+import pl.u8cat.arctern.util.NumberStyle
 import pl.u8cat.arctern.util.Online
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Switch
@@ -85,7 +89,6 @@ import pl.u8cat.arctern.ui.ScreenTopBar
 import pl.u8cat.arctern.util.Backup
 import pl.u8cat.arctern.util.Csv
 import pl.u8cat.arctern.util.DistanceUnit
-import pl.u8cat.arctern.util.NumberStyle
 import pl.u8cat.arctern.util.ClockStyle
 import pl.u8cat.arctern.util.DateStyle
 import pl.u8cat.arctern.util.Format
@@ -150,6 +153,7 @@ internal fun readPicked(context: Context, uri: Uri): Picked? {
 private enum class SettingsPage(val title: String, val icon: ImageVector) {
     APPEARANCE("Appearance", Icons.Outlined.Palette),
     UNITS("Format & Units", Icons.Outlined.Straighten),
+    CARD("Flight card", Icons.Outlined.AirplaneTicket),
     ONLINE("Online services", Icons.Outlined.Cloud),
     BACKUP("Backup & Restore", Icons.Outlined.Backup),
     ABOUT("About", Icons.Outlined.Info),
@@ -358,6 +362,10 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                                 summary = when (group) {
                                     SettingsPage.APPEARANCE -> Appearance.mode.short
                                     SettingsPage.UNITS -> "" // too many settings to list on one line
+                                    SettingsPage.CARD -> listOfNotNull(
+                                        "Price".takeIf { CardSettings.showPrice },
+                                        "Confirmation".takeIf { CardSettings.showConfirmation },
+                                    ).joinToString(" · ")
                                     SettingsPage.ONLINE -> if (Online.allOff) "Off" else "${Online.Service.entries.count(Online::isOn)} on"
                                     SettingsPage.BACKUP -> "${flights.size} flight${if (flights.size == 1) "" else "s"}"
                                     SettingsPage.ABOUT -> "v$versionName"
@@ -442,6 +450,36 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                         }
                     }
 
+                }
+
+                SettingsPage.CARD -> {
+                    PanelCard {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                "Shown at the bottom of each card in My Flights, after the trip time:",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            SwitchRow("Price", "In the currency it was bought in", CardSettings.showPrice) {
+                                CardSettings.showPrice = it
+                                CardSettings.save(context)
+                            }
+                            SwitchRow("Confirmation", "The booking's confirmation code", CardSettings.showConfirmation) {
+                                CardSettings.showConfirmation = it
+                                CardSettings.save(context)
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            UnitRow("For codeshare flights, show", Codeshare.entries, CardSettings.codeshare) {
+                                CardSettings.codeshare = it
+                                CardSettings.save(context)
+                            }
+                            Text(
+                                "The airline and flight number shown where there is room for one, as on the cards, and the airline the flight counts under in statistics. A flight's details show both airlines.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
 
                 SettingsPage.ONLINE -> {
@@ -833,6 +871,21 @@ internal fun dateChoice(style: DateStyle): String = Format.date(LocalDate.of(202
 
 /** A number written in [style], for its choice in Settings: "1,234.5", "1.234,5"… */
 internal fun numberChoice(style: NumberStyle): String = Format.sampleNumber(style)
+
+/** A setting that is on or off: its [title] and what it means, and a switch; the whole row toggles it. */
+@Composable
+private fun SwitchRow(title: String, text: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().toggleable(value = checked, onValueChange = onChange, role = Role.Switch),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title)
+            Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = checked, onCheckedChange = null)
+    }
+}
 
 /** An export: saved to a file on the phone with the button, or sent elsewhere with the share button beside it. */
 @Composable

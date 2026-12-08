@@ -67,6 +67,7 @@ import pl.u8cat.arctern.ui.ScreenTopBar
 import pl.u8cat.arctern.ui.SectionHeader
 import pl.u8cat.arctern.ui.StatTile
 import pl.u8cat.arctern.ui.TagChip
+import pl.u8cat.arctern.util.CardSettings
 import pl.u8cat.arctern.util.Format
 import pl.u8cat.arctern.util.Stats
 import androidx.compose.foundation.lazy.LazyRow
@@ -198,11 +199,12 @@ private fun CompactFlightRow(flight: Flight, onClick: () -> Unit, times: Boolean
                 }
                 Text(
                     buildString {
+                        val shown = CardSettings.shown(flight) // a codeshare flight: the airline Settings → Flight card picks
                         append(Format.date(flight.flightDate))
-                        if (!times && (flight.airlineName.isNotEmpty() || flight.airlineIata.isNotEmpty())) {
-                            append(" · ").append(flight.airlineName.ifEmpty { flight.airlineIata })
+                        if (!times && (shown.airlineName.isNotEmpty() || shown.airlineIata.isNotEmpty())) {
+                            append(" · ").append(shown.airlineName.ifEmpty { shown.airlineIata })
                         }
-                        if (flight.flightNumber.isNotEmpty()) append(" · ").append(flight.flightNumber)
+                        if (shown.flightNumber.isNotEmpty()) append(" · ").append(shown.flightNumber)
                         if (times) append(" · ").append(Format.departureArrival(flight))
                         else if (flight.registration.isNotEmpty()) append(" · ").append(flight.registration)
                     },
@@ -361,7 +363,7 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
     val taxi = ref?.taxiTimes ?: TaxiTimes()
 
     val aircraft = remember(flights) { Stats.topAircraft(flights) }
-    val airlines = remember(flights) { Stats.topAirlines(flights) }
+    val airlines = remember(flights, CardSettings.codeshare) { Stats.topAirlines(flights) }
     val routes = remember(flights) { Stats.topRoutes(flights) }
     val airports = remember(flights) { Stats.topAirports(flights) }
     val registrations = remember(flights) { Stats.topRegistrations(flights) }
@@ -524,7 +526,7 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
                 }
             }
             val groupClick = { title: String -> { g: TimeStats.DelayGroup -> detail = "$title · ${g.label}" to g.delays.delays.map { it.flight } } }
-            DelayGroupPanel("Delays by airline", remember(delays) { TimeStats.delaysBy(delays) { it.airlineName.ifEmpty { it.airlineIata } } }, groupClick("Delays"))
+            DelayGroupPanel("Delays by airline", remember(delays, CardSettings.codeshare) { TimeStats.delaysBy(delays) { CardSettings.airline(it) } }, groupClick("Delays"))
             DelayGroupPanel("Delays by route", remember(delays) { TimeStats.delaysBy(delays) { "${Format.code(it.departureIata, it.departureIcao)} → ${Format.code(it.arrivalIata, it.arrivalIcao)}" } }, groupClick("Delays"))
             DelayGroupPanel("Delays by departure airport", remember(delays) { TimeStats.delaysBy(delays) { Format.code(it.departureIata, it.departureIcao) } }, groupClick("Delays"))
 

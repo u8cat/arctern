@@ -29,8 +29,7 @@ object Stats {
         var distance = 0.0
         var duration = 0
         for (f in flights) {
-            if (f.airlineName.isNotEmpty()) airlines.add(f.airlineName)
-            else if (f.airlineIata.isNotEmpty()) airlines.add(f.airlineIata)
+            CardSettings.airline(f).takeIf { it.isNotEmpty() }?.let { airlines.add(it) } // a codeshare: as Settings → Flight card picks
             if (f.departureCountry.isNotEmpty()) countries.add(f.departureCountry)
             if (f.arrivalCountry.isNotEmpty()) countries.add(f.arrivalCountry)
             if (f.departureIata.isNotEmpty()) airports.add(f.departureIata)
@@ -111,7 +110,7 @@ object Stats {
 
     fun topAircraft(flights: List<Flight>): List<Ranked> = rank(flights) { listOf(it.aircraftName.ifEmpty { it.aircraftType }) }
 
-    fun topAirlines(flights: List<Flight>): List<Ranked> = rank(flights) { listOf(it.airlineName.ifEmpty { it.airlineIata }) }
+    fun topAirlines(flights: List<Flight>): List<Ranked> = rank(flights) { listOf(CardSettings.airline(it)) }
 
     fun topRoutes(flights: List<Flight>): List<Ranked> = rank(flights) { f ->
         val dep = Format.code(f.departureIata, f.departureIcao)
@@ -266,7 +265,7 @@ object Stats {
         flights.filter { it.aircraftName.ifEmpty { it.aircraftType } == label }
 
     fun flightsForAirline(flights: List<Flight>, label: String): List<Flight> =
-        flights.filter { it.airlineName.ifEmpty { it.airlineIata } == label }
+        flights.filter { CardSettings.airline(it) == label }
 
     fun flightsForRoute(flights: List<Flight>, label: String): List<Flight> {
         val parts = label.split(" → ")

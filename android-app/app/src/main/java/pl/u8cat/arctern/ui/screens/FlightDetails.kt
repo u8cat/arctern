@@ -81,7 +81,9 @@ import pl.u8cat.arctern.data.TaxiTimes
 import pl.u8cat.arctern.ui.PanelCard
 import pl.u8cat.arctern.ui.ScreenTopBar
 import pl.u8cat.arctern.ui.statusColors
+import pl.u8cat.arctern.util.CardSettings
 import pl.u8cat.arctern.util.AirlineIcons
+import pl.u8cat.arctern.util.Codeshare
 import pl.u8cat.arctern.util.Connections
 import pl.u8cat.arctern.util.DistanceUnit
 import pl.u8cat.arctern.util.Emissions
@@ -120,12 +122,12 @@ internal fun FlightDetailScreen(
     var confirmDelete by remember { mutableStateOf(false) }
     var showSource by remember { mutableStateOf(false) }
     if (showSource) DataSourceDialog(flight.dataSource, onDismiss = { showSource = false })
-    if (iconSheet) AirlineIconSheet(flight, onDismiss = { iconSheet = false })
+    if (iconSheet) AirlineIconSheet(CardSettings.shown(flight), onDismiss = { iconSheet = false })
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("Delete this flight?") },
-            text = { Text("${listOf(flight.flightNumber, Format.dateWithWeekday(flight.flightDate)).filter { it.isNotEmpty() }.joinToString(" on ")} goes from your logbook, with its track.") },
+            text = { Text("${listOf(CardSettings.shown(flight).flightNumber, Format.dateWithWeekday(flight.flightDate)).filter { it.isNotEmpty() }.joinToString(" on ")} goes from your logbook, with its track.") },
             confirmButton = {
                 TextButton(onClick = { confirmDelete = false; onDelete?.invoke() }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
             },
@@ -136,7 +138,7 @@ internal fun FlightDetailScreen(
         topBar = {
             ScreenTopBar(
                 // "Fri 14 Mar 2025 · LH400"
-                title = listOf(Format.dateWithWeekday(flight.flightDate), flight.flightNumber).filter { it.isNotEmpty() }.joinToString(" · "),
+                title = listOf(Format.dateWithWeekday(flight.flightDate), CardSettings.shown(flight).flightNumber).filter { it.isNotEmpty() }.joinToString(" · "),
                 small = true,
                 // One size for every flight: the widest date this locale writes with a long flight number fits.
                 widest = remember(Locale.getDefault(), Units.dates) { Format.everyWeekdayAndMonth().map { "$it · $WIDEST_FLIGHT_NUMBER" } },
@@ -308,17 +310,26 @@ private fun TimelineCard(f: Flight, now: Long, taxi: TaxiTimes?) {
     if (f.baggageBelt.isNotBlank()) rows += null to Stop(null, title = "Baggage", detail = "Belt ${f.baggageBelt.trim()}", happened = false)
 
     PanelCard {
-        // The airline's full name, and how the flight went.
+        // The airline's full name, and how the flight went. A codeshare flight: the airline Settings → Flight card picks,
+        // and the other one below it.
+        val codeshare = CardSettings.isCodeshare(f)
+        val operating = codeshare && CardSettings.codeshare == Codeshare.OPERATING
+        val ticket = f.airlineName.ifEmpty { f.airlineIata }
+        val operator = f.operatingAirlineName.ifEmpty { f.operatingAirlineCode }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                f.airlineName.ifEmpty { f.airlineIata }, Modifier.weight(1f),
+                if (operating) operator else ticket, Modifier.weight(1f),
                 style = TextStyle(fontSize = 13.sp), color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             pillFor(f, now, taxi)?.let { StatusText(it) }
         }
-        val operator = listOf(f.operatingAirlineName.ifEmpty { f.operatingAirlineCode }, f.operatingFlightNumber).filter { it.isNotBlank() }
-        if (operator.isNotEmpty()) {
-            Text("Operated by " + operator.joinToString(" "), style = TextStyle(fontSize = 12.sp), color = colors.onSurfaceVariant)
+        val other = when {
+            !codeshare -> ""
+            operating -> "Ticketed as " + listOf(ticket, f.flightNumber).filter { it.isNotBlank() }.joinToString(" ")
+            else -> "Operated by " + listOf(operator, f.operatingFlightNumber).filter { it.isNotBlank() }.joinToString(" ")
+        }
+        if (other.isNotEmpty()) {
+            Text(other, style = TextStyle(fontSize = 12.sp), color = colors.onSurfaceVariant)
         }
         Spacer(Modifier.height(14.dp))
         rows.forEachIndexed { i, (leg, stop) ->
@@ -434,8 +445,8 @@ private fun TripLink(f: Flight, trip: List<Flight>, onOpenFlight: ((Flight) -> U
         return if (gap != null) "${Format.duration(gap)} at $at" else "a change at $at"
     }
     val text = when {
-        next != null -> "Then ${next.flightNumber.ifEmpty { "the next flight" }} to ${Format.code(next.arrivalIata, next.arrivalIcao)}, after ${wait(f, next)}"
-        previous != null -> "After ${previous.flightNumber.ifEmpty { "the flight before" }} from ${Format.code(previous.departureIata, previous.departureIcao)}, ${wait(previous, f)}"
+        next != null -> "Then ${CardSettings.shown(next).flightNumber.ifEmpty { "the next flight" }} to ${Format.code(next.arrivalIata, next.arrivalIcao)}, after ${wait(f, next)}"
+        previous != null -> "After ${CardSettings.shown(previous).flightNumber.ifEmpty { "the flight before" }} from ${Format.code(previous.departureIata, previous.departureIcao)}, ${wait(previous, f)}"
         else -> ""
     }
     val shape = RoundedCornerShape(14.dp)
@@ -458,13 +469,13 @@ private fun TripLink(f: Flight, trip: List<Flight>, onOpenFlight: ((Flight) -> U
                 Box(
                     Modifier.weight(1f).fillMaxHeight().clickable(
                         enabled = previous != null,
-                        onClickLabel = "Open the flight before${previous?.flightNumber?.let { ", $it" }.orEmpty()}",
+                        onClickLabel = "Open the flight before${previous?.let { CardSettings.shown(it).flightNumber }?.takeIf { it.isNotEmpty() }?.let { ", $it" }.orEmpty()}",
                     ) { previous?.let(onOpenFlight) },
                 )
                 Box(
                     Modifier.weight(1f).fillMaxHeight().clickable(
                         enabled = next != null,
-                        onClickLabel = "Open the flight after${next?.flightNumber?.let { ", $it" }.orEmpty()}",
+                        onClickLabel = "Open the flight after${next?.let { CardSettings.shown(it).flightNumber }?.takeIf { it.isNotEmpty() }?.let { ", $it" }.orEmpty()}",
                     ) { next?.let(onOpenFlight) },
                 )
             }

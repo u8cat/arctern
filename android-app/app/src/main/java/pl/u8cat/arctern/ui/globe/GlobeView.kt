@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.sp
 import pl.u8cat.arctern.data.Airport
 import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.ReferenceData
+import pl.u8cat.arctern.util.CardSettings
 import pl.u8cat.arctern.util.FlightRoute
 import pl.u8cat.arctern.util.Format
 import kotlinx.coroutines.Dispatchers
@@ -569,7 +570,7 @@ private fun AirportFlightRow(f: Flight, onClick: () -> Unit) {
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
-                listOf(Format.date(f.flightDate), f.flightNumber, f.airlineName.ifEmpty { f.airlineIata })
+                CardSettings.shown(f).let { shown -> listOf(Format.date(f.flightDate), shown.flightNumber, shown.airlineName.ifEmpty { shown.airlineIata }) }
                     .filter { it.isNotEmpty() }.joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

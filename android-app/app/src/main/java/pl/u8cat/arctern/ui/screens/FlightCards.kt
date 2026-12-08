@@ -53,6 +53,7 @@ import pl.u8cat.arctern.data.FlightTimes
 import pl.u8cat.arctern.data.TaxiTimes
 import pl.u8cat.arctern.ui.statusColors
 import pl.u8cat.arctern.util.AirlineNames
+import pl.u8cat.arctern.util.CardSettings
 import pl.u8cat.arctern.util.Connections
 import pl.u8cat.arctern.util.FlightMerge
 import pl.u8cat.arctern.util.Format
@@ -78,18 +79,26 @@ internal fun tripMinutes(trip: List<Flight>): Int? =
     else FlightTimes.span(FlightTimes.effectiveDeparture(trip.first()), FlightTimes.effectiveArrival(trip.last()))
 
 /**
- * "Trip 19 h 35 m · EUR 1,240": the trip's time and its price, which is on its first flight (a price on a later flight
- * is marked ⚠️ there), or null when neither is known.
+ * "Trip 19 h 35 m · EUR 1,240 · ABC123": the trip's time, then, when Settings → Flight card shows them ([price],
+ * [confirmation]), its price in the currency it was bought in and its confirmation code, both on its first flight (one
+ * on a later flight is marked ⚠️ there); null when there is nothing to show.
  */
-private fun tripSummary(trip: List<Flight>): String? {
+internal fun tripSummary(
+    trip: List<Flight>,
+    price: Boolean = CardSettings.showPrice,
+    confirmation: Boolean = CardSettings.showConfirmation,
+): String? {
     val time = if (trip.size == 1) Format.flightDuration(trip[0]).takeIf { it != "—" }
     else tripMinutes(trip)?.let {
         val estimated = FlightTimes.departureEstimated(trip.first()) || FlightTimes.arrivalEstimated(trip.last())
         (if (estimated) "~" else "") + Format.duration(it)
     }
-    val cost = Format.price(trip.first())
-    if (time == null && cost.isEmpty()) return null
-    return "Trip " + listOfNotNull(time, cost.ifEmpty { null }).joinToString(" · ")
+    val parts = listOfNotNull(
+        time?.let { "Trip $it" },
+        Format.price(trip.first()).takeIf { price && it.isNotEmpty() },
+        trip.first().bookingReference.trim().takeIf { confirmation && it.isNotEmpty() },
+    )
+    return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
 }
 
 internal enum class PillKind { LATE, GOOD, BAD, SOON }
@@ -218,11 +227,12 @@ private val headerStyle = TextStyle(fontSize = 13.sp)
 
 /**
  * The airline's icon, two lines tall, beside the date with its weekday (and, on its right, the problem marker and the
- * pill) and "Lufthansa · LH400" below it.
+ * pill) and "Lufthansa · LH400" below it. A codeshare flight shows the airline Settings → Flight card picks.
  */
 @Composable
-private fun Header(f: Flight, marker: Connections.Level?, pill: Pill?, selecting: Boolean, selected: Boolean) {
+private fun Header(flight: Flight, marker: Connections.Level?, pill: Pill?, selecting: Boolean, selected: Boolean) {
     val colors = MaterialTheme.colorScheme
+    val f = CardSettings.shown(flight)
     val airline = AirlineNames.short(f.airlineName.ifEmpty { f.airlineIata }) // "China Southern", not "… Airlines"
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         if (selecting) {

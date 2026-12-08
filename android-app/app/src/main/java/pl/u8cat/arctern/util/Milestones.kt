@@ -30,8 +30,8 @@ object Milestones {
         else -> "th"
     }
 
-    /** Milestones of [flights] (flights taken: past, not cancelled), oldest first. */
-    fun of(flights: List<Flight>, ref: ReferenceData?): List<Milestone> {
+    /** Milestones of [flights] (flights taken: past, not cancelled), oldest first; a codeshare's airline as [codeshare] picks it. */
+    fun of(flights: List<Flight>, ref: ReferenceData?, codeshare: Codeshare = CardSettings.codeshare): List<Milestone> {
         val out = mutableListOf<Milestone>()
         val airports = HashSet<String>()
         val countries = HashSet<String>()
@@ -62,7 +62,7 @@ object Milestones {
                     out += Milestone(f, Kind.NEW_AIRPORT, "First time at $code" + if (place.isNotEmpty()) " ($place)" else "")
                 }
             }
-            val airline = f.airlineName.ifEmpty { f.airlineIata }
+            val airline = CardSettings.airline(f, codeshare)
             if (airline.isNotEmpty() && airlines.add(airline) && !first) out += Milestone(f, Kind.NEW_AIRLINE, "First flight with $airline")
             val type = f.aircraftName.ifEmpty { f.aircraftType }
             if (type.isNotEmpty() && aircraft.add(type) && !first) out += Milestone(f, Kind.NEW_AIRCRAFT, "First flight on a $type")

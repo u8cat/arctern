@@ -3,6 +3,7 @@ package pl.u8cat.arctern.ui
 import android.app.Application
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import pl.u8cat.arctern.data.Enricher
@@ -15,6 +16,7 @@ import pl.u8cat.arctern.data.ReferenceData
 import pl.u8cat.arctern.ui.screens.MapPrefs
 import pl.u8cat.arctern.util.AirlineIcons
 import pl.u8cat.arctern.util.Backup
+import pl.u8cat.arctern.util.CardSettings
 import pl.u8cat.arctern.util.Connections
 import pl.u8cat.arctern.util.FlightFields
 import pl.u8cat.arctern.util.FlightMerge
@@ -326,8 +328,9 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         if (ref == null) emptyMap() else Connections.check(list, ref)
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
-    /** Milestones of the flights taken, oldest first (see [Milestones]). */
-    val milestones: StateFlow<List<Milestones.Milestone>> = combine(pastFlights, refData) { list, ref -> Milestones.of(list, ref) }
+    /** Milestones of the flights taken, oldest first (see [Milestones]); again when the codeshare setting changes. */
+    val milestones: StateFlow<List<Milestones.Milestone>> =
+        combine(pastFlights, refData, snapshotFlow { CardSettings.codeshare }) { list, ref, codeshare -> Milestones.of(list, ref, codeshare) }
         .flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     /**
@@ -420,10 +423,11 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         withContext(Dispatchers.IO) { Backup.write(out, flights, tracks, info.versionName.orEmpty(), icons = icons, settings = settings()) }
     }
 
-    /** The settings a backup keeps: the theme, Format & Units, Online services and the map's view, style and colours. */
+    /** The settings a backup keeps: the theme, Format & Units, Flight card, Online services and the map's view, style and colours. */
     private fun settings(): JSONObject = JSONObject()
         .put("appearance", Appearance.toJson())
         .put("units", Units.toJson())
+        .put("card", CardSettings.toJson())
         .put("online", Online.toJson())
         .put("map", MapPrefs.toJson(getApplication()))
 
@@ -432,6 +436,7 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         val app = getApplication<Application>()
         o.optJSONObject("appearance")?.let { Appearance.fromJson(it); Appearance.save(app) }
         o.optJSONObject("units")?.let { Units.fromJson(it); Units.save(app) }
+        o.optJSONObject("card")?.let { CardSettings.fromJson(it); CardSettings.save(app) }
         o.optJSONObject("online")?.let { Online.restore(app, it) }
         o.optJSONObject("map")?.let { MapPrefs.restore(app, it) }
     }
