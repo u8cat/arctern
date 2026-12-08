@@ -1,5 +1,10 @@
 package pl.u8cat.arctern.ui.screens
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -55,7 +60,13 @@ import pl.u8cat.arctern.util.TimeStats
  * area [height] tall, the tallest reaching its top under its count; counts and labels shrink to fit narrow columns.
  */
 @Composable
-internal fun ColumnChart(counts: List<Int>, labels: List<String>, height: Dp = 128.dp, onClick: ((Int) -> Unit)? = null) {
+internal fun ColumnChart(
+    counts: List<Int>,
+    labels: List<String>,
+    height: Dp = 128.dp,
+    minColumnWidth: Dp = 0.dp,
+    onClick: ((Int) -> Unit)? = null,
+) {
     val max = counts.maxOrNull()?.coerceAtLeast(1) ?: 1
     val colors = MaterialTheme.colorScheme
     val gradient = Brush.verticalGradient(listOf(colors.primary, colors.primary.copy(alpha = 0.35f)))
@@ -63,43 +74,50 @@ internal fun ColumnChart(counts: List<Int>, labels: List<String>, height: Dp = 1
     // Room left for the tallest bar: the area less its count (at the user's font size) and the gap under it.
     val countHeight = with(LocalDensity.current) { textStyle.lineHeight.toDp() }
     val barSpace = (height - countHeight - 3.dp).coerceAtLeast(12.dp)
-    Column(Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().height(height), verticalAlignment = Alignment.Bottom) {
-            counts.forEachIndexed { i, count ->
-                Column(
-                    Modifier
-                        .weight(1f)
-                        .clickable(enabled = onClick != null && count > 0, onClickLabel = "Show the flights") { onClick?.invoke(i) },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    FitText(
-                        "$count",
-                        textStyle.copy(
-                            color = if (count > 0) colors.onSurface else colors.onSurfaceVariant,
-                            fontWeight = if (count > 0) FontWeight.SemiBold else FontWeight.Normal,
-                        ),
-                        Modifier.fillMaxWidth(),
-                    )
-                    Box(
+    // Columns narrower than [minColumnWidth]: the chart gets wider than its panel and scrolls sideways, opening at
+    // the last column (the latest year).
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val scroll = rememberScrollState()
+        val wide = minColumnWidth * counts.size > maxWidth
+        LaunchedEffect(wide, scroll.maxValue) { if (wide) scroll.scrollTo(scroll.maxValue) }
+        Column(if (wide) Modifier.horizontalScroll(scroll).width(minColumnWidth * counts.size) else Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth().height(height), verticalAlignment = Alignment.Bottom) {
+                counts.forEachIndexed { i, count ->
+                    Column(
                         Modifier
-                            .padding(top = 3.dp)
-                            .fillMaxWidth(0.75f)
-                            .height(if (count > 0) (barSpace * (count.toFloat() / max)).coerceAtLeast(6.dp) else 3.dp)
-                            .clip(RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp))
-                            .background(gradient),
-                    )
+                            .weight(1f)
+                            .clickable(enabled = onClick != null && count > 0, onClickLabel = "Show the flights") { onClick?.invoke(i) },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        FitText(
+                            "$count",
+                            textStyle.copy(
+                                color = if (count > 0) colors.onSurface else colors.onSurfaceVariant,
+                                fontWeight = if (count > 0) FontWeight.SemiBold else FontWeight.Normal,
+                            ),
+                            Modifier.fillMaxWidth(),
+                        )
+                        Box(
+                            Modifier
+                                .padding(top = 3.dp)
+                                .fillMaxWidth(0.75f)
+                                .height(if (count > 0) (barSpace * (count.toFloat() / max)).coerceAtLeast(6.dp) else 3.dp)
+                                .clip(RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp))
+                                .background(gradient),
+                        )
+                    }
                 }
             }
-        }
-        Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
-            counts.indices.forEach { i ->
-                FitText(
-                    labels.getOrElse(i) { "" },
-                    textStyle.copy(color = colors.onSurfaceVariant),
-                    Modifier
-                        .weight(1f)
-                        .clickable(enabled = onClick != null && counts[i] > 0, onClickLabel = "Show the flights") { onClick?.invoke(i) },
-                )
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                counts.indices.forEach { i ->
+                    FitText(
+                        labels.getOrElse(i) { "" },
+                        textStyle.copy(color = colors.onSurfaceVariant),
+                        Modifier
+                            .weight(1f)
+                            .clickable(enabled = onClick != null && counts[i] > 0, onClickLabel = "Show the flights") { onClick?.invoke(i) },
+                    )
+                }
             }
         }
     }

@@ -547,7 +547,8 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
                     SectionHeader("Flights by year")
                     Spacer(Modifier.height(14.dp))
                     val counts = remember(flights) { Stats.yearCounts(flights) }
-                    ColumnChart(counts.map { it.second }, counts.map { "'" + (it.first % 100).toString().padStart(2, '0') }) { i ->
+                    // Many years scroll sideways rather than squeeze their bars.
+                    ColumnChart(counts.map { it.second }, counts.map { "'" + (it.first % 100).toString().padStart(2, '0') }, minColumnWidth = 32.dp) { i ->
                         val y = counts[i].first
                         detail = "Flights in $y" to Stats.flightsForYear(flights, y)
                     }
