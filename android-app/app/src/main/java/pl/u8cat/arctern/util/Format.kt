@@ -40,6 +40,14 @@ object Format {
         return fmt.format(Instant.ofEpochMilli(millis).atOffset(ZoneOffset.UTC))
     }
 
+    /**
+     * [dateWithWeekday] of every weekday in every month, each on a two-digit day ("Wed, Sep 23, 2026"): among them the
+     * widest date this locale can write, for giving text a size at which any date fits.
+     */
+    fun everyWeekdayAndMonth(): List<String> = (1..12).flatMap { month ->
+        (22..28).map { day -> dateWithWeekday(java.time.LocalDate.of(2026, month, day).toEpochDay() * 86_400_000L) }
+    }
+
     fun iso(millis: Long): String = isoFmt.format(Date(millis))
 
     fun parseIso(dateStr: String): Long? = try {

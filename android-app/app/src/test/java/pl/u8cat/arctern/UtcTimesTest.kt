@@ -225,6 +225,16 @@ class UtcTimesTest {
     }
 
     @Test
+    fun everyWeekdayAndMonth_coversEachPair_onATwoDigitDay() {
+        // What a flight's details title is sized by: the widest date must be among them.
+        val dates = Format.everyWeekdayAndMonth()
+        assertEquals(84, dates.size)
+        assertEquals(7, dates.map { it.substringBefore(",") }.toSet().size)
+        assertEquals(12, dates.map { it.substringAfter(", ").substringBefore(" ") }.toSet().size)
+        assertTrue(dates.all { Regex(""" 2[2-8], """).containsMatchIn(it) })
+    }
+
+    @Test
     fun timeInTheAir_isShownInDays_hoursAndMinutes_monthsAndYears() {
         assertEquals(
             listOf("12.3 days", "295\u2006\u2060h\u00A012\u2006\u2060m", "0.404 months", "0.0337 years"),

@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AirlineSeatReclineNormal
 import androidx.compose.material.icons.filled.Edit
@@ -35,7 +36,6 @@ import androidx.compose.material.icons.filled.Flight
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.ConfirmationNumber
 import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material3.AlertDialog
@@ -76,7 +76,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.FlightTimes
-import pl.u8cat.arctern.data.FlightTrack
+import pl.u8cat.arctern.data.TrackPreview
 import pl.u8cat.arctern.data.TaxiTimes
 import pl.u8cat.arctern.ui.PanelCard
 import pl.u8cat.arctern.ui.ScreenTopBar
@@ -87,14 +87,17 @@ import pl.u8cat.arctern.util.DistanceUnit
 import pl.u8cat.arctern.util.Emissions
 import pl.u8cat.arctern.util.Format
 import pl.u8cat.arctern.util.TimeMode
-import pl.u8cat.arctern.util.Tracks
 import pl.u8cat.arctern.util.Units
+import java.util.Locale
 
 /*
  * A flight's details: the timeline first (the airline and how the flight went; the departure, takeoff, landing,
  * arrival and baggage belt, with the taxi and flying times between them), then the trip it belongs to, the seat,
  * aircraft, booking and price, the flight in numbers, its track and notes.
  */
+
+/** As wide as a flight number gets: an ICAO airline code and four digits. */
+private const val WIDEST_FLIGHT_NUMBER = "MMM2222"
 
 @Composable
 internal fun FlightDetailScreen(
@@ -109,8 +112,7 @@ internal fun FlightDetailScreen(
     onAttachTrack: (() -> Unit)? = null, // null: no track card (opened from a tab that can't change the flight)
     onRemoveTrack: (() -> Unit)? = null,
     issues: List<Connections.Issue> = emptyList(),
-    track: FlightTrack? = null,
-    altitudes: List<Double> = emptyList(),
+    trackPreview: TrackPreview? = null,
     milestones: List<String> = emptyList(),
 ) {
     var iconSheet by remember { mutableStateOf(false) }
@@ -135,6 +137,9 @@ internal fun FlightDetailScreen(
             ScreenTopBar(
                 // "Fri 14 Mar 2025 · LH400"
                 title = listOf(Format.dateWithWeekday(flight.flightDate), flight.flightNumber).filter { it.isNotEmpty() }.joinToString(" · "),
+                small = true,
+                // One size for every flight: the widest date this locale writes with a long flight number fits.
+                widest = remember(Locale.getDefault()) { Format.everyWeekdayAndMonth().map { "$it · $WIDEST_FLIGHT_NUMBER" } },
                 navigationIcon = {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
                 },
@@ -175,7 +180,7 @@ internal fun FlightDetailScreen(
             TripLink(flight, trip, onOpenFlight)
             Tiles(flight, trip)
             NumbersCard(flight, milestones)
-            if (onAttachTrack != null) TrackCard(flight, track, altitudes, onAttachTrack, onRemoveTrack)
+            if (onAttachTrack != null) TrackCard(flight, trackPreview, onAttachTrack, onRemoveTrack)
             if (flight.notes.isNotBlank()) {
                 PanelCard {
                     Text("Notes", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
@@ -410,8 +415,8 @@ private fun LegRow(leg: Leg) {
 // -------------------------------------------------------------------------------------------------------------- trip
 
 /**
- * "Flight 1 of 2 to San Francisco · Then UA1416 to SFO, after 2 h 47 m at JFK": the trip this flight is part of, with
- * a tap to the next flight (or, from the last one, the one before).
+ * "Flight 2 of 3 to San Francisco · Then UA1416 to SFO, after 2 h 47 m at JFK": the trip this flight is part of. A tap
+ * on its left half opens the flight before, on its right half the flight after; an arrow fades where there is none.
  */
 @Composable
 private fun TripLink(f: Flight, trip: List<Flight>, onOpenFlight: ((Flight) -> Unit)?) {
@@ -420,34 +425,57 @@ private fun TripLink(f: Flight, trip: List<Flight>, onOpenFlight: ((Flight) -> U
     val colors = MaterialTheme.colorScheme
     val end = trip.last()
     val destination = end.arrivalCity.ifEmpty { Format.code(end.arrivalIata, end.arrivalIcao) }
-    val other = if (i < trip.lastIndex) trip[i + 1] else trip[i - 1]
-    val (earlier, later) = if (i < trip.lastIndex) f to other else other to f
-    val at = Format.code(earlier.arrivalIata, earlier.arrivalIcao)
-    val gap = FlightTimes.span(FlightTimes.effectiveArrival(earlier), FlightTimes.effectiveDeparture(later))
-    val wait = if (gap != null) "${Format.duration(gap)} at $at" else "a change at $at"
-    val number = other.flightNumber.ifEmpty { "the flight" }
-    val text = if (i < trip.lastIndex) "Then $number to ${Format.code(other.arrivalIata, other.arrivalIcao)}, after $wait"
-    else "After $number from ${Format.code(other.departureIata, other.departureIcao)}, $wait"
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(colors.surfaceVariant)
-            .then(
-                if (onOpenFlight == null) Modifier
-                else Modifier.clickable(onClickLabel = "Open ${other.flightNumber.ifEmpty { "that flight" }}") { onOpenFlight(other) },
-            )
-            .padding(start = 14.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Icon(Icons.Outlined.Link, contentDescription = null, tint = colors.primary, modifier = Modifier.size(20.dp))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text("Flight ${i + 1} of ${trip.size} to $destination", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-            Text(text, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-        }
-        if (onOpenFlight != null) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = colors.onSurfaceVariant)
+    val previous = trip.getOrNull(i - 1)
+    val next = trip.getOrNull(i + 1)
+    fun wait(earlier: Flight, later: Flight): String {
+        val at = Format.code(earlier.arrivalIata, earlier.arrivalIcao)
+        val gap = FlightTimes.span(FlightTimes.effectiveArrival(earlier), FlightTimes.effectiveDeparture(later))
+        return if (gap != null) "${Format.duration(gap)} at $at" else "a change at $at"
     }
+    val text = when {
+        next != null -> "Then ${next.flightNumber.ifEmpty { "the next flight" }} to ${Format.code(next.arrivalIata, next.arrivalIcao)}, after ${wait(f, next)}"
+        previous != null -> "After ${previous.flightNumber.ifEmpty { "the flight before" }} from ${Format.code(previous.departureIata, previous.departureIcao)}, ${wait(previous, f)}"
+        else -> ""
+    }
+    val shape = RoundedCornerShape(14.dp)
+    Box(Modifier.fillMaxWidth().clip(shape).background(colors.surfaceVariant)) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (onOpenFlight != null) TripArrow(Icons.AutoMirrored.Filled.KeyboardArrowLeft, enabled = previous != null)
+            Column(Modifier.weight(1f).padding(horizontal = if (onOpenFlight == null) 8.dp else 0.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Flight ${i + 1} of ${trip.size} to $destination", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                if (text.isNotEmpty()) Text(text, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            }
+            if (onOpenFlight != null) TripArrow(Icons.AutoMirrored.Filled.KeyboardArrowRight, enabled = next != null)
+        }
+        if (onOpenFlight != null) {
+            // The two halves, over the text: back to the flight before, on to the flight after.
+            Row(Modifier.matchParentSize()) {
+                Box(
+                    Modifier.weight(1f).fillMaxHeight().clickable(
+                        enabled = previous != null,
+                        onClickLabel = "Open the flight before${previous?.flightNumber?.let { ", $it" }.orEmpty()}",
+                    ) { previous?.let(onOpenFlight) },
+                )
+                Box(
+                    Modifier.weight(1f).fillMaxHeight().clickable(
+                        enabled = next != null,
+                        onClickLabel = "Open the flight after${next?.flightNumber?.let { ", $it" }.orEmpty()}",
+                    ) { next?.let(onOpenFlight) },
+                )
+            }
+        }
+    }
+}
+
+/** The trip link's arrow to the flight before or after, faded when there is none. */
+@Composable
+private fun TripArrow(icon: ImageVector, enabled: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    Icon(icon, contentDescription = null, tint = if (enabled) colors.primary else colors.onSurfaceVariant.copy(alpha = 0.3f), modifier = Modifier.size(24.dp))
 }
 
 // ------------------------------------------------------------------------------------------------------------- tiles
@@ -561,31 +589,37 @@ private fun NumbersCard(f: Flight, milestones: List<String>) {
 
 // ------------------------------------------------------------------------------------------------------------- track
 
+/**
+ * The track: its points and altitude profile from its [preview] (worked out when it was attached), the length recorded,
+ * and buttons to attach, replace or remove it. A flight has a track when it has a recorded distance.
+ */
 @Composable
-private fun TrackCard(f: Flight, track: FlightTrack?, altitudes: List<Double>, onAttach: () -> Unit, onRemove: (() -> Unit)?) {
+private fun TrackCard(f: Flight, preview: TrackPreview?, onAttach: () -> Unit, onRemove: (() -> Unit)?) {
     val colors = MaterialTheme.colorScheme
+    val hasTrack = f.trackDistance != null
+    val profile = preview?.profile?.takeIf { it.size >= 2 && (preview.maxAltitude ?: 0.0) > 0 }
     PanelCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Track", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
-            if (track != null) {
-                val points = remember(track) { Tracks.decode(track.points).size }
-                Text("${"%,d".format(points)} points", style = TextStyle(fontSize = 12.sp), color = colors.onSurfaceVariant, maxLines = 1)
+            if (hasTrack && preview != null) {
+                Text("${"%,d".format(preview.points)} points", style = TextStyle(fontSize = 12.sp), color = colors.onSurfaceVariant, maxLines = 1)
             }
         }
         Spacer(Modifier.height(8.dp))
-        if (track == null) {
+        if (!hasTrack) {
             Text(
                 "Attach a GPX or KML recording of this flight; its length becomes the flight's distance.",
                 style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
             )
         } else {
-            if (altitudes.size >= 2 && altitudes.max() > 0) {
-                AltitudeProfile(altitudes, Modifier.fillMaxWidth().height(64.dp))
+            if (profile != null) {
+                AltitudeProfile(profile, Modifier.fillMaxWidth().height(64.dp))
                 Spacer(Modifier.height(6.dp))
             }
             Row {
-                if (altitudes.size >= 2 && altitudes.max() > 0) {
-                    Text("Altitude, up to ${altitude(altitudes.max())}", Modifier.weight(1f), style = TextStyle(fontSize = 12.sp), color = colors.onSurfaceVariant)
+                val top = preview?.maxAltitude
+                if (profile != null && top != null) {
+                    Text("Altitude, up to ${altitude(top)}", Modifier.weight(1f), style = TextStyle(fontSize = 12.sp), color = colors.onSurfaceVariant)
                 } else {
                     Spacer(Modifier.weight(1f))
                 }
@@ -594,8 +628,8 @@ private fun TrackCard(f: Flight, track: FlightTrack?, altitudes: List<Double>, o
         }
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = onAttach) { Text(if (track == null) "Attach GPX/KML" else "Replace") }
-            if (track != null && onRemove != null) OutlinedButton(onClick = onRemove) { Text("Remove") }
+            OutlinedButton(onClick = onAttach) { Text(if (hasTrack) "Replace" else "Attach GPX/KML") }
+            if (hasTrack && onRemove != null) OutlinedButton(onClick = onRemove) { Text("Remove") }
         }
     }
 }
@@ -607,12 +641,12 @@ private fun altitude(metres: Double): String =
 
 /** The track's altitude from first point to last, filled below the line. */
 @Composable
-private fun AltitudeProfile(altitudes: List<Double>, modifier: Modifier, lineWidth: Dp = 2.dp) {
+private fun AltitudeProfile(altitudes: List<Float>, modifier: Modifier, lineWidth: Dp = 2.dp) {
     val color = MaterialTheme.colorScheme.primary
-    val top = altitudes.max().coerceAtLeast(1.0)
+    val top = altitudes.max().coerceAtLeast(1f)
     Canvas(modifier) {
         val step = size.width / (altitudes.size - 1)
-        fun y(a: Double) = (size.height - (a.coerceAtLeast(0.0) / top * (size.height - lineWidth.toPx()))).toFloat()
+        fun y(a: Float) = size.height - a.coerceAtLeast(0f) / top * (size.height - lineWidth.toPx())
         val line = Path().apply {
             altitudes.forEachIndexed { i, a -> if (i == 0) moveTo(0f, y(a)) else lineTo(i * step, y(a)) }
         }

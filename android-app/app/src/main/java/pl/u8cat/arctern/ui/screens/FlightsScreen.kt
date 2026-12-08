@@ -62,7 +62,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import pl.u8cat.arctern.util.Tracks
 import pl.u8cat.arctern.data.FlightTimes
-import pl.u8cat.arctern.data.FlightTrack
+import pl.u8cat.arctern.data.TrackPreview
 import android.provider.OpenableColumns
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.rememberCoroutineScope
@@ -259,12 +259,9 @@ fun FlightsScreen(vm: ArcternViewModel = viewModel()) {
 
     detail?.let { shown ->
         val flight = flights.find { it.id == shown.id } ?: shown // stays current after an edit or a track change
-        var track by remember(flight.id) { mutableStateOf<FlightTrack?>(null) }
-        var altitudes by remember(flight.id) { mutableStateOf(emptyList<Double>()) }
-        LaunchedEffect(flight.id, flight.trackDistance) {
-            track = vm.track(flight.id)
-            altitudes = vm.trackAltitudes(flight.id)
-        }
+        // The track's preview, worked out when it was attached: opening the flight needn't read the track file.
+        var trackPreview by remember(flight.id) { mutableStateOf<TrackPreview?>(null) }
+        LaunchedEffect(flight.id, flight.trackDistance) { trackPreview = vm.trackPreview(flight.id) }
         var trackResult by remember(flight.id) { mutableStateOf<ArcternViewModel.TrackResult?>(null) }
         var trackReview by remember(flight.id) { mutableStateOf<FlightMerge.Conflict?>(null) }
         fun attach(name: String, text: String) {
@@ -335,8 +332,7 @@ fun FlightsScreen(vm: ArcternViewModel = viewModel()) {
             taxi = ref?.taxiTimes,
             issues = issues[flight.id].orEmpty(),
             milestones = milestones.filter { it.flight.id == flight.id }.map { it.text },
-            track = track,
-            altitudes = altitudes,
+            trackPreview = trackPreview,
             onAttachTrack = { trackPicker.launch("*/*") },
             onRemoveTrack = { vm.removeTrack(flight.id) },
             onOpenFlight = { detail = it },

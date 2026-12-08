@@ -10,6 +10,7 @@ import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.FlightRepository
 import pl.u8cat.arctern.data.FlightTimes
 import pl.u8cat.arctern.data.FlightTrack
+import pl.u8cat.arctern.data.TrackPreview
 import pl.u8cat.arctern.data.ReferenceData
 import pl.u8cat.arctern.util.AirlineIcons
 import pl.u8cat.arctern.util.Backup
@@ -86,6 +87,7 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
             val ref = ReferenceData.get(application)
             _refData.value = ref
             resolvePendingTimes(ref)
+            repo.prepareTrackPreviews()
         }
     }
 
@@ -124,9 +126,8 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
     /** The track attached to a flight, if any. */
     suspend fun track(flightId: String): FlightTrack? = repo.track(flightId)
 
-    /** The altitudes (metres) along a flight's track, from its original file when kept; empty without them. */
-    suspend fun trackAltitudes(flightId: String): List<Double> =
-        repo.trackFile(flightId)?.let { text -> withContext(Dispatchers.Default) { Tracks.parse(text).mapNotNull { it.alt } } }.orEmpty()
+    /** What the details show of a flight's track (worked out once, kept in app data); null without a track. */
+    suspend fun trackPreview(flightId: String): TrackPreview? = repo.trackPreview(flightId)
 
     /**
      * What attaching a track did: its points, the empty fields it filled in (label to value), notes on what it
@@ -149,7 +150,7 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         val points = withContext(Dispatchers.Default) { Tracks.parse(text) }
         if (points.size < 2) return@async TrackResult(0)
         val stored = repo.getAll().find { it.id == flightId } ?: return@async TrackResult(0)
-        repo.putTrack(FlightTrack(flightId, fileName, Tracks.encode(points)), text)
+        repo.putTrack(FlightTrack(flightId, fileName, Tracks.encode(points)), text, TrackPreview.of(points))
         val ref = ensureRef()
         val km = withContext(Dispatchers.Default) { Tracks.lengthKm(points) }
         var f = stored.copy(trackDistance = Math.round(km * 1000) / 1000.0)
@@ -487,7 +488,7 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         if (text == null || (onlyIfNone && repo.track(flightId) != null)) return false
         val points = withContext(Dispatchers.Default) { Tracks.parse(text) }
         if (points.size < 2) return false
-        repo.putTrack(FlightTrack(flightId, name, Tracks.encode(points)), text)
+        repo.putTrack(FlightTrack(flightId, name, Tracks.encode(points)), text, TrackPreview.of(points))
         val flight = repo.getAll().find { it.id == flightId } ?: return true
         if (flight.trackDistance == null) {
             val km = withContext(Dispatchers.Default) { Tracks.lengthKm(points) }

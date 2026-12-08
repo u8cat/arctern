@@ -15,6 +15,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.foundation.layout.BoxWithConstraints
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -253,22 +255,32 @@ fun SectionHeader(title: String, trailing: (@Composable () -> Unit)? = null) {
     }
 }
 
-/** Standard Material 3 screen header with system-bar insets. */
+/**
+ * Standard Material 3 screen header with system-bar insets. [small]: a smaller title, for a long one such as a
+ * flight's date and number. [widest]: the widest titles the screen can have; the title's size is then fixed so that
+ * every one of them fits the bar on one line, whatever this one says.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ScreenTopBar(
     title: String,
     navigationIcon: (@Composable () -> Unit)? = null,
     actions: (@Composable () -> Unit)? = null,
+    small: Boolean = false,
+    widest: List<String> = emptyList(),
 ) {
     TopAppBar(
         title = {
-            Text(
-                title,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-            )
+            if (small) {
+                SizedTitle(title, MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), widest)
+            } else {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                )
+            }
         },
         navigationIcon = { navigationIcon?.invoke() },
         actions = { actions?.invoke() },
@@ -276,6 +288,20 @@ fun ScreenTopBar(
             containerColor = MaterialTheme.colorScheme.background,
         ),
     )
+}
+
+/** [title] at one size for all titles of its screen: [style], made smaller only if the widest of [widest] wouldn't fit. */
+@Composable
+private fun SizedTitle(title: String, style: TextStyle, widest: List<String>) {
+    BoxWithConstraints {
+        val measurer = rememberTextMeasurer()
+        val width = remember(widest, title, style) {
+            (widest + title).maxOf { measurer.measure(it, style, maxLines = 1, softWrap = false).size.width }
+        }
+        val room = constraints.maxWidth
+        val fixed = if (width <= room) style else style.copy(fontSize = style.fontSize * (room.toFloat() / width * 0.98f))
+        Text(title, style = fixed, maxLines = 1, softWrap = false)
+    }
 }
 
 /**
