@@ -243,5 +243,11 @@ class StatisticsTest {
         assertEquals(listOf("Europe" to 3, "North America" to 1), Stats.continents(flights, ref).map { it.label to it.count })
         assertEquals(listOf(1, 1, 0, 0, 0, 0, 1), Stats.weekdayCounts(flights)) // Mon 3 Mar 2025, Tue 4 Mar 2025, Sun 5 Mar 2023
         assertEquals(listOf(2023 to 1, 2024 to 0, 2025 to 2), Stats.yearCounts(flights))
+        // A bar's flights are the ones it counts.
+        assertEquals(listOf("1"), Stats.flightsForWeekday(flights, 0).map { it.id })
+        assertEquals(listOf("3"), Stats.flightsForWeekday(flights, 6).map { it.id })
+        for (d in 0..6) assertEquals(Stats.weekdayCounts(flights)[d], Stats.flightsForWeekday(flights, d).size)
+        for (m in 0..11) assertEquals(Stats.monthlyCountsAll(flights)[m], Stats.flightsForMonth(flights, m).size)
+        assertEquals(listOf("1", "2", "3"), Stats.flightsForMonth(flights, 2).map { it.id }) // all in March
     }
 }

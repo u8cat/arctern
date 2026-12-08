@@ -222,7 +222,7 @@ private fun CompactFlightRow(flight: Flight, onClick: () -> Unit, times: Boolean
 }
 
 @Composable
-private fun RankingDetailScreen(
+internal fun RankingDetailScreen(
     title: String,
     flights: List<Flight>,
     listState: androidx.compose.foundation.lazy.LazyListState,
@@ -347,6 +347,9 @@ private fun latitude(lat: Double): String = "%.1f° %s".format(Format.numberLoca
 
 private val WEEKDAYS = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 private val MONTHS = listOf("J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D")
+private val MONTH_NAMES = listOf("January", "February", "March", "April", "May", "June", "July", "August", "September",
+    "October", "November", "December")
+private val WEEKDAY_NAMES = listOf("Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays", "Sundays")
 
 @Composable
 fun StatsScreen(vm: ArcternViewModel = viewModel()) {
@@ -514,7 +517,7 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
             // The totals, as on the dashboard, for the year picked.
             TotalsTiles(flights, taxi)
 
-            DelayPanel(delays, onFlightClick = { flightDetail = it }, detailed = true)
+            DelayPanel(delays, onFlightClick = { flightDetail = it }, detailed = true, onFlightsClick = { title, list -> detail = title to list })
             if (delays.mostDelayed.isNotEmpty()) {
                 PanelCard {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -544,18 +547,25 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
                     SectionHeader("Flights by year")
                     Spacer(Modifier.height(14.dp))
                     val counts = remember(flights) { Stats.yearCounts(flights) }
-                    ColumnChart(counts.map { it.second }, counts.map { "'" + (it.first % 100).toString().padStart(2, '0') })
+                    ColumnChart(counts.map { it.second }, counts.map { "'" + (it.first % 100).toString().padStart(2, '0') }) { i ->
+                        val y = counts[i].first
+                        detail = "Flights in $y" to Stats.flightsForYear(flights, y)
+                    }
                 }
             }
             PanelCard {
                 SectionHeader("Flights by month")
                 Spacer(Modifier.height(14.dp))
-                ColumnChart(remember(taken, year) { if (year == 0) Stats.monthlyCountsAll(taken) else Stats.monthlyCounts(taken, year) }, MONTHS)
+                ColumnChart(remember(taken, year) { if (year == 0) Stats.monthlyCountsAll(taken) else Stats.monthlyCounts(taken, year) }, MONTHS) { m ->
+                    detail = "Flights in ${MONTH_NAMES[m]}${if (year == 0) "" else " $year"}" to Stats.flightsForMonth(flights, m)
+                }
             }
             PanelCard {
                 SectionHeader("Flights by weekday")
                 Spacer(Modifier.height(14.dp))
-                ColumnChart(remember(flights) { Stats.weekdayCounts(flights) }, WEEKDAYS)
+                ColumnChart(remember(flights) { Stats.weekdayCounts(flights) }, WEEKDAYS) { d ->
+                    detail = "Flights on ${WEEKDAY_NAMES[d]}${if (year == 0) "" else " in $year"}" to Stats.flightsForWeekday(flights, d)
+                }
             }
 
             spend?.let { SpendingPanel(it) }

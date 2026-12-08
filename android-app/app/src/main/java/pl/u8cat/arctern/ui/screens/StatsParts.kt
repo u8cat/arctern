@@ -55,7 +55,7 @@ import pl.u8cat.arctern.util.TimeStats
  * area [height] tall, the tallest reaching its top under its count; counts and labels shrink to fit narrow columns.
  */
 @Composable
-internal fun ColumnChart(counts: List<Int>, labels: List<String>, height: Dp = 128.dp) {
+internal fun ColumnChart(counts: List<Int>, labels: List<String>, height: Dp = 128.dp, onClick: ((Int) -> Unit)? = null) {
     val max = counts.maxOrNull()?.coerceAtLeast(1) ?: 1
     val colors = MaterialTheme.colorScheme
     val gradient = Brush.verticalGradient(listOf(colors.primary, colors.primary.copy(alpha = 0.35f)))
@@ -65,8 +65,13 @@ internal fun ColumnChart(counts: List<Int>, labels: List<String>, height: Dp = 1
     val barSpace = (height - countHeight - 3.dp).coerceAtLeast(12.dp)
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().height(height), verticalAlignment = Alignment.Bottom) {
-            counts.forEach { count ->
-                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+            counts.forEachIndexed { i, count ->
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .clickable(enabled = onClick != null && count > 0, onClickLabel = "Show the flights") { onClick?.invoke(i) },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
                     FitText(
                         "$count",
                         textStyle.copy(
@@ -88,7 +93,13 @@ internal fun ColumnChart(counts: List<Int>, labels: List<String>, height: Dp = 1
         }
         Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
             counts.indices.forEach { i ->
-                FitText(labels.getOrElse(i) { "" }, textStyle.copy(color = colors.onSurfaceVariant), Modifier.weight(1f))
+                FitText(
+                    labels.getOrElse(i) { "" },
+                    textStyle.copy(color = colors.onSurfaceVariant),
+                    Modifier
+                        .weight(1f)
+                        .clickable(enabled = onClick != null && counts[i] > 0, onClickLabel = "Show the flights") { onClick?.invoke(i) },
+                )
             }
         }
     }
@@ -226,7 +237,15 @@ internal fun TotalsTiles(flights: List<Flight>, taxi: TaxiTimes) {
 
 /** Air time, delays: the time figures. */
 @Composable
-internal fun DelayPanel(delays: TimeStats.Delays, onFlightClick: ((Flight) -> Unit)? = null, detailed: Boolean = false) {
+internal fun DelayPanel(
+    delays: TimeStats.Delays,
+    onFlightClick: ((Flight) -> Unit)? = null,
+    detailed: Boolean = false,
+    onFlightsClick: ((String, List<Flight>) -> Unit)? = null,
+) {
+    // A count opens its flights: the late ones most late first, the early ones most early first.
+    fun opens(title: String, flights: List<Flight>): (() -> Unit)? =
+        onFlightsClick?.takeIf { flights.isNotEmpty() }?.let { { it(title, flights) } }
     PanelCard {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SectionHeader("Delays")
@@ -235,15 +254,18 @@ internal fun DelayPanel(delays: TimeStats.Delays, onFlightClick: ((Flight) -> Un
                 return@Column
             }
             InfoRow("Average delay", Format.duration(delays.averageLateMinutes.toInt()).let { if (it == "—") "0${Format.UNIT_SPACE}m" else it })
-            InfoRow("Total delay", Format.longDuration(delays.totalLateMinutes.toLong()).let { if (it == "—") "0${Format.UNIT_SPACE}m" else it })
+            InfoRow("Total delay", Format.longDuration(delays.totalLateMinutes.toLong()).let { if (it == "—") "0${Format.UNIT_SPACE}m" else it },
+                onClick = opens("Late arrivals", delays.mostDelayed.map { it.flight }))
             InfoRow("On time", "${Format.percent(delays.onTimeShare)} (${delays.onTimeCount} of ${delays.count})",
-                note = "Arrived less than ${TimeStats.ON_TIME_MINUTES} minutes late")
+                note = "Arrived less than ${TimeStats.ON_TIME_MINUTES} minutes late",
+                onClick = opens("On time", delays.delays.filter { it.minutes < TimeStats.ON_TIME_MINUTES }.map { it.flight }))
             delays.worst?.let { w ->
                 InfoRow("Worst delay", "${if (w.estimated) "~" else ""}${Format.duration(w.minutes)}",
                     note = flightLabel(w.flight), onClick = onFlightClick?.let { { it(w.flight) } })
             }
             if (detailed) {
-                InfoRow("Early arrivals", "${delays.early.size}", note = if (delays.early.isEmpty()) null else "${Format.longDuration(delays.earlyMinutes.toLong())} early in all")
+                InfoRow("Early arrivals", "${delays.early.size}", note = if (delays.early.isEmpty()) null else "${Format.longDuration(delays.earlyMinutes.toLong())} early in all",
+                    onClick = opens("Early arrivals", delays.early.sortedBy { it.minutes }.map { it.flight }))
                 delays.bestEarly?.let { b ->
                     InfoRow("Most early", "${if (b.estimated) "~" else ""}${Format.duration(-b.minutes)}", note = flightLabel(b.flight),
                         onClick = onFlightClick?.let { { it(b.flight) } })

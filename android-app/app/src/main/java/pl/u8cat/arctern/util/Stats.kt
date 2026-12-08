@@ -54,12 +54,20 @@ object Stats {
         val counts = IntArray(12)
         for (f in flights) {
             if (Format.year(f.flightDate) != year) continue
-            val cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"))
-            cal.timeInMillis = f.flightDate
-            counts[cal.get(java.util.Calendar.MONTH)]++
+            counts[monthOf(f)]++
         }
         return counts.toList()
     }
+
+    /** The month of a flight's date, 0 = January (UTC, as the flight date is stored). */
+    private fun monthOf(f: Flight): Int {
+        val cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"))
+        cal.timeInMillis = f.flightDate
+        return cal.get(java.util.Calendar.MONTH)
+    }
+
+    /** The flights in [month] (0 = January): those a bar of [monthlyCounts] or [monthlyCountsAll] counts. */
+    fun flightsForMonth(flights: List<Flight>, month: Int): List<Flight> = flights.filter { monthOf(it) == month }
 
     fun years(flights: List<Flight>): List<Int> =
         flights.map { Format.year(it.flightDate) }.toSet().sortedDescending()
@@ -67,11 +75,7 @@ object Stats {
     /** Monthly counts across ALL years (for the "All" filter). */
     fun monthlyCountsAll(flights: List<Flight>): List<Int> {
         val counts = IntArray(12)
-        for (f in flights) {
-            val cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"))
-            cal.timeInMillis = f.flightDate
-            counts[cal.get(java.util.Calendar.MONTH)]++
-        }
+        for (f in flights) counts[monthOf(f)]++
         return counts.toList()
     }
 
@@ -188,9 +192,15 @@ object Stats {
     /** Flights per weekday of the (local) flight date, Monday first: 7 counts. */
     fun weekdayCounts(flights: List<Flight>): List<Int> {
         val counts = IntArray(7)
-        for (f in flights) counts[java.time.LocalDate.ofEpochDay(Math.floorDiv(f.flightDate, 86_400_000L)).dayOfWeek.value - 1]++
+        for (f in flights) counts[weekdayOf(f)]++
         return counts.toList()
     }
+
+    /** The weekday of a flight's date, 0 = Monday. */
+    private fun weekdayOf(f: Flight): Int = java.time.LocalDate.ofEpochDay(Math.floorDiv(f.flightDate, 86_400_000L)).dayOfWeek.value - 1
+
+    /** The flights on [weekday] (0 = Monday): those a bar of [weekdayCounts] counts. */
+    fun flightsForWeekday(flights: List<Flight>, weekday: Int): List<Flight> = flights.filter { weekdayOf(it) == weekday }
 
     /** Flights per year, oldest first, every year between the first and the last (0 for years without flights). */
     fun yearCounts(flights: List<Flight>): List<Pair<Int, Int>> {

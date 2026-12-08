@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Scaffold
@@ -33,8 +34,10 @@ fun DashboardScreen(vm: ArcternViewModel = viewModel()) {
     val issues by vm.flightIssues.collectAsStateWithLifecycle()
     val milestones by vm.milestones.collectAsStateWithLifecycle()
     var detail by remember { mutableStateOf<Flight?>(null) }
+    var list by remember { mutableStateOf<Pair<String, List<Flight>>?>(null) } // the flights behind a count
+    val listState = rememberLazyListState()
 
-    BackHandler(enabled = detail != null) { detail = null }
+    BackHandler(enabled = detail != null || list != null) { if (detail != null) detail = null else list = null }
     detail?.let { f ->
         FlightDetailScreen(
             flight = f,
@@ -43,6 +46,10 @@ fun DashboardScreen(vm: ArcternViewModel = viewModel()) {
             milestones = milestones.filter { it.flight.id == f.id }.map { it.text },
             onBack = { detail = null },
         )
+        return
+    }
+    list?.let { (title, flights) ->
+        RankingDetailScreen(title, flights, listState, onBack = { list = null }, onFlightClick = { detail = it })
         return
     }
 
@@ -67,7 +74,7 @@ fun DashboardScreen(vm: ArcternViewModel = viewModel()) {
             if (flights.isEmpty()) {
                 FinePrint("Flights you have taken show up here once they have left. Add one in My Flights, or import a file in Settings → Backup & Restore.")
             } else {
-                DelayPanel(delays, onFlightClick = { detail = it })
+                DelayPanel(delays, onFlightClick = { detail = it }, onFlightsClick = { title, flights -> list = title to flights })
                 EmissionsPanel(emissions, flights.size)
             }
 
