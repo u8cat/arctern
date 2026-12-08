@@ -101,6 +101,8 @@ import pl.u8cat.arctern.ui.SectionHeader
 import pl.u8cat.arctern.ui.Undo
 import pl.u8cat.arctern.ui.YearChip
 import pl.u8cat.arctern.util.AirlineIcons
+import pl.u8cat.arctern.util.Attention
+import pl.u8cat.arctern.util.CardSettings
 import pl.u8cat.arctern.util.Connections
 import pl.u8cat.arctern.util.Groups
 import pl.u8cat.arctern.util.Format
@@ -115,6 +117,9 @@ private val sortOptions = listOf(
 
 /** The year selector's "Upcoming" choice (0 = all years). */
 private const val UPCOMING = -1
+
+/** The year selector's "Needs attention" choice: trips with a flight that has a problem marker or lacks a detail. */
+private const val ATTENTION = -2
 
 /** The trips (cards) in the chosen order; by date, the latest first, or the soonest first for flights to come. */
 private fun sortTrips(trips: List<List<Flight>>, sortKey: String, soonestFirst: Boolean): List<List<Flight>> = when (sortKey) {
@@ -185,14 +190,23 @@ fun FlightsScreen(
     val trips = remember(flights) { listTrips(flights) }
     val (upcomingTrips, pastTrips) = remember(trips, now) { trips.partition { !FlightTimes.departedBy(it.last(), now) } }
     val years = remember(pastTrips) { pastTrips.map { Format.year(it.first().flightDate) }.toSet().sortedDescending() }
+    val attentionTrips = remember(trips, issues) { trips.filter { trip -> trip.any { Attention.needed(it, issues[it.id]) } } }
+    val attentionCount = remember(attentionTrips, issues) { attentionTrips.sumOf { trip -> trip.count { Attention.needed(it, issues[it.id]) } } }
     // A chosen year or "Upcoming" with nothing left in it (e.g. after a restore) goes back to "All"; not before the
     // flights have loaded.
-    if (trips.isNotEmpty() && (if (selectedYear == UPCOMING) upcomingTrips.isEmpty() else selectedYear != 0 && selectedYear !in years)) {
+    // "Needs attention" stays when nothing is left in it, saying so.
+    val viewIsEmpty = when (selectedYear) {
+        UPCOMING -> upcomingTrips.isEmpty()
+        ATTENTION, 0 -> false
+        else -> selectedYear !in years
+    }
+    if (trips.isNotEmpty() && viewIsEmpty) {
         selectedYear = 0
     }
-    val display = remember(pastTrips, upcomingTrips, sortKey, selectedYear, query) {
+    val display = remember(pastTrips, upcomingTrips, attentionTrips, sortKey, selectedYear, query) {
         val shown = when (selectedYear) {
             UPCOMING -> sortTrips(upcomingTrips, sortKey, soonestFirst = true)
+            ATTENTION -> sortTrips(attentionTrips, sortKey, soonestFirst = false)
             0 -> sortTrips(pastTrips, sortKey, soonestFirst = false)
             else -> sortTrips(pastTrips.filter { Format.year(it.first().flightDate) == selectedYear }, sortKey, soonestFirst = false)
         }
@@ -482,10 +496,12 @@ fun FlightsScreen(
                             }
                         }
                     }
-                    if (years.isNotEmpty() || upcomingTrips.isNotEmpty()) {
+                    if (years.isNotEmpty() || upcomingTrips.isNotEmpty() || attentionCount > 0) {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items((if (upcomingTrips.isEmpty()) emptyList() else listOf(UPCOMING)) + listOf(0) + years) { y ->
+                            val attention = if (attentionCount > 0 || selectedYear == ATTENTION) listOf(ATTENTION) else emptyList()
+                            items(attention + (if (upcomingTrips.isEmpty()) emptyList() else listOf(UPCOMING)) + listOf(0) + years) { y ->
                                 val label = when (y) {
+                                    ATTENTION -> "Needs attention ($attentionCount)"
                                     UPCOMING -> "Upcoming (${upcomingTrips.sumOf { it.size }})"
                                     0 -> "All"
                                     else -> "$y"
@@ -508,7 +524,11 @@ fun FlightsScreen(
                 if (display.isEmpty()) {
                     Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
                         Text(
-                            if (query.isBlank()) "No flights here" else "No matches for \"${query.trim()}\"",
+                            when {
+                                query.isNotBlank() -> "No matches for \"${query.trim()}\""
+                                selectedYear == ATTENTION -> "Nothing needs your attention"
+                                else -> "No flights here"
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -523,16 +543,19 @@ fun FlightsScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         items(display, key = { it.first().id }, contentType = { "trip" }) { trip ->
-                            TripCard(
-                                trip = trip,
-                                issues = issues,
-                                now = now,
-                                taxi = ref?.taxiTimes,
-                                selected = selection,
-                                onClick = { f -> if (selection.isEmpty()) detail = f else selected = selection.toggled(f.id) },
-                                onLongClick = { f -> selected = selection.toggled(f.id) },
-                                onSplit = { f -> vm.splitTrip(f.id) },
-                            )
+                            Column {
+                                if (selectedYear == ATTENTION) AttentionNote(trip, issues)
+                                TripCard(
+                                    trip = trip,
+                                    issues = issues,
+                                    now = now,
+                                    taxi = ref?.taxiTimes,
+                                    selected = selection,
+                                    onClick = { f -> if (selection.isEmpty()) detail = f else selected = selection.toggled(f.id) },
+                                    onLongClick = { f -> selected = selection.toggled(f.id) },
+                                    onSplit = { f -> vm.splitTrip(f.id) },
+                                )
+                            }
                         }
                     }
                 }
@@ -551,6 +574,25 @@ fun FlightsScreen(
 }
 
 private fun Set<String>.toggled(id: String): Set<String> = if (id in this) this - id else this + id
+
+/**
+ * Above a trip in "Needs attention": why, one line per flight that needs it ("XQ123: No airline"), its problems
+ * first, the way its flight details word them.
+ */
+@Composable
+private fun AttentionNote(trip: List<Flight>, issues: Map<String, List<Connections.Issue>>) {
+    val lines = trip.mapNotNull { f ->
+        val why = Attention.problems(f, issues[f.id]).map(::issueText) + Attention.missing(f).map { it.text }
+        if (why.isEmpty()) return@mapNotNull null
+        val who = CardSettings.shown(f).flightNumber.ifEmpty {
+            "${Format.code(f.departureIata, f.departureIcao)} → ${Format.code(f.arrivalIata, f.arrivalIcao)}"
+        }
+        (if (trip.size > 1) "$who: " else "") + why.joinToString(" · ")
+    }
+    Column(Modifier.padding(start = 4.dp, end = 4.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        lines.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    }
+}
 
 /** Why the selected trips can't be merged, for the user. */
 private fun mergeProblemText(p: Groups.MergeProblem, selectedCount: Int): String {
