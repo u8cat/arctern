@@ -40,6 +40,16 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -328,6 +338,7 @@ private fun RecordsPanel(r: Records.All, onFlightClick: (Flight) -> Unit) {
 private fun latitude(lat: Double): String = "%.1f° %s".format(java.util.Locale.getDefault(), kotlin.math.abs(lat), if (lat >= 0) "N" else "S")
 
 private val WEEKDAYS = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+private val MONTHS = listOf("J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D")
 
 @Composable
 fun StatsScreen(vm: ArcternViewModel = viewModel()) {
@@ -368,6 +379,29 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
     var flightDetail by remember { mutableStateOf<Flight?>(null) }
     val rankingListState = rememberLazyListState()
     val scrollState = rememberScrollState()
+    // The year picker slides away while scrolling down and comes back on a little scroll up, as the tab bar does.
+    var pickerShown by remember { mutableStateOf(true) }
+    val pickerThreshold = with(LocalDensity.current) { 24.dp.toPx() }
+    val pickerScroll = remember(pickerThreshold) {
+        object : NestedScrollConnection {
+            private var accumulated = 0f
+
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                val delta = if (pickerShown) consumed.y else consumed.y + available.y
+                if (delta == 0f) return Offset.Zero
+                if (accumulated != 0f && (delta > 0f) != (accumulated > 0f)) accumulated = 0f
+                accumulated += delta
+                if (accumulated <= -pickerThreshold && pickerShown) {
+                    pickerShown = false
+                    accumulated = 0f
+                } else if (accumulated >= pickerThreshold && !pickerShown) {
+                    pickerShown = true
+                    accumulated = 0f
+                }
+                return Offset.Zero
+            }
+        }
+    }
 
     // System back gesture behaves like the in-app back arrow.
     BackHandler(enabled = flightDetail != null || detail != null) {
@@ -397,13 +431,32 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
     fun ranked(items: List<Stats.Ranked>) = if (byDistance) items.sortedByDescending { it.distanceKm } else items
 
     Scaffold(
-        topBar = { ScreenTopBar(title = "Stats") },
+        topBar = {
+            // The year picker sits under the title, out of the scrolling statistics: hidden while scrolling down, back
+            // on a little scroll up.
+            Column(Modifier.background(MaterialTheme.colorScheme.background)) {
+                ScreenTopBar(title = "Stats")
+                AnimatedVisibility(
+                    visible = years.size > 1 && pickerShown,
+                    enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+                    exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
+                ) {
+                    LazyRow(
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        items(listOf(0) + years) { y -> YearChip(if (y == 0) "All years" else "$y", selected = year == y, onClick = { year = y }) }
+                    }
+                }
+            }
+        },
         contentWindowInsets = WindowInsets(0),
     ) { pad ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(pad)
+                .nestedScroll(pickerScroll)
                 .verticalScroll(scrollState)
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -412,12 +465,6 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
                 Text("Flights you have taken show up here once they have left.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 return@Column
             }
-            if (years.size > 1) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(listOf(0) + years) { y -> YearChip(if (y == 0) "All years" else "$y", selected = year == y, onClick = { year = y }) }
-                }
-            }
-
             // Most-flown highlights (tap to drill in)
             val topAircraft = aircraft.firstOrNull()
             val topAirline = airlines.firstOrNull()
@@ -506,6 +553,11 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
                     val counts = remember(flights) { Stats.yearCounts(flights) }
                     ColumnChart(counts.map { it.second }, counts.map { "'" + (it.first % 100).toString().padStart(2, '0') })
                 }
+            }
+            PanelCard {
+                SectionHeader("Flights by month")
+                Spacer(Modifier.height(14.dp))
+                ColumnChart(remember(taken, year) { if (year == 0) Stats.monthlyCountsAll(taken) else Stats.monthlyCounts(taken, year) }, MONTHS)
             }
             PanelCard {
                 SectionHeader("Flights by weekday")

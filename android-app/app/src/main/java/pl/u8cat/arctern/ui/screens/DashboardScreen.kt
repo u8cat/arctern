@@ -5,14 +5,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -25,7 +22,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -36,29 +32,23 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.TaxiTimes
 import pl.u8cat.arctern.ui.ArcternViewModel
-import pl.u8cat.arctern.ui.PanelCard
 import pl.u8cat.arctern.ui.ScreenTopBar
-import pl.u8cat.arctern.ui.SectionHeader
 import pl.u8cat.arctern.ui.CyclingStatTile
 import pl.u8cat.arctern.ui.rememberBeat
 import pl.u8cat.arctern.ui.StatTile
-import pl.u8cat.arctern.ui.YearChip
 import pl.u8cat.arctern.util.Emissions
 import pl.u8cat.arctern.util.Format
 import pl.u8cat.arctern.util.Milestones
 import pl.u8cat.arctern.util.Stats
 import pl.u8cat.arctern.util.TimeStats
 
-private val MONTHS = listOf("J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D")
-
-/** The overview: totals, how far that is, delays, emissions, flights by month and milestones. Flights taken only. */
+/** The overview: totals, how far that is, delays, emissions and milestones. Flights taken only. */
 @Composable
 fun DashboardScreen(vm: ArcternViewModel = viewModel()) {
     val flights by vm.pastFlights.collectAsStateWithLifecycle() // flights that have left, not cancelled
     val ref by vm.refData.collectAsStateWithLifecycle()
     val issues by vm.flightIssues.collectAsStateWithLifecycle()
     val milestones by vm.milestones.collectAsStateWithLifecycle()
-    var selectedYear by remember { mutableIntStateOf(0) } // 0 = All
     var detail by remember { mutableStateOf<Flight?>(null) }
 
     BackHandler(enabled = detail != null) { detail = null }
@@ -78,11 +68,6 @@ fun DashboardScreen(vm: ArcternViewModel = viewModel()) {
     val air = remember(flights, taxi) { TimeStats.airTotal(flights, taxi) }
     val delays = remember(flights, taxi) { TimeStats.delays(flights, taxi) }
     val emissions = remember(flights) { Emissions.total(flights) }
-    val years = remember(flights) { Stats.years(flights) }
-    val yearToUse = if (selectedYear == 0) years.firstOrNull() ?: 0 else selectedYear
-    val monthly = remember(flights, selectedYear, yearToUse) {
-        if (selectedYear == 0) Stats.monthlyCountsAll(flights) else Stats.monthlyCounts(flights, yearToUse)
-    }
 
     Scaffold(
         topBar = { ScreenTopBar(title = "Arctern") },
@@ -141,20 +126,6 @@ fun DashboardScreen(vm: ArcternViewModel = viewModel()) {
             } else {
                 DelayPanel(delays, onFlightClick = { detail = it })
                 EmissionsPanel(emissions, flights.size)
-            }
-
-            PanelCard {
-                SectionHeader("Flights by month") {
-                    if (years.isNotEmpty()) {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(listOf(0) + years) { y ->
-                                YearChip(if (y == 0) "All" else "$y", selected = selectedYear == y, onClick = { selectedYear = y })
-                            }
-                        }
-                    }
-                }
-                Spacer(Modifier.height(14.dp))
-                ColumnChart(monthly, MONTHS)
             }
 
             MilestoneList(milestones, max = 6, onFlightClick = { detail = it })
