@@ -58,7 +58,8 @@ object CardSettings {
     fun isCodeshare(f: Flight): Boolean = f.operatingAirlineCode.isNotBlank() || f.operatingAirlineName.isNotBlank()
 
     /** The airline [f] counts under in statistics (top airlines, delays by airline, milestones), as [shown] picks it. */
-    fun airline(f: Flight, mode: Codeshare = codeshare): String = shown(f, mode).let { it.airlineName.ifEmpty { it.airlineIata } }
+    fun airline(f: Flight, mode: Codeshare = codeshare): String =
+        shown(f, mode).let { it.airlineName.ifEmpty { it.airlineIata }.ifEmpty { it.airlineIcao } }
 
     /**
      * [f] as places with room for one airline show it (a card, a list row, the details' title): as bought, or with

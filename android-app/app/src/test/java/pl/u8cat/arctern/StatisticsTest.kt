@@ -196,6 +196,9 @@ class StatisticsTest {
         assertTrue(second.contains("First time at SIN"))
         assertTrue(second.contains("On D-AAAA again (2nd time)"))
         assertFalse(second.any { it.startsWith("First flight with") }) // same airline as before
+        // An end without a code is no airport: no "First time at ?".
+        val noCode = flight("3", "SIN", "", "2025-01-03T08:00:00Z", "2025-01-03T10:00:00Z")
+        assertFalse(Milestones.of(listOf(one, two, noCode), ref = null).any { it.text.startsWith("First time at ?") })
         assertEquals("21st", Milestones.ordinal(21))
         assertEquals("112th", Milestones.ordinal(112))
     }
@@ -300,5 +303,35 @@ class StatisticsTest {
         for (d in 0..6) assertEquals(Stats.weekdayCounts(flights)[d], Stats.flightsForWeekday(flights, d).size)
         for (m in 0..11) assertEquals(Stats.monthlyCountsAll(flights)[m], Stats.flightsForMonth(flights, m).size)
         assertEquals(listOf("1", "2", "3"), Stats.flightsForMonth(flights, 2).map { it.id }) // all in March
+    }
+
+    @Test
+    fun anAirportCountsOnce_whicheverCodeAFlightHas() {
+        val both = flight("b", "LHR", "JFK", "2025-04-01T10:00:00Z", "2025-04-01T18:00:00Z").copy(departureIcao = "EGLL")
+        val icaoOnly = flight("i", "", "CDG", "2025-04-03T10:00:00Z", "2025-04-03T11:15:00Z").copy(departureIcao = "EGLL")
+        val flights = listOf(both, icaoOnly)
+        assertEquals(3, Stats.overall(flights).uniqueAirports) // LHR, JFK, CDG
+        assertEquals(Stats.Ranked("LHR", 2, 2000.0), Stats.topAirports(flights).first())
+        assertEquals(listOf("b", "i"), Stats.flightsForAirport(flights, "LHR").map { it.id })
+        assertEquals(listOf("i"), Stats.flightsForRoute(flights, "LHR → CDG").map { it.id })
+        // Not "First time at EGLL" on the second flight: it is LHR again.
+        assertFalse(Milestones.of(flights, ref = null).any { it.text.startsWith("First time at EGLL") })
+    }
+
+    @Test
+    fun registrations_areComparedTrimmedAndUpperCased() {
+        val a = base.copy(id = "a", registration = "d-aaaa ")
+        val b = base.copy(id = "b", registration = "D-AAAA")
+        assertEquals(listOf(Stats.Ranked("D-AAAA", 2, 11110.0)), Stats.topRegistrations(listOf(a, b)))
+        assertEquals(listOf("a", "b"), Stats.flightsForRegistration(listOf(a, b), "D-AAAA").map { it.id })
+    }
+
+    @Test
+    fun timeRecords_areMarkedWhenTheDurationIsAnEstimate() {
+        val timed = base.copy(id = "t", durationMinutes = 480)
+        val guessed = Flight(id = "g", flightDate = base.flightDate, departureIata = "LHR", arrivalIata = "FRA", distance = 650.0, durationMinutes = 49)
+        val r = Records.of(listOf(timed, guessed), null)
+        assertEquals("t" to false, r.longestTime!!.let { it.flight.id to it.estimated })
+        assertEquals("g" to true, r.shortestTime!!.let { it.flight.id to it.estimated })
     }
 }

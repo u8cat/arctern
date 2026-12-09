@@ -120,10 +120,10 @@ class ConnectionsTest {
         val sameMinute = utc("2025-01-01T10:20:00Z")
         assertEquals(listOf(Level.ERROR to Kind.TIME_ORDER), kinds(f.copy(takeoffUtc = sameMinute, landingUtc = sameMinute)))
         assertEquals(emptyList<Any>(), kinds(f.copy(actualDepUtc = sameMinute, takeoffUtc = sameMinute)))
-        // Planned times the wrong way round: an error, a warning when they are estimates…
+        // Planned times the wrong way round: an error, estimates too (no estimate can arrive before it leaves)…
         val swapped = f.copy(arrUtc = utc("2025-01-01T09:00:00Z"))
         assertEquals(listOf(Level.ERROR to Kind.TIME_ORDER), kinds(swapped))
-        assertEquals(listOf(Level.WARNING to Kind.TIME_ORDER), kinds(swapped.copy(scheduledEstimated = true)))
+        assertEquals(listOf(Level.ERROR to Kind.TIME_ORDER), kinds(swapped.copy(scheduledEstimated = true)))
         // …and not also a flight that "arrives before it leaves".
         assertEquals(listOf(Kind.TIME_ORDER), Connections.check(listOf(swapped), ref)["t"].orEmpty().map { it.kind })
     }
@@ -161,14 +161,29 @@ class ConnectionsTest {
         val f = flight("x", "ORD", "EWR", "2025-01-01T10:00:00Z", "2025-01-01T12:00:00Z", 1100.0)
         assertEquals(listOf(Level.WARNING to Kind.CANCELLED_FLOWN), kinds(f.copy(cancelled = true, takeoffUtc = utc("2025-01-01T10:20:00Z"))))
         assertEquals(listOf(Level.WARNING to Kind.CANCELLED_FLOWN), kinds(f.copy(cancelled = true, trackDistance = 1100.0)))
-        assertEquals(listOf(Level.WARNING to Kind.CANCELLED_DIVERTED), kinds(f.copy(cancelled = true, divertedTo = "BOS")))
-        assertEquals(listOf(Level.WARNING to Kind.DIVERTED_HOME), kinds(f.copy(divertedTo = "ewr")))
+        // Impossible: not flown yet landed elsewhere; diverted to where it was going anyway.
+        assertEquals(listOf(Level.ERROR to Kind.CANCELLED_DIVERTED), kinds(f.copy(cancelled = true, divertedTo = "BOS")))
+        assertEquals(listOf(Level.ERROR to Kind.DIVERTED_HOME), kinds(f.copy(divertedTo = "ewr")))
         assertEquals(emptyList<Any>(), kinds(f.copy(divertedTo = "BOS")))
         assertEquals(listOf(Level.WARNING to Kind.SAME_AIRPORT), kinds(f.copy(arrivalIata = "ORD")))
+        // Bought a day or two after the flight date: possible across time zones far apart; later, impossible.
         assertEquals(listOf(Level.WARNING to Kind.PURCHASE_AFTER), kinds(f.copy(purchaseDate = 86_400_000L)))
+        assertEquals(listOf(Level.WARNING to Kind.PURCHASE_AFTER), kinds(f.copy(purchaseDate = 2 * 86_400_000L)))
+        assertEquals(listOf(Level.ERROR to Kind.PURCHASE_AFTER), kinds(f.copy(purchaseDate = 3 * 86_400_000L)))
         assertEquals(emptyList<Any>(), kinds(f.copy(purchaseDate = 0L))) // bought on the day
         assertEquals(listOf(Level.WARNING to Kind.SEAT_TYPE), kinds(f.copy(seatNumber = "32a", seatType = "Aisle")))
         assertEquals(emptyList<Any>(), kinds(f.copy(seatNumber = "32A", seatType = "Window")))
         assertEquals(emptyList<Any>(), kinds(f.copy(seatNumber = "32C", seatType = "Aisle")))
+    }
+
+    @Test
+    fun whatCantHappen_isAnError_evenFromEstimatedTimes() {
+        val a = flight("a", "LHR", "JFK", "2025-01-01T10:00:00Z", "2025-01-01T18:00:00Z", 5555.0).copy(scheduledEstimated = true)
+        val b = flight("b", "JFK", "BOS", "2025-01-01T17:00:00Z", "2025-01-01T18:30:00Z", 300.0).copy(scheduledEstimated = true)
+        // Estimated flights that overlap still can't both have been flown.
+        assertEquals(listOf(Level.ERROR to Kind.OVERLAP), Connections.check(listOf(a, b), ref)["b"].orEmpty().map { it.level to it.kind })
+        // An estimate of over 2,000 km/h gate to gate is faster than any airliner.
+        val rocket = flight("r", "LHR", "JFK", "2025-01-02T10:00:00Z", "2025-01-02T12:00:00Z", 5555.0).copy(scheduledEstimated = true)
+        assertEquals(listOf(Level.ERROR to Kind.FLIGHT_SPEED), Connections.check(listOf(rocket), ref)["r"].orEmpty().map { it.level to it.kind })
     }
 }

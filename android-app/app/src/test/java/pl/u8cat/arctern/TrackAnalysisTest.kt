@@ -214,4 +214,11 @@ class TrackAnalysisTest {
         assertEquals(t0 + 240_000L, stops.first().end)
         assertTrue(stops.last().end == t0 + 4110_000L) // and at the end
     }
+
+    @Test
+    fun trackFiles_overTheLimit_areNotRead() {
+        val bytes = "<gpx></gpx>".toByteArray()
+        assertEquals("<gpx></gpx>", Tracks.readFile(java.io.ByteArrayInputStream(bytes), max = 64))
+        assertNull(Tracks.readFile(java.io.ByteArrayInputStream(bytes), max = 5))
+    }
 }

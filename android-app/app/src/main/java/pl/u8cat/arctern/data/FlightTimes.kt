@@ -151,13 +151,20 @@ object FlightTimes {
     fun isEstimated(f: Flight, kind: Kind): Boolean =
         f.scheduledEstimated && (kind == Kind.SCHEDULED_DEPARTURE || kind == Kind.SCHEDULED_ARRIVAL)
 
-    /** The departure used for duration and checks is an estimate (estimated schedule, no actual time). */
-    fun departureEstimated(f: Flight): Boolean = f.scheduledEstimated && f.actualDepUtc == null && f.actualDepLocal == null
+    /**
+     * The departure used for duration and checks ([effectiveDeparture]) is an estimate: an estimated schedule and no
+     * actual time in UTC (one still waiting for its time zone isn't used, so it doesn't count either).
+     */
+    fun departureEstimated(f: Flight): Boolean = f.scheduledEstimated && f.actualDepUtc == null
 
-    fun arrivalEstimated(f: Flight): Boolean = f.scheduledEstimated && f.actualArrUtc == null && f.actualArrLocal == null
+    fun arrivalEstimated(f: Flight): Boolean = f.scheduledEstimated && f.actualArrUtc == null
 
-    /** The duration follows from an estimated time. */
-    fun durationEstimated(f: Flight): Boolean = minutesBetween(f) != null && (departureEstimated(f) || arrivalEstimated(f))
+    /**
+     * The flight's duration is an estimate: unless it is measured between two known instants with no estimated end,
+     * it comes from local clocks without a known time zone, from a file without times, or from the distance.
+     */
+    fun durationEstimated(f: Flight): Boolean =
+        if (minutesBetween(f) != null) departureEstimated(f) || arrivalEstimated(f) else f.durationMinutes > 0
 
     /** Actual minus scheduled gate time in minutes (positive = late); null when unknown or the schedule is estimated. */
     fun delayMinutes(f: Flight, departure: Boolean): Int? {

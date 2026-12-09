@@ -408,4 +408,31 @@ class CsvEnricherTest {
         assertEquals("", airports["YYY"]?.tz)
         assertEquals(null, airports["YYY"]?.tzOffset)
     }
+
+    @Test
+    fun exports_keepTextWithControlCharacters() {
+        val notes = "Row 12\r\nwindow,\t\"quiet\"\rback\\slash \u0007"
+        val f = Flight(id = "c", flightDate = Format.parseIso("2025-05-01")!!, departureIata = "LHR", arrivalIata = "SIN", notes = notes)
+        // CSV: a carriage return alone ends a row unless the field is quoted.
+        assertEquals(notes, Csv.parseFlights(Csv.serialize(listOf(f))).single().notes)
+        // JSON: every control character escaped, so a JSON reader gets the text back.
+        assertEquals(notes, org.json.JSONArray(Csv.toJson(listOf(f))).getJSONObject(0).getString("notes"))
+    }
+
+    @Test
+    fun csv_byteOrderMark_headerNamesOnly_andUtcOffsets() {
+        // A byte-order mark before the header is no part of its first cell.
+        assertEquals(1, Csv.parseFlights("\uFEFFDate,From,To\n2025-01-01,LHR,SIN\n").size)
+        // With a header, a column the file lacks stays empty: "From" isn't read as the flight number.
+        val bare = Csv.parseFlights("Date,From,To\n2025-01-01,LHR,SIN\n").single()
+        assertEquals("" to "", bare.flightNumber to bare.airlineName)
+        assertEquals("XQ12", Csv.parseFlights("Date,Flight,From,To\n2025-01-01,XQ12,LHR,SIN\n").single().flightNumber)
+        // A date and time with an offset is that instant, whatever the file's time mode.
+        fun dep(cell: String) = Csv.parseFlights("Date,From,To,Departure time\n2025-01-01,LHR,SIN,$cell\n").single().depUtc
+        val at0855 = java.time.Instant.parse("2025-01-01T08:55:00Z").toEpochMilli()
+        assertEquals(at0855, dep("2025-01-01T10:55+02:00"))
+        assertEquals(at0855, dep("2025-01-01 10:55:00 +0200"))
+        assertEquals(at0855, dep("2025-01-01T05:55-03"))
+        assertEquals(at0855, dep("2025-01-01T08:55Z"))
+    }
 }

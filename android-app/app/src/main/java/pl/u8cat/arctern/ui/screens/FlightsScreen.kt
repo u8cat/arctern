@@ -303,6 +303,7 @@ fun FlightsScreen(
         LaunchedEffect(flight.id, flight.trackDistance) { trackPreview = vm.trackPreview(flight.id) }
         var trackResult by remember(flight.id) { mutableStateOf<ArcternViewModel.TrackResult?>(null) }
         var trackReview by remember(flight.id) { mutableStateOf<FlightMerge.Conflict?>(null) }
+        var trackTooLarge by remember(flight.id) { mutableStateOf(false) }
         fun attach(name: String, text: String) {
             scope.launch {
                 val result = vm.attachTrack(flight.id, name, text, online = OpenStreetMap.allowed)
@@ -330,10 +331,20 @@ fun FlightsScreen(
                 val (name, text) = withContext(Dispatchers.IO) {
                     val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
                         ?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: uri.lastPathSegment ?: "track"
-                    name to context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
+                    val stream = context.contentResolver.openInputStream(uri)
+                    // null: over Tracks.MAX_FILE_BYTES; "" when the file can't be opened (then no track is found in it)
+                    name to (stream?.use { Tracks.readFile(it) } ?: if (stream == null) "" else null)
                 }
-                attach(name, text)
+                if (text == null) trackTooLarge = true else attach(name, text)
             }
+        }
+        if (trackTooLarge) {
+            AlertDialog(
+                onDismissRequest = { trackTooLarge = false },
+                title = { Text("File too large") },
+                text = { Text("Track files of up to ${Tracks.MAX_FILE_BYTES shr 20} MB can be attached. A flight's GPX or KML track is much smaller.") },
+                confirmButton = { TextButton(onClick = { trackTooLarge = false }) { Text("OK") } },
+            )
         }
         trackResult?.let { r ->
             AlertDialog(
@@ -582,7 +593,7 @@ fun FlightsScreen(
 private fun Set<String>.toggled(id: String): Set<String> = if (id in this) this - id else this + id
 
 /**
- * Above a trip in "Needs attention": why, one line per flight that needs it ("XQ123: No airline"), its problems
+ * Above a trip in "Needs attention": why, one line per flight that needs it ("XQ123: No departure time"), its problems
  * first, the way its flight details word them.
  */
 @Composable

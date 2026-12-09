@@ -4,6 +4,8 @@ import pl.u8cat.arctern.data.Enricher
 import org.xml.sax.Attributes
 import org.xml.sax.InputSource
 import org.xml.sax.helpers.DefaultHandler
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.io.StringReader
 import java.time.Instant
 import java.time.OffsetDateTime
@@ -12,6 +14,24 @@ import javax.xml.parsers.SAXParserFactory
 
 /** Recorded flight tracks from GPX or KML files: reading, length, and the compact form stored with a flight. */
 object Tracks {
+
+    /** The largest track file attached: far above any flight's (a 20-hour GPX logged every second is about 10 MB). */
+    const val MAX_FILE_BYTES = 32L shl 20
+
+    /** [input] as UTF-8 text; null when it is over [max] bytes. */
+    fun readFile(input: InputStream, max: Long = MAX_FILE_BYTES): String? {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(64 * 1024)
+        var total = 0L
+        while (true) {
+            val n = input.read(buffer)
+            if (n < 0) break
+            total += n
+            if (total > max) return null
+            out.write(buffer, 0, n)
+        }
+        return String(out.toByteArray(), Charsets.UTF_8)
+    }
 
     /** A track point in degrees, with altitude in metres and time (epoch millis) when the file has them. */
     data class Point(val lat: Double, val lon: Double, val alt: Double? = null, val time: Long? = null)

@@ -1,0 +1,549 @@
+# Arctern technical reference
+
+How Arctern works inside: what it stores and where, how every statistic is worked out, what each data check looks for, the file formats it reads and writes, and what it sends over the network. It is written for whoever maintains the app; the README covers what the app does for its users.
+
+It describes version 0.1.2 (version code 102, database version 3). Source paths are relative to `android-app/app/src/main/java/pl/u8cat/arctern/` unless they start with `android-app/` or a top-level folder.
+
+> **Keeping it current.** When a change alters anything described here (the database, a statistic's rule, a data check, a file format, what is sent online, a threshold), update the matching section in the same commit. This document is the specification: where the code disagrees with it, the code has a bug.
+
+## Overview
+
+**Stack.** Kotlin 2.0.21, Jetpack Compose with Material 3 (BOM 2024.12.01), Room 2.6.1 (KSP), kotlinx.coroutines, org.json, osmdroid 6.1.20 (2D map), AndroidSVG 1.4, core library desugaring. No dependency injection, analytics or networking library: the app's own requests use `HttpURLConnection`.
+
+**Targets.** `minSdk` 26, `compileSdk`/`targetSdk` 36, JVM 17. Application id `pl.u8cat.arctern`; debug builds add `.debug` ("Arctern Debug"), so they install beside a release. APKs are named `arctern-<versionName>-<variant>.apk`.
+
+**Structure.** The welcome screen shows until the online-services choice is made (`Online.chosen`); then five tabs: Dashboard, My Flights, Map, Stats, Settings. Each tab has its own `ArcternViewModel`, so shared state lives in process-wide singletons (`FlightRepository`, `EditHistory`, the settings, `AirlineIcons`, the import conflict queue). Every change to a flight goes through the view model: the flight is [enriched](#enrichment) and, for user edits, recorded in the [edit history](#edit-history-undo-and-redo).
+
+## Data model
+
+### Database
+
+- `arctern.db` (`data/AppDatabase.kt`), version 3, no destructive fallback. Inserts replace rows by id.
+- `data/FlightRepository.kt` keeps `tracks` (no foreign key) and the track files consistent with `flights`: deleting a flight removes its track and files; `clear()` and `replaceAll()` wipe all of them, drop a pending connection pass ([Migrations](#migrations)) and empty the [conflict queue](#import-merging-and-conflicts).
+- Encodings: a **date** is epoch millis of 00:00 UTC on that calendar date; an **instant** is epoch millis, UTC; a **wall value** is a local date-time without zone, stored as if UTC; a **clock** is hour and minute in two `Int` columns (`-1` = none); an **offset** is minutes east of UTC.
+
+### `flights` table
+
+`data/Flight.kt`, 65 columns. Strings default to `""` (never null), booleans to `false`, nullable types to null.
+
+| Columns (type) | Meaning |
+|---|---|
+| `id` (String) | Primary key; imported and restored ids are kept. |
+| `flightDate` (Long) | Local date of the scheduled departure, as trackers give it; a fixed [anchor](#flight-times). |
+| `flightNumber`; `airlineIata`, `airlineIcao`, `airlineName` | Marketing flight number ("XQ123"); ticketing airline. |
+| `operatingAirlineCode`, `operatingAirlineName`, `operatingFlightNumber` | Codeshare: the carrier that flew it (IATA or ICAO code). |
+| `departureIata/Icao`, `arrivalIata/Icao` | Airport codes; the form stores a typed code in `…Iata`. Lookups use `iata.ifEmpty { icao }`. |
+| `departure…`, `arrival…` `Name`, `City`, `Country` | The airport as on the flight date; the country is the name used in `airports.json`. |
+| `divertedTo` | Code of the airport actually landed at (trimmed, upper-cased). |
+| `aircraftType`, `aircraftName`, `registration` | Type code, type name, tail number. |
+| `seatNumber`, `cabinClass`, `seatType`, `flightReason` | Class: Economy, Premium Economy, Business, First, Private or other text. Seat type: Window, Middle, Aisle. Reason: Leisure, Business, Crew, Other. |
+| `depHour`, `depMinute`, `arrHour`, `arrMinute` (Int, −1) | Scheduled clocks, kept only while waiting for the airport's time zone. |
+| `depLocalDate`, `arrLocalDate` (Long?) | Date of a waiting clock; `depLocalDate` only when not the flight date; null `arrLocalDate` = the first such time after the departure. |
+| `depUtc`, `arrUtc`, `actualDepUtc`, `actualArrUtc`, `takeoffUtc`, `landingUtc` (Long?) | Scheduled, actual gate and runway instants. |
+| `actualDepLocal`, `takeoffLocal`, `actualArrLocal`, `landingLocal` (Long?) | Wall values kept while that side's zone is unknown. |
+| `depUtcOffset`, `arrUtcOffset` (Int?) | The airport's offset at that side's anchor time; null = zone unknown. |
+| `scheduledEstimated` | The scheduled times are estimates. |
+| `depTerminal`, `depGate`, `depRunway`, `arrTerminal`, `arrGate`, `arrRunway`, `baggageBelt` | Free text. |
+| `bookingReference`, `price` (Double?), `priceCurrency`, `purchaseDate` (Long?) | Booking; amount; ISO 4217 code; purchase date (sets the conversion rate). |
+| `grouped` | Continues the trip of the flight before it ([Trips](#trips-and-connections)). |
+| `durationMinutes` (Int, 0) | Gate to gate; 0 = unknown ([Duration](#duration)). |
+| `distance` (Double, 0.0); `trackDistance` (Double?) | km: `trackDistance` (the attached track's length in the air, to the metre), else the airport geodesic, else the stored or imported value. |
+| `cancelled`; `confirmed` | Not flown (out of statistics and the map, still checked); the user confirmed the data, silencing ⚠️ warnings. |
+| `notes`, `dataSource` | The user's notes; where the data came from. |
+
+### `tracks` table
+
+`data/FlightTrack.kt`: `flightId` (primary key; one track per flight), `name` (original file name), `points` (`"lat,lon;lat,lon;…"`, `%.6f`, no altitudes or times).
+
+### Files outside the database
+
+- **Original track files:** `filesDir/tracks/<hex SHA-256 of the UTF-8 flightId>`, as attached.
+- **Track previews:** `noBackupFilesDir/track-previews/<same hash>`, `{"v":1,"points":n,"maxAltitude":m|null,"profile":[…]}`, the profile being up to 240 integer buckets, each its slice's highest altitude in metres. A missing preview, or one with another `v`, is rebuilt. Never exported.
+
+### Migrations
+
+`data/AppDatabase.kt`.
+- **v1**, inherited from Flybook, had 28 columns with local-clock times: `id`, `flightDate`, `flightNumber`, the three airline columns, the ten departure and arrival code/name/city/country columns, `aircraftType`, `aircraftName`, `registration`, `seatNumber`, `cabinClass`, `notes`, the four clock columns, `durationMinutes`, `distance`.
+- **1 → 2 (0.1.1)** adds every other column except `dataSource` and `depLocalDate` (strings `TEXT NOT NULL DEFAULT ''`, booleans `INTEGER NOT NULL DEFAULT 0`, others nullable) and creates `tracks`. The connection rule needs UTC times, so the migration only sets `connectionsPending` in the `data-updates` preferences; the start-up pass `judgeConnections` runs `Groups.applyRule` over the whole logbook once the times are converted, then removes the key. Clearing or replacing the logbook removes a pending key, so the rule never overrides a restored or imported logbook's trips.
+- **2 → 3 (0.1.2)** adds `dataSource TEXT NOT NULL DEFAULT ''` and `depLocalDate INTEGER`.
+
+`Enricher.withoutNullCodes` clears codes stored as the text "null".
+
+## Settings and stored state
+
+Private SharedPreferences, loaded at app start; each group also serialises to JSON for [backups](#manifest-fields).
+- `unit_prefs` (`util/Units.kt`): `distance` `KM`/`MI`/`NM` (×1, 1/1.609344, 1/1.852); `speed` `KMH`/`MPH`/`KN`; `time` `LOCAL`/`UTC` (display only; storage is UTC); `currency` (ISO code, `""` = none); `dates` `MONTH_DAY_YEAR`, `DAY_MONTH_YEAR`, `ISO`, `DAY_SLASH`, `MONTH_SLASH`, `DAY_DOT`; `clock` `H24`/`H12`; `numbers` `COMMA_POINT`, `POINT_COMMA`, `SPACE_COMMA`, `APOSTROPHE_POINT`. Defaults come from the locale: miles and mph for US, GB, LR, MM; `UTC` only when automatic time zone is off and the zone is UTC; the locale's currency unless `XXX`.
+- `appearance_prefs`: `theme` `SYSTEM` (default), `LIGHT`, `DARK`.
+- `card_prefs` (`util/CardSettings.kt`): `price`, `confirmation` (false): show them on cards; `codeshare` `TICKET` (default) or `OPERATING`.
+- `online_prefs` (`util/Online.kt`): `tiles`, `osm`, `rates` (false); `chosen`.
+- `map_prefs`: `tile` `standard` (default), `satellite`, `terrain`, `minimal`, `dark`; `view` `globe` (default) or `map`; `line_color` `0xFF60A5FA`, `marker_color` `0xFF22D3EE`.
+- `exchange_rates`: `fetchedAt`, millis of the last download. `data-updates`: `connectionsPending`, `tracksInTheAir`. `<packageName>_preferences`: osmdroid's own keys.
+
+**Other files:** `cacheDir/edit-history.json` ([Persistence](#persistence)); `filesDir/import-conflicts.json` ([conflict queue](#import-merging-and-conflicts)); `filesDir/frankfurter-monthly.csv` ([rates](#spending)); `filesDir/airline-icons/` ([User icons](#user-icons)); `cacheDir/import-backup.zip` (a backup being restored); exports in `getExternalFilesDir(null)/exports/`.
+
+## Reference data
+
+`data/ReferenceData.kt` loads the bundled assets once per process:
+- `airports.json`: `{id, name, city, country, iata, icao, latitude, longitude, altitude, timezone, dst, tzDatabase, type, source, validFrom?, validTo?}`; rows with neither code are skipped. From OurAirports, mwgg/Airports (zones), Wikidata and OpenTravelData.
+- `airlines.json`: `{name, iata, icao, callsign, logo, validFrom?, validTo?}`; `planes.json`: `{name, iata, icao}`.
+- `taxi-times.json`: `{"airports": {IATA: [outMin, inMin]}}`, medians for US airports with ≥ 300 flights (US DOT BTS, January and July 2025).
+- `continents.json`: country name → `AF`/`AN`/`AS`/`EU`/`NA`/`OC`/`SA`; `country-codes.json` and `flags/` give each country's flag. Also `world-110m.json`, `sample-flights.csv` (replaces all flights when loaded) and [airline icons](#airline-icons).
+
+### Indexing and lookups
+
+- Each airport or airline row is filed under each non-empty code, upper-cased, in one map for IATA and ICAO, so a code in the wrong column still resolves.
+- A row with `validTo` goes to the code's history, latest `validFrom` first; others to the current map, a later row winning. A row is valid on `validFrom ≤ date < validTo`, null bounds open.
+- `airport(code)`: the current row, else the historical row with the latest `validTo`. `airportOn(code, date)`/`airlineOn(code, date)`: the first historical row valid on the date, else the current row if valid, else null ("no clear record"). `airline`, `plane` and the by-name lookups (case-insensitive) use current rows.
+- Continents: Russia is `AS` east of 60° E, Turkey `EU` west of 29° E; otherwise by country.
+
+Callers use `airportOn(code, flightDate) ?: airport(code)`: names come only from a record clearly valid on the date; position and time zone fall back to today's row.
+
+**Planes** are grouped by type code; a group is named by the common prefix of its names (ignoring `ACJ`/`BBJ` ones), cut to a whole word, if it contains a digit ("Airbus A320"), else by its first name.
+
+**Time zones:** the IANA zone (`tzDatabase`), else a fixed offset from `timezone` hours.
+
+**Taxi times** (`data/TaxiTimes.kt`): by IATA code, else `DEFAULT_OUT = 15` and `DEFAULT_IN = 7` minutes. Cards may show a gate time estimated from a runway time and these, with "~", never stored.
+
+## Enrichment
+
+`data/Enricher.kt`. `enrich` runs on every flight added, edited or imported and whenever a track or conflict changes one; `refreshDerived` on every stored flight at start-up and after a Replace restore.
+
+### `enrich`, in order
+
+1. **Airports:** `depOn = airportOn(depCode, flightDate)`, `dep = depOn ?: airport(depCode)`; likewise the arrival.
+2. **Times:** [`resolve`](#resolve).
+3. **Airline:** the record for `airlineIata` on the date, accepted if `airlineIcao` is empty, the record has no ICAO code, or they match; else the record for `airlineIcao` under the mirror condition; else, only when both codes are empty, the flight number's designator (ICAO `^([A-Z]{3})\s?\d` before IATA `^([A-Z][A-Z0-9]|[0-9][A-Z])\s?\d`); else the airline name.
+4. **Aircraft:** by type code, else by name. C Series codes and names (`CS1`, `CS3`, `BCS1`, `BCS3`, CS100, CS300, CSERIES) become Airbus A220-100 (`BCS1`) or A220-300 (`BCS3`).
+5. **Distance:** `trackDistance ?: airportDistanceKm(dep, arr) ?: distance`.
+6. **Operating airline:** its record on the date, else the current one.
+7. **Duration:** `durationOf`; if ≤ 0, `round(distance / 800 · 60)` (800 km/h).
+
+Empty codes are filled from the records. Airport names come only from `depOn`; city and country from `depOn`, else as given, else `dep`; airline names from the record, else as given; an empty aircraft type or name (or a name that is just a code) from `plane`. Normalised:
+- `cabinClass`: `0,1,Y,M,ECON,ECO,ECONOMY,TOURIST,COACH` → Economy; `2,B,C,J,R,BIZ,BUSINESS,CLUB,PREMIER` → Business; `3,F,FIRST,SUITE` → First; `4,PE,PY,W,PREMIUM,PREMIUM ECONOMY,PREMIUM Y,ECONOMY+` → Premium Economy; `5,PRIVATE` → Private.
+- `seatType`: Flightradar24 1/2/3, OpenFlights W/M/A or names; `flightReason`: Flightradar24 1–4, OpenFlights L/B/C/O or names; `0` → "".
+
+### Distance
+
+- `airportDistanceKm` is null if an airport is unknown or at exactly (0, 0); else `geodesicKm` rounded to the metre.
+- `geodesicKm`: Vincenty's inverse formula on WGS-84 (`a = 6378137.0`, `f = 1/298.257223563`), ≤ 200 iterations to |Δλ| < 1e-12; haversine (radius 6371 km) when near-antipodal or not converged.
+
+### Duration
+
+`durationOf` takes the first available: `minutesBetween` of the effective times; the stored `durationMinutes` (the form sends 0, so edits recompute); the two scheduled clocks (both zones known: the arrival is the first such clock after the departure; otherwise both are read in one zone, wrapping past midnight); in `enrich`, the 800 km/h estimate. Only the first, with no estimated end, is exact ([What counts as estimated](#what-counts-as-estimated)).
+
+`refreshDerived` works like `enrich`, but only fills missing airline codes, takes airport names, cities and countries only from clear records, never estimates the duration from the distance and normalises nothing.
+
+### Start-up passes
+
+Each view model loads the reference data, then runs `resolvePendingTimes` (`refreshDerived` on every flight), `judgeConnections` while `connectionsPending` is set, builds missing track previews and runs the one-time [re-measure](#distance-in-the-air-and-the-one-time-re-measure). These passes run under a process-wide `Mutex`, so view models take turns and none writes back a stale copy. None is recorded in the edit history.
+
+## Flight times
+
+`data/FlightTimes.kt`. Six times, each stored as a UTC instant, or while its airport's zone is unknown as a waiting local value: scheduled departure (`depUtc`, else its clock on `depLocalDate ?: flightDate`), actual gate departure (`actualDepUtc`/`actualDepLocal`), takeoff, landing, scheduled arrival (`arrUtc`, else its clock on `arrLocalDate`) and actual gate arrival. The first three belong to the departure side, the rest to the arrival.
+
+**The flight date is an anchor.** `flightDate` comes from the user or the source and is never rewritten from times. Each time has its own day (in the form, −2…+2 days from it). Lists, sorting and date statistics use `flightDate`.
+
+### `resolve`
+
+1. Actual, takeoff and landing: the UTC value, else the wall value converted in that side's zone if known.
+2. Scheduled departure, if `depUtc` is null and the zone known: the clock on `depLocalDate ?: flightDate`. Scheduled arrival, if `arrUtc` is null and the zone known: on `arrLocalDate` if given; else, unless the departure still waits, the first instant with that clock after the scheduled departure (or on the flight date without one).
+3. A clock or wall value is cleared once its instant is known. A UTC value always wins over a stale clock.
+4. Offsets are recomputed every time: the departure zone's at `schedDep ?: actualDep ?: takeoff`, the arrival zone's at `schedArr ?: actualArr ?: landing`; null when zone or anchor is unknown.
+
+**Placement rules** (`place`, for the form and undated imported clocks): scheduled departure on its date; scheduled arrival on its date if given, else first after the departure; actual departure nearest the scheduled one; takeoff first at or after the gate departure; actual arrival nearest the scheduled one, else first after the departure; landing last at or before the gate arrival, else nearest the scheduled arrival, else first after takeoff. Without a reference time, 12:00 on the flight date is the anchor. A clock waits while its zone is unknown or a time it is placed from waits.
+
+A UTC instant is shown at its airport's offset, or in UTC in UTC mode or when the offset is unknown; a day shift against `flightDate` shows as "+1"/"−1".
+
+### Derived values
+
+- `effectiveDeparture = actualDepUtc ?: depUtc`; `effectiveArrival = actualArrUtc ?: arrUtc`; `departureOrDate = effectiveDeparture ?: flightDate`.
+- `leavesAt = actualDepUtc ?: takeoffUtc ?: depUtc ?: actualDepLocal ?: takeoffLocal ?:` the scheduled clock (or midnight) on `depLocalDate ?: flightDate`, wall values read as UTC; a flight has departed when `leavesAt ≤ now`.
+- `minutesBetween(f)`: effective arrival − effective departure in whole minutes, only when both are known and positive.
+- `localDepartureHour`: the local hour of the actual, else scheduled, departure; none for a UTC time of unknown offset.
+
+### What counts as estimated
+
+- Scheduled times are estimated when `scheduledEstimated` is set; they show "~".
+- `departureEstimated(f) = scheduledEstimated && actualDepUtc == null`; `arrivalEstimated(f) = scheduledEstimated && actualArrUtc == null`. Only UTC times count: an actual time still waiting for its zone doesn't make its side exact.
+- A duration is estimated, and shown with "~", unless it is `minutesBetween` of two known UTC times with neither side estimated. Durations from local clocks without a known zone, durations imported without times and the 800 km/h estimate are all estimates.
+- A trip card's time has "~" when its first departure or last arrival is estimated.
+
+## Statistics
+
+The Dashboard and Stats compute every figure in memory (`util/`); nothing is stored.
+
+### Which flights count
+
+- Only **past** flights: not cancelled and departed (`leavesAt ≤ now`, re-evaluated every 60 s). Diverted flights count everywhere except delays and speeds.
+- The Dashboard and milestones use all past flights; Stats' year filter applies to every Stats panel.
+- Year, month and weekday come from `flightDate`.
+
+### Common inputs
+
+- **Airline label** (`CardSettings.airline`): the airline's name, else its IATA code, else its ICAO code; with codeshare `OPERATING`, a codeshare flight's operating airline name, else its code.
+- **Airport identity** (`Stats.AirportNames`): codes are compared trimmed and upper-cased, and an end with only an ICAO code takes the IATA code another flight gives that ICAO code, so an airport counts once whichever code a flight has; otherwise an end is named by its IATA code, else its ICAO code. This holds for totals, airport and route rankings, delays by route or airport, drill-down lists and milestones. An end with neither code is skipped.
+- **Countries** are compared by stored name. **Distance** mixes track lengths and airport geodesics; only emissions and speed records correct for it.
+
+### Totals
+
+- Flights; distance (also as a ratio to `EARTH_KM = 40_075.017`, `MOON_KM = 384_400.0` and `SUN_KM = 149_597_870.7`); distinct airlines, countries and airports; time in the air (Σ `airTime`).
+- Totals carry no "~"; fine print counts flights with estimated air time and flights left out for lack of times.
+
+### Time in the air
+
+`TimeStats.airTime(f, taxi)`:
+1. Takeoff and landing known: `landing − takeoff`, exact (null if not positive).
+2. Else `start = takeoff ?: (actualDepUtc ?: depUtc) + out`, `end = landing ?: (actualArrUtc ?: arrUtc) − in`, with the airports' taxi minutes. If both exist: `gateToGate = end − start + (out if no takeoff) + (in if no landing)`; null if ≤ 0, else `max(end − start, gateToGate / 2)`, estimated.
+3. Else, if `durationMinutes > 0`: `max(duration − out − in, duration / 2)`, estimated.
+
+It uses estimated schedules and diverted flights.
+
+### Average speed
+
+`TimeStats.speed(f, taxi, km = distance)`, km/h: null if `km ≤ 0`, cancelled or diverted. Gate times are actual, else scheduled unless `scheduledEstimated`; `start = takeoffUtc ?: gateOut + out`, `end = landingUtc ?: gateIn − in` (null if missing; no duration fallback). Without both runway times it is estimated and the time in the air is `max(end − start, gateToGate / 2)`; null if ≤ 0.
+
+### Delays
+
+`arrivalDelay`: null if cancelled, `scheduledEstimated`, diverted or no `arrUtc`; `actualArrUtc − arrUtc` rounded to the minute (exact); else `landingUtc + taxi-in − arrUtc` (estimated). Negative = early. Over the flights with a delay:
+- average = Σ `max(0, minutes)` / count (early counts as 0); total = that sum;
+- on time = `minutes < ON_TIME_MINUTES` (15), early included;
+- worst = largest positive; early count and minutes; most early; most delayed (positive, most late first).
+
+Delays grouped by airline label, route (directional) and departure airport are sorted by average descending, then count, and shown with at least 2 groups.
+
+### Emissions
+
+`util/Emissions.kt`: one passenger's share with the DESNZ (UK government) business-travel air factors 2026, kg per passenger-km. None for a cancelled flight or `distance ≤ 0`.
+- Band by distance: < `DOMESTIC_KM` (500) domestic, any class; < `SHORT_HAUL_KM` (3,700) short-haul; else long-haul.
+- Class from lower-cased `cabinClass`: contains "premium"; contains "econ" or is "coach"; contains "business"; contains "first"; else unknown. Short-haul: economy/premium → `SHORT_ECONOMY`, business/first → `SHORT_BUSINESS`, unknown → `SHORT_AVERAGE`. Long-haul: per class, unknown → `LONG_AVERAGE`.
+- The factors include DESNZ's 8 % uplift (`UPLIFT = 1.08`); a tracked flight uses `distance / 1.08`.
+
+| Factor | CO₂ | CH₄ (CO₂e) | N₂O (CO₂e) | with non-CO₂ |
+|---|---|---|---|---|
+| `DOMESTIC` | 0.13395 | 0.00022 | 0.00134 | 0.22928 |
+| `SHORT_AVERAGE` | 0.07466 | 0.00001 | 0.00092 | 0.12786 |
+| `SHORT_ECONOMY` | 0.07344 | 0.00001 | 0.00090 | 0.12576 |
+| `SHORT_BUSINESS` | 0.11016 | 0.00001 | 0.00135 | 0.18863 |
+| `LONG_AVERAGE` | 0.08913 | 0.00001 | 0.00129 | 0.15282 |
+| `LONG_ECONOMY` | 0.06826 | 0.00001 | 0.00099 | 0.11704 |
+| `LONG_PREMIUM` | 0.10922 | 0.00001 | 0.00157 | 0.18726 |
+| `LONG_BUSINESS` | 0.19795 | 0.00002 | 0.00285 | 0.33940 |
+| `LONG_FIRST` | 0.27304 | 0.00003 | 0.00394 | 0.46814 |
+
+The last column (1.7 × CO₂ + CH₄ + N₂O) is DESNZ's; the code adds no multiplier. Gas masses are CO₂e divided by `GWP_CH4` (28) and `GWP_N2O` (265).
+
+### Milestones
+
+`Milestones.of` numbers the past flights `n = 1, 2, …` in `departureOrDate` order. Per flight, in this order:
+- `NTH_FLIGHT`: n ∈ {1, 10, 25, 50}, or a multiple of 100.
+- `DISTANCE`: once per flight when `⌊Σ distance / EARTH_KM⌋` goes up, and once when Σ first reaches `MOON_KM`.
+- `NEW_COUNTRY`, `NEW_AIRPORT`: departure, then arrival, not seen before ([airport identity](#common-inputs)).
+- `NEW_AIRLINE`: label not seen. `NEW_AIRCRAFT`: `aircraftName`, else `aircraftType`, not seen (exact). `NEW_CLASS`: trimmed class not seen, case-insensitive.
+- `SAME_AIRCRAFT`: the trimmed, upper-cased registration seen before, on every repeat ("On REG again").
+
+Flight 1 gets only "1st flight", but its values count as seen.
+
+### Records
+
+`util/Records.kt`:
+- Longest/shortest flight: `distance > 0`. Longest/shortest in time: `durationMinutes > 0`, with "~" when the duration is estimated.
+- Fastest/slowest: `speed` with `km = distance` when tracked, else `distance × UPLIFT`; "~" when the speed is estimated or untracked.
+- Northernmost/southernmost airport: date-aware positions, (0, 0) skipped; only a strictly higher/lower latitude replaces, so the first flight to use it is kept.
+- Most time zones crossed: `d = |arrUtcOffset − depUtcOffset| mod 1440`, `1440 − d` if `d > 720`, in hours; needs both offsets.
+- Ties keep the latest `flightDate`.
+
+### Breakdowns and highlights
+
+- Breakdown percentages are of the panel's own sum. Scope: left out if a country is empty; "Domestic" for equal countries; else "International" (a continent unknown), "International, same continent" or "Intercontinental". Continents: each flight counts once per distinct continent of its ends.
+- Early: `localDepartureHour` in 5..7; night: ≥ 22 or 0..4. Wide-body: the upper-cased type or name contains one of A30, A33, A34, A35, A38, A310, B74, B76, B77, B78, 747, 767, 777, 787, DC10, MD11, L101, IL86, IL96, or the type is one of 300, 310, 330–333, 338, 339, 30A, 30B, 342, 343, 345, 346, 351, 359, 388, 741–744, 748, 762–764, 772, 773, 778, 779, 77E, 77F, 77L, 77W, 77X, 781, 787, 788, 789, 78J, 78X, D10, DC1, M11, MD1, IL8, IL9.
+
+### Spending
+
+`Money.spend` over the flights in view: trips are rebuilt from them; a trip counts if any flight has a price, and all its prices add up. Totals are shown per upper-cased currency ("?" when none) and converted into `Units.currency` at the rate of `purchaseDate`, else `flightDate`; a trip with a price that can't be converted is left out of the converted figures. `perTrip` divides by the converted trips, `perKm` by the distance of all their flights, priced or not.
+
+**Rates** (`util/ExchangeRates.kt`): Frankfurter monthly averages since 1999-01-01, base USD, 49 currencies. `rate(code, day)`: USD = 1; the day is capped at the last month + 31 days; the month's rate, else earlier months within `MAX_GAP_DAYS = 62`; else null. `convert = amount / rate(from) × rate(to)`. The CSV (`date,base,quote,rate`) is stale after 24 h.
+
+### Rankings and drill-down
+
+`Stats.rank`: each flight's distinct non-empty keys get +1 and + `distance`; sorted by count and distance (descending), then label, or by distance when chosen. Keys: aircraft name, else type; route "DEP → ARR" (directional, needs both codes); airline label; both airports; registration, trimmed and upper-cased; both countries.
+
+Tapping a figure lists its flights, matched by the same keys as the figure (airport identity, trimmed upper-cased registrations), so the counts agree.
+
+### Display conventions
+
+- "~" marks estimates on single-flight values only; totals and averages never carry it.
+- `Format.UNIT_SPACE` (U+2006 + U+2060) separates numbers from units ("8 h 51 m").
+
+## Data checks
+
+`util/Connections.kt`: `Connections.check` returns issues per flight id over the whole logbook (past, upcoming, cancelled). It is empty until the reference data loads.
+
+**Times used.** Unless a rule says otherwise, departure and arrival are the effective gate times (UTC only; waiting local times are ignored). Minutes are millisecond differences / 60 000, truncated.
+
+### Levels and the marker
+
+`ERROR` marks what can't happen in reality, even when it comes from estimated times (an estimate that describes it is wrong), and can't be silenced; `WARNING` marks what is possible but doubtful, and is silenced by `Flight.confirmed`, which hides current and future warnings. A flight's marker is null without issues, `ERROR` if any issue is one, null if confirmed, else `WARNING`. The form offers "Confirm data is accurate" only with a warning or when already confirmed.
+
+### Every `Connections.Kind`
+
+*Timed* flights are those not cancelled with both effective times. `FLIGHT_SPEED` runs on timed flights without `TIME_ORDER`, and `FLIGHT_SLOW` only when `FLIGHT_SPEED` found nothing. Messages are in `issueText` (`ui/screens/FlightsScreen.kt`).
+
+| Kind | Level | Rule |
+|---|---|---|
+| `TIME_ORDER` | ERROR | Not cancelled; of the actual gate out, takeoff, landing and gate in, a known time before the previous known one, or landing equal to takeoff. |
+| `TIME_ORDER` (planned) | ERROR | Not cancelled; `arrUtc ≤ depUtc`. |
+| `TAXI` | WARNING | Not cancelled; `takeoffUtc − actualDepUtc > MAX_TAXI_OUT_MINUTES` (180) or `actualArrUtc − landingUtc > MAX_TAXI_IN_MINUTES` (120). |
+| `OFF_SCHEDULE` | WARNING | Not cancelled or estimated; `(actualDepUtc ?: takeoffUtc) − depUtc` > `LATE_MINUTES` (1440) or < −`EARLY_MINUTES` (120). |
+| `FLIGHT_LONG` | WARNING | Not cancelled; arrival − departure > `LONG_FLIGHT_MINUTES` (1200). |
+| `DIVERTED_HOME` | ERROR | Not cancelled; `divertedTo` equals an arrival code. |
+| `SAME_AIRPORT` | WARNING | Not cancelled or diverted; both ends are the same airport. |
+| `CANCELLED_FLOWN` | WARNING | Cancelled with an actual time (UTC or waiting) or a track. |
+| `CANCELLED_DIVERTED` | ERROR | Cancelled (not flown) and diverted (landed elsewhere). |
+| `PURCHASE_AFTER` | ERROR over `PURCHASE_AFTER_DAYS` (2) days after; else WARNING | `purchaseDate > flightDate`; up to 2 days is possible when the buyer's and the departure's time zones are far apart (up to 26 h). |
+| `SEAT_TYPE` | WARNING | Seat matches `\d+A` but `seatType` is Middle or Aisle. |
+| `FLIGHT_SPEED` | ERROR ≥ `FLIGHT_ERROR_KMH` (2000); WARNING ≥ `FLIGHT_WARNING_KMH` (1000) | `distance > 0`; distance over the effective minutes (∞ when ≤ 0). |
+| `FLIGHT_SLOW` | WARNING | `distance ≥ SLOW_MIN_KM` (300) and `speed` < `SLOW_KMH` (200). |
+| `OVERLAP` | ERROR | Pair gap < 0. |
+| `TOO_FAST` | ERROR | Pair at different airports: gap 0, or km / gap hours > `IMPOSSIBLE_KMH` (200). |
+| `TOO_SHORT` | WARNING | Pair at one airport: gap < `MIN_CONNECTION_MINUTES` (30); at two: gap < `CHECK_IN_MINUTES` (60) + round(km / `GROUND_KMH` (40) × 60). |
+| `TRIP_PAYMENT` | ERROR with a price; WARNING with only a booking reference | A non-cancelled `grouped` flight with its own price or booking reference (purchase date not checked). |
+| `TRIP_BREAK` | ERROR | A non-cancelled `grouped` flight with no flight before it, or whose previous flight lands elsewhere. |
+
+### How flights are paired
+
+In departure order, each timed flight is compared only with `last`, the flight so far that lands latest, which it then replaces if it lands later. The gap is its departure minus `last`'s arrival, in minutes. Same airport (`FlightMerge.sameAirport`: IATA codes match, or ICAO codes do, non-empty, case-insensitive): only `TOO_SHORT`. Different airports: looked up date-aware on each flight's date, skipped if unknown or at (0, 0), km by `geodesicKm`. Both flights get the issue; pair checks ignore `grouped`.
+
+## Needs attention
+
+`util/Attention.kt`: a flight needs attention when its marker isn't null, or when it isn't cancelled and lacks a scheduled departure (`depUtc == null && depHour < 0`), a scheduled arrival (likewise) or an airport name (the code wasn't found). The "Needs attention (N)" view in My Flights (N counts flights) lists every trip card, past or upcoming, with such a flight, with its errors, unconfirmed warnings and missing details. Optional fields, import conflicts and duration mismatches are left out on purpose.
+
+## Trips and connections
+
+`util/Groups.kt`. Trip order leaves out cancelled flights and sorts by effective departure, else `flightDate`, then `id`. A `grouped` flight joins the trip before it; otherwise it starts one. The trip's first flight carries its price and booking reference.
+
+### The connection rule
+
+`connects(prev, next)` holds when all of these do:
+1. neither is cancelled;
+2. `next` leaves from where `prev` landed (`sameAirport`);
+3. `next` doesn't fly back to where `prev` came from;
+4. `0 ≤ next.dep − prev.arr ≤ MAX_CONNECTION_HOURS` (24 h), both known;
+5. the trimmed booking references are empty on one side or equal ignoring case.
+
+`applyRule(logbook, ids)` judges neighbouring pairs over the whole logbook but sets `grouped` only on `ids` (all when null).
+
+### Where the rule is applied
+
+- **Adding a flight by hand:** the new flight gets `connects(previous, added)`; the next flight is re-judged with `connects(added, next)`, which can set or clear its flag.
+- **Editing:** no rule; `grouped` is kept. Broken trips show as `TRIP_BREAK` or `TRIP_PAYMENT`.
+- **CSV import:** a header column with the `connection` alias gives `grouped`; otherwise the rule runs on the added flights only. Merged and existing flights keep their flags.
+- **Backup restore:** flags are kept when every flight has a `grouped` key (`connectionsKnown`); otherwise Replace applies the rule to all and Add as for CSV.
+- **Sample data:** always the rule. **Keep Both:** the imported flag. **Migration 1 → 2:** a deferred [start-up pass](#migrations).
+
+### Merging trips
+
+"Merge trips" (`Groups.merge`) acts on the trips holding the selected flights. It fails with `CANCELLED` (a selected flight is cancelled), `ONE_TRIP` (fewer than 2 trips), `BETWEEN` (another trip lies between two chosen ones), `AIRPORT` (a trip's last flight doesn't land where the next chosen trip's first flight leaves) or `RETURN` (that flight flies back to where the last one came from). Otherwise each later trip's first flight gets `grouped = true`. There is no gap limit and booking references aren't compared. It is one edit-history step with a snackbar Undo.
+
+### Splitting and deleting
+
+Splitting a trip sets `grouped = false` on the later flight (one history step). Deleting a flight clears `grouped` on the surviving flight right after it, so deleting B of A→B→C leaves trips A and C.
+
+### Trip-level booking and price
+
+In the form, a grouped flight's booking, price and purchase date are disabled, showing the first flight's values in grey, or its own with a Clear button. The trip's values are never copied onto a connection flight.
+
+## Import merging and conflicts
+
+`importNow` (CSV imports and backup Add) enriches the parsed flights, sorts them into merged, conflicting and added ones (`FlightMerge.plan`; with Replace, all are added), applies the [connection rule](#where-the-rule-is-applied), saves them and reports.
+
+**The conflict queue** is shared by the whole app and kept in `filesDir/import-conflicts.json` with the backup tracks waiting for those conflicts, so it survives leaving Settings and restarts. Imports add to it; settling a conflict takes it off. Whatever replaces or clears the logbook empties it: deleting all flights, a Replace import, a Replace restore and loading the sample flights.
+
+### Matching
+
+Two flights match with the same departure and arrival airports (`sameAirport`), the same `flightDate` and overlapping gate-to-gate spans (`ad < ba && bd < aa`; true if any of the four times is missing). Each imported flight, in file order, takes the free matching existing flight with the closest `depUtc` (null as 0); imported flights never match each other. No match: added. A match without conflicting fields: silently merged (`fillGaps`: existing values win, gaps filled). Otherwise: a conflict.
+
+### Compared fields
+
+`util/FlightFields.kt`. Fields consist of parts read as strings (`""` empty). A field *conflicts* when a part is set on both sides and differs. Normalisation: `code` removes spaces and upper-cases; `name` trims and lower-cases; `terminal` is `code` minus "TERMINAL" and a leading T before a digit ("Terminal 4" = "T4" = "4").
+- Scheduled departure: `depUtc`, else `"local {depLocalDate ?: flightDate} {h}:{m}"`, plus "estimated" if set; copies `flightDate`, clock, local date, UTC and offset together. Scheduled arrival likewise.
+- Actual departure, takeoff, landing, actual arrival: UTC, else `"local {millis}"`, copied together.
+- Codes: flight number, registration, belt, seat, booking, airline IATA/ICAO, operating code and number, aircraft type, gates, runways, `divertedTo`. Names: airline, operating airline, aircraft, seat type, class, reason. Terminals.
+- Price with currency (copied together); purchase date; "cancelled"; notes and data source (trimmed); duration, only when `minutesBetween` is null.
+- Not compared: airports, distance, `id`, `confirmed`, `grouped`, `trackDistance`, derived names. Flags can't conflict; a gap fill turns them on.
+
+### The user's choices
+
+Conflicts appear one at a time in Settings, in a dialog that can't be dismissed:
+- **Keep Existing:** `fillGaps(existing, imported)`.
+- **Override:** the import, with the existing `id`, `confirmed` and `trackDistance`, gaps filled from the existing flight.
+- **Keep Both:** the import is added with its own id.
+- **Edit Flight Info:** each differing field, Existing or Imported (a one-sided field preselects the side with a value), taken whole; no other gaps are filled. The same screen reviews values a track proposes.
+
+On a backup Add, a track goes to its flight if added; for a merged or conflicting flight (once settled), to the entry that is kept, only if that has no track. Backup ids already in use get new UUIDs.
+
+### `ImportCheck`
+
+The report counts imported, merged, conflicting and added flights, tracks, icons, and touched flights with a marker afterwards. After a CSV import from Settings it also lists up to 100 flights whose Duration column differs from their times by more than 1 minute.
+
+## Edit history (undo and redo)
+
+`data/EditHistory.kt`.
+
+### Steps
+
+- Steps are kept in `done` and `undone` with the time they were made. A new step clears `undone`. Undo moves the newest `done` step to `undone`; redo moves the most recently undone back.
+- The window is `WINDOW_MS = 30 * 60_000` from when each edit was made. Expired `done` steps are dropped, and if the next redo has expired, all of `undone` is.
+- The history republishes its state when the next step to undo or redo expires, so the Undo and Redo buttons turn off exactly when their step leaves the window.
+
+### What a step stores
+
+`Change(label, before, after)` holds snapshots of each touched flight (null when absent) and, where tracks are involved, its track (untouched, none, or kept with original text and preview). `record` runs under one app-wide `Mutex`: it snapshots all flights and the listed tracks, runs the change and snapshots again, keeping only what changed; no change, no step. Undo writes `before`, redo `after`: null snapshots delete the flight and its track.
+
+Recorded: adding, editing and deleting flights, attaching or removing a track, merging or splitting trips, a CSV Add import, settling conflicts and track reviews. Deleting all flights, a Replace import, a backup restore (either mode, not an icon pack) and sample data clear the history.
+
+### Persistence
+
+`cacheDir/edit-history.json`, read at app start (deleted if unreadable or `version` ≠ 1; edits made before it loaded stay newest, and saved `undone` steps are then dropped) and written on `MainActivity.onStop` via a `.part` file. Format: `{"version":1,"done":[…],"undone":[…]}`; a step is `{at, label, before, after}`; a snapshot `{id, flight, track}`, `flight` as in the backup or null, `track` `{kind: "untouched"|"none"|"kept", name, points, original, preview}`.
+
+## CSV import and export
+
+### Export
+
+`util/Csv.kt` writes every flight, as UTF-8 with `\n` and no BOM, under this fixed 37-column header:
+
+```
+Flight Date,Flight Number,Airline,From,To,Aircraft,Seat,Class,Notes,Distance,Registration,
+Scheduled Dep Time (UTC),Scheduled Arr Time (UTC),Seat Type,Flight Reason,
+Actual Dep Time (UTC),Actual Arr Time (UTC),Takeoff Time (UTC),Landing Time (UTC),
+Dep Terminal,Dep Gate,Dep Runway,Arr Terminal,Arr Gate,Arr Runway,Baggage Belt,
+Booking Reference,Price,Price Currency,Purchase Date,Cancelled,Diverted To,Operating Airline,Operating Flight Number,
+Scheduled Times Estimated,Connection Flight,Data Source
+```
+
+Dates are `yyyy-MM-dd`. Airline is `Name (IATA/ICAO)` when the ICAO code has 3 characters, else the name, else IATA. From/To: IATA, else ICAO, else `?`. Aircraft: name, else type. Distance: whole km. Times: `yyyy-MM-dd HH:mm` UTC, or a waiting local time as `yyyy-MM-dd HH:mm local`. Price: plain decimal (`1234.5`). Flags: `yes` or empty. Operating Airline: code, else name. Fields with `,`, `"`, CR or LF are quoted, quotes doubled.
+
+### Import formats
+
+The reader is RFC-4180-like (line breaks kept inside quotes); all-empty rows are dropped and a leading UTF-8 byte-order mark is stripped. Row 0 is a header if any cell, trimmed and lower-cased, is an alias. With a header, columns are found only by header name (a later duplicate wins; a `(UTC)` column wins over a plain one). Without one, positions 0–9 are date, number, airline, from, to, aircraft, seat, class, notes, distance, and nothing else is read.
+
+Aliases are case-insensitive. Every export header name is one; these are also accepted:
+- date: date, departure date, flight date (utc), departure date (utc); flight number: number, flight, flight no, flight no.; from: origin, departure; to: destination, arrival; aircraft: aircraft type, type; registration: reg; seat: seat number; class: cabin class, flight class; reason: reason; notes: note; duration: duration, flight time, duration (min).
+- scheduled departure: dep time, departure time, departure_time, time out, scheduled dep time, gate departure (scheduled); in UTC: dep time (utc), departure time (utc). The scheduled arrival has the counterparts (arr time, arrival time, arrival_time, time in, …).
+- actual departure: actual dep time, actual departure, gate departure (actual); actual arrival likewise; takeoff: takeoff time, takeoff, take off (actual); landing: landing time, landing, landing (actual).
+- departure/arrival terminal, gate, runway; baggage claim; booking code, pnr; ticket price, fare, cost; currency; purchased, booking date, booked on, date booked; canceled; operated by; times estimated, estimated; connecting flight, connection, grouped; data sources.
+- arrival date, arr date, arrival_date, arrival date (utc): the date of undated arrival clocks.
+
+### How each cell is parsed
+
+Rows with fewer than 2 cells, an unparseable date or no airport code are skipped. Each row gets a new UUID.
+- **Date:** leading `yyyy-MM-dd`, UTC; becomes `flightDate`.
+- **Codes** (`extractCode(value, minLen)`): the whole value if `minLen`–4 letters or digits; else the first code inside `(...)` split on `/` or `·`; else the token before ` / ` or `·`; else the first of `A/B`. Airports use 3, airlines and aircraft 2; upper-cased. An airport's ICAO code is taken only from a trailing `(IATA/ICAO)`.
+- **Airline:** `^(.*?)\s*\(([0-9A-Z]{0,2})/([A-Z]{3})\)$` gives name, IATA (may be empty) and ICAO; else a code plus the name before it. Placeholders `(/)` and `()` are empty. **Aircraft:** the code is the type, the text before it the name.
+- **Duration:** `H:MM`, `H:MM:SS`, `2h 30m` or minutes.
+- **Price:** the currency is the first standalone 3-letter token (`RMB` → CNY), else `€` or `£`; a Currency column wins. The amount is the first number; with `.` and `,`, the later is decimal; a lone `,` is decimal unless exactly 3 digits follow; a lone `.` is decimal.
+- **Booleans:** `yes`, `y`, `true`, `1`, `x`, `cancelled`, `canceled`.
+- **Times:** a date and time with a UTC offset (`Z`, `+02:00`, `+0200` or `+02`) is an exact instant, offset applied; a malformed offset makes the cell unreadable. One ending in ` local` is a local time on its own date. Otherwise, and for bare `HH:mm[:ss]` clocks, the time is UTC in a `(UTC)` column, else UTC or local as the user chose (defaulting to UTC when any header is a UTC alias). Bare clocks are placed by the [placement rules](#resolve).
+
+A Replace import replaces every flight and deletes all tracks.
+
+### JSON export
+
+`Csv.toJson`: an array of flight objects, which **cannot be imported**. Keys: `id`, `flightDate`, `flightNumber`, `airlineIata`, `airlineName`, `departureIata`, `arrivalIata`, `aircraftType`, `seatNumber`, `cabinClass`, `seatType`, `flightReason`, `notes`, `distance`, `depTimeUtc`, `arrTimeUtc`, `depTimeLocal`, `arrTimeLocal`, `actualDepTimeUtc`, `actualArrTimeUtc`, `takeoffTimeUtc`, `landingTimeUtc`, terminals, gates, runways, `baggageBelt`, `bookingReference`, `divertedTo`, `operatingAirline`, `operatingFlightNumber`, `price`, `priceCurrency`, `purchaseDate`, `cancelled`, `scheduledTimesEstimated`, `connectionFlight`. UTC times are ISO instants or null; `…Local` holds waiting scheduled times as `yyyy-MM-dd HH:mm`. Escaping follows RFC 8259. Exports are named `arctern-export-<date>.csv`/`.json` and `arctern-backup-<date>.zip`.
+
+## Full backup (ZIP)
+
+### Layout
+
+`util/Backup.kt`: a deflated ZIP with `arctern.json` (manifest), `flights.csv` (for spreadsheets, never read back), `tracks/<n>-<name>` and `airline-icons/<KEY>.<png|json|svg>`.
+
+### Manifest fields
+
+- `format`: `"arctern-backup"`, or `"arctern-airline-icons"` for an icon pack; `version`: 1; `app`: version name; `exported`: ISO UTC.
+- `flights`: every `Flight` property by Kotlin name, times as epoch millis, nulls omitted. Missing fields take defaults; `id` and `flightDate` are required.
+- `tracks`: `[{flightId, name, file}]`, for flights in the backup: the original file, or a regenerated GPX 1.1 without altitudes or times. Entry names keep the base name, replace `:*?"<>|` and control characters with `_`, are cut to 100 characters and fall back to `track.gpx`.
+- `airlineIcons`: `[{airline, file}]`.
+- `settings` (since 0.1.2): groups `appearance`, `units`, `card` and `online` with the preference keys above, and `map` with `view`, `style`, `lineColor`, `markerColor` (`#RRGGBB`). Missing or unknown values keep the current setting.
+
+### Opening and validation
+
+A file starting with `PK\x03\x04` is a ZIP; it is staged in `cacheDir/import-backup.zip` during the restore. Decompressed sizes are capped at `MAX_ENTRY_BYTES = 256 MiB` (manifest, each track) and `MAX_ICON_BYTES = 1 MiB` (each icon). Rejected: unreadable ZIP, missing manifest or unknown format, manifest not JSON, `version` > 1 (newer app) or < 1, an icon pack without icons, an oversized entry. Tracks of flights not in the backup and missing files are skipped.
+
+### Restore
+
+Icons come first; then, for a backup, the edit history is cleared.
+
+**Replace all** (also the welcome screen's restore): the backup's icons, if any, replace all the user's icons; flights are stored with their ids (the connection rule runs unless every flight has a `grouped` key), all existing tracks are deleted and `resolvePendingTimes` runs; the conflict queue is cleared; settings are applied; each track with at least 2 points is saved and re-measured.
+
+**Add:** icons only for airlines without one; flights through [`importNow`](#import-merging-and-conflicts); settings are not applied.
+
+### Icon packs
+
+Same ZIP and manifest, `format: "arctern-airline-icons"`; only icons are read, several keys may share a file. Add fills airlines without icons; Replace swaps all the user's icons and touches nothing else. Damaged, oversized or invalid-key icons are skipped.
+
+## Airline icons
+
+### Bundled icons
+
+`assets/airline-icons.json` (`util/AirlineIcons.kt`), built by `build_icons.py` from public-domain Wikimedia Commons SVGs: `{"version":1,"icons":[{icao, iata, name, w, h, paths:[{d, fill?, stroke?, strokeWidth?, evenOdd?}], lettering?, dark?, from?, to?}]}`. `dark` (plain, disc, ink) overrides the dark-theme look; `from`/`to` (inclusive/exclusive) date icons for codes that changed hands. Lookup is by ICAO code, else IATA; an icon dated for the flight wins over an undated one; the user's icon wins over both.
+
+### User icons
+
+`filesDir/airline-icons/<KEY>.<png|json|svg>`, `KEY` the ICAO code, else IATA, upper-cased, 2–4 of A–Z/0–9; one file per key. A picked SVG (≤ 2 MiB) is kept as is. Other images (≤ 20 MiB) become PNG: centre square ≤ 192 px when the aspect ratio is < 1.25, else up to 4:1 wide and 192 px tall, never enlarged. Vector `.json` icons come only from packs.
+
+### Drawing
+
+An icon of one colour whose contrast with the card surface is below 1.5 is drawn in the text colour. In the dark theme, an icon with such a low-contrast colour (for a user icon, ≥ 20 % of its pixels) goes on a disc of the text colour; a bundled icon's `dark` value overrides this. An airline without an icon gets its code on a coloured disc. Cards use short names from `airline-short-names.json`.
+
+## Tracks (GPX/KML)
+
+### Parsing
+
+`util/Tracks.kt`: a SAX parser with external entities and DOCTYPE disabled; any error gives no points. The first source found is used: GPX `trkpt`, GPX `rtept`, KML `gx:Track` (`gx:coord` paired with `<when>` by index), KML `LineString`/`LinearRing` coordinates, KML Point placemarks with `<when>`. Points outside valid latitude/longitude and consecutive duplicates are dropped; a time without zone is ignored.
+
+### Analysis
+
+`util/TrackAnalysis.kt`, on timed points (at least 3):
+- A segment is fast at ≥ `FLYING_MPS` (60 m/s). Takeoff: the start of the first fast segment followed by a fast one (or last), unless it is the first point. Landing: the end of the last fast segment preceded by a fast one, unless it is the last point.
+- A stop is a run within `STANDING_RADIUS_M` (30 m) of its first point for at least `MIN_STAND_MS` (60 s). Without map data, gate-out is the last time at the first stop (not after takeoff), gate-in mirrored (not before landing).
+
+With OpenStreetMap data, a stop is TAXIING within 35 m of a taxiway or taxilane centre line, or 60 m of a holding position or runway centre line; GATE within 60 m of a `parking_position`, inside an apron or within 150 m of a `gate` (first match wins). Gate-out is the end of the last GATE stop before takeoff, gate-in the start of the first after landing; failing that, a track starting at a GATE leaves it when last beyond 30 m of its start before takeoff, and one ending at a GATE arrives when its final run within `ARRIVED_RADIUS_M` (15 m) begins.
+
+A runway is the nearest runway way (≥ 2 nodes, a `ref`) within 1.5 km whose centre line is within 20° of the bearing or its reciprocal; the end whose number × 10° is closest to the bearing is chosen. A gate is the nearest `gate` ref within 150 m, else "Stand <ref>" of a `parking_position` within 75 m.
+
+### Attaching a track
+
+1. Files over 32 MiB are refused; fewer than 2 points save nothing. `trackDistance` is set.
+2. Times are used only if the track fits the flight: takeoff (or the first stop's end), if any, within 18 h of `depUtc`, else of 12:00 on the flight date.
+3. With the `osm` service on, each end within 15 km of its (date-aware) airport is looked up: the last 6 stops before takeoff and the first point, or the first 6 after landing and the last point, sending only those within 6 km of the airport.
+4. Empty time, runway and gate fields are filled. Set fields that differ (times by more than 3 minutes, text ignoring case) are proposed for review; a time waiting for its zone is left alone.
+5. Track and flight are saved as one edit-history step.
+
+### Distance in the air and the one-time re-measure
+
+`Tracks.airLengthKm` sums `geodesicKm` over the timed points between takeoff and landing (an open end when one is missing), or over the whole track when it has fewer than 3 timed points or the result is 0.
+
+`measureTracksInTheAir` re-measures, once, tracks attached before 0.1.2 that kept their original file, re-enriching flights whose length changed; the `tracksInTheAir` flag is set after the loop. Restored tracks are always re-measured.
+
+## Online services
+
+All network use is optional and controlled by `util/Online.kt`: the switches `tiles`, `osm` and `rates`, all off by default. The welcome screen turns the chosen ones on and the rest off; Settings has a switch each and "Stay fully offline".
+
+| Service | When and what | Hosts |
+|---|---|---|
+| `tiles` | The 2D map only; osmdroid downloads tiles while the switch is on, else shows its cache. Tile URLs reveal the area viewed; User-Agent `ArcternApp/1.0 (Android; flight log)`. | `tile.openstreetmap.org`; `basemap.nationalmap.gov/arcgis/rest/services/USGSImageryTopo/MapServer/tile/`; `{a,b,c}.tile.opentopomap.org`; `{a,b,c,d}.basemaps.cartocdn.com/light_all/` and `/dark_all/` |
+| `osm` | [Attaching a track](#attaching-a-track): POST `data=` `[out:json][timeout:25];(way["aeroway"="runway"](around:3000,LAT,LON); node["aeroway"~"^(gate\|parking_position\|holding_position)$"](around:250,…); way["aeroway"~"^(parking_position\|taxiway\|taxilane\|apron\|runway)$"](around:250,…);…);out geom;` for each point. Only coordinates are sent (6 decimals). User-Agent `Arctern (Android flight logbook)`; timeouts 15 s connect, 30 s read. Only the resulting fields are kept. | `overpass-api.de/api/interpreter`, then `maps.vk.com/osm/tools/overpass/api/interpreter`, each tried twice 3 s apart; 429, 502–504 or a network error retries, other errors move on |
+| `rates` | Stats with a currency set and stale rates: GET `/v2/rates.csv?from=1999-01-01&group=month&base=USD&quotes=<48 codes>`, the same for everyone; User-Agent as for `osm`; timeouts 15 s and 60 s. Saved only if it parses. | `api.frankfurter.dev` |
+
+Outside these switches: a **Replace all** restore applies the backup's `online` settings (on the welcome screen, without asking), the consent coming from the user's earlier backup; Android's Auto Backup (`allowBackup="true"`, no rules) may copy app data except `cacheDir` and `noBackupFilesDir` per device settings; links and Share act only when tapped. There is no other HTTP client.
+
+## Maps and globe
+
+The **globe** (`ui/globe/`) works offline: Natural Earth land and borders, and one great-circle arc per airport pair of the non-cancelled flights, in either direction. The **2D map** (osmdroid, `ui/screens/MapScreen.kt`) draws geodesic route lines and airport markers in the styles and colours of `map_prefs`.
+
+## Build, tests and CI
+
+**Toolchain.** Gradle 8.13, Android Gradle Plugin 8.11.1, KSP 2.0.21-1.0.28. From `android-app/`: `./gradlew build` (APKs, lint, tests), `assembleDebug`, `testDebugUnitTest`. Lint errors fail `build`. Release builds are signed with the key in `keystore.properties` at the repository root (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`; not in git); without it a release build fails.
+
+**Tests.** JVM unit tests in `android-app/app/src/test/` cover the logic without UI. Test data is made up: never put real flights of the app's users into tests or code.
+
+**CI.** `.github/workflows/build.yml` runs on pushes to `main`, pull requests and by hand: Temurin JDK 21, `./gradlew assembleDebug lintDebug testDebugUnitTest`, and upload of the debug APK and reports. It has no signing key, so it builds no release APK.

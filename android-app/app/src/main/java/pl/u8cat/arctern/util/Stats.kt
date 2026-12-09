@@ -4,6 +4,7 @@ import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.FlightTimes
 import pl.u8cat.arctern.data.ReferenceData
 import pl.u8cat.arctern.util.Format
+import java.util.Locale
 
 data class FlightRoute(
     val depLat: Double, val depLon: Double,
@@ -26,16 +27,15 @@ object Stats {
         val airlines = HashSet<String>()
         val countries = HashSet<String>()
         val airports = HashSet<String>()
+        val names = AirportNames(flights)
         var distance = 0.0
         var duration = 0
         for (f in flights) {
             CardSettings.airline(f).takeIf { it.isNotEmpty() }?.let { airlines.add(it) } // a codeshare: as Settings → Flight card picks
             if (f.departureCountry.isNotEmpty()) countries.add(f.departureCountry)
             if (f.arrivalCountry.isNotEmpty()) countries.add(f.arrivalCountry)
-            if (f.departureIata.isNotEmpty()) airports.add(f.departureIata)
-            else if (f.departureIcao.isNotEmpty()) airports.add(f.departureIcao)
-            if (f.arrivalIata.isNotEmpty()) airports.add(f.arrivalIata)
-            else if (f.arrivalIcao.isNotEmpty()) airports.add(f.arrivalIcao)
+            names.departure(f).takeIf { it.isNotEmpty() }?.let { airports.add(it) }
+            names.arrival(f).takeIf { it.isNotEmpty() }?.let { airports.add(it) }
             distance += f.distance
             duration += f.durationMinutes
         }
@@ -97,6 +97,40 @@ object Stats {
 
     // --- Rankings ---
 
+    /**
+     * One name per airport, whichever of its codes a flight has: an end with only an ICAO code takes the IATA code that
+     * another of [flights] gives that ICAO code, so the airport counts once; "" for an end with neither code.
+     */
+    class AirportNames(flights: List<Flight>) {
+        private val iataOf = HashMap<String, String>()
+
+        init {
+            for (f in flights) {
+                link(f.departureIata, f.departureIcao)
+                link(f.arrivalIata, f.arrivalIcao)
+            }
+        }
+
+        private fun link(iata: String, icao: String) {
+            if (iata.isNotBlank() && icao.isNotBlank()) iataOf.putIfAbsent(norm(icao), norm(iata))
+        }
+
+        private fun norm(code: String) = code.trim().uppercase(Locale.ROOT)
+
+        fun of(iata: String, icao: String): String = norm(iata).ifEmpty { norm(icao).let { iataOf[it] ?: it } }
+
+        fun departure(f: Flight): String = of(f.departureIata, f.departureIcao)
+
+        fun arrival(f: Flight): String = of(f.arrivalIata, f.arrivalIcao)
+
+        /** "DEP → ARR", or "" when an end has no code. */
+        fun route(f: Flight): String {
+            val dep = departure(f)
+            val arr = arrival(f)
+            return if (dep.isNotEmpty() && arr.isNotEmpty()) "$dep → $arr" else ""
+        }
+    }
+
     /** A ranked item: how many flights, and their total distance (km). Lists can be ranked by either. */
     data class Ranked(val label: String, val count: Int, val distanceKm: Double = 0.0)
 
@@ -116,17 +150,15 @@ object Stats {
 
     fun topAirlines(flights: List<Flight>): List<Ranked> = rank(flights) { listOf(CardSettings.airline(it)) }
 
-    fun topRoutes(flights: List<Flight>): List<Ranked> = rank(flights) { f ->
-        val dep = Format.code(f.departureIata, f.departureIcao)
-        val arr = Format.code(f.arrivalIata, f.arrivalIcao)
-        if (dep != "?" && arr != "?") listOf("$dep → $arr") else emptyList()
-    }
+    fun topRoutes(flights: List<Flight>): List<Ranked> = AirportNames(flights).let { names -> rank(flights) { listOf(names.route(it)) } }
 
-    fun topAirports(flights: List<Flight>): List<Ranked> = rank(flights) { f ->
-        listOf(Format.code(f.departureIata, f.departureIcao), Format.code(f.arrivalIata, f.arrivalIcao)).filter { it != "?" }
-    }
+    fun topAirports(flights: List<Flight>): List<Ranked> =
+        AirportNames(flights).let { names -> rank(flights) { listOf(names.departure(it), names.arrival(it)) } }
 
-    fun topRegistrations(flights: List<Flight>): List<Ranked> = rank(flights) { listOf(it.registration) }
+    /** A registration as compared: trimmed and upper-cased ("d-aaaa " and "D-AAAA" are one aircraft). */
+    fun registration(f: Flight): String = f.registration.trim().uppercase(Locale.ROOT)
+
+    fun topRegistrations(flights: List<Flight>): List<Ranked> = rank(flights) { listOf(registration(it)) }
 
     fun topCabinClass(flights: List<Flight>): Ranked? = cabinClasses(flights).firstOrNull()
 
@@ -277,23 +309,14 @@ object Stats {
     fun flightsForAirline(flights: List<Flight>, label: String): List<Flight> =
         flights.filter { CardSettings.airline(it) == label }
 
-    fun flightsForRoute(flights: List<Flight>, label: String): List<Flight> {
-        val parts = label.split(" → ")
-        if (parts.size != 2) return emptyList()
-        return flights.filter {
-            Format.code(it.departureIata, it.departureIcao) == parts[0] &&
-                Format.code(it.arrivalIata, it.arrivalIcao) == parts[1]
-        }
-    }
+    fun flightsForRoute(flights: List<Flight>, label: String): List<Flight> =
+        AirportNames(flights).let { names -> flights.filter { names.route(it) == label } }
 
     fun flightsForAirport(flights: List<Flight>, code: String): List<Flight> =
-        flights.filter {
-            Format.code(it.departureIata, it.departureIcao) == code ||
-                Format.code(it.arrivalIata, it.arrivalIcao) == code
-        }
+        AirportNames(flights).let { names -> flights.filter { names.departure(it) == code || names.arrival(it) == code } }
 
     fun flightsForRegistration(flights: List<Flight>, reg: String): List<Flight> =
-        flights.filter { it.registration == reg }
+        flights.filter { registration(it) == reg }
 
     fun flightsForSeatType(flights: List<Flight>, seatType: String): List<Flight> =
         flights.filter { it.seatType == seatType }

@@ -1,12 +1,12 @@
 package pl.u8cat.arctern.data
 
 import android.content.Context
+import androidx.core.content.edit
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
-import pl.u8cat.arctern.util.Groups
 
 @Database(entities = [Flight::class, FlightTrack::class], version = 3, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
@@ -17,15 +17,23 @@ abstract class AppDatabase : RoomDatabase() {
         @Volatile
         private var instance: AppDatabase? = null
 
+        /** Preferences of one-time updates of the stored data: which are still to do, or done. */
+        internal const val DATA_UPDATES = "data-updates"
+
+        /** In [DATA_UPDATES]: the connection rule waits for the times of the flights logged before v2 to be in UTC. */
+        internal const val CONNECTIONS_PENDING = "connectionsPending"
+
         /**
          * v2 (app 0.1.1): seat type and flight reason; times stored in UTC (existing local times stay in depHour/arrHour
          * until the view model converts them with the airports' time zones, see FlightTimes.resolve, which needs the
          * reference data); `confirmed`, the user's override of ⚠️ warnings; actual times, gates, terminals, runways, belt,
          * booking, price, status, codeshare, estimated scheduled times, the date of a scheduled arrival still waiting
          * for its time zone; GPX/KML tracks; `purchaseDate`; `grouped`, a flight connected to the one before it (see
-         * util/Groups), set here by the connection rule for the flights already logged, after that only by the user.
+         * util/Groups). The connection rule needs the times in UTC, which they aren't yet, so the flights already logged
+         * are left for the view model to judge once it has converted them ([CONNECTIONS_PENDING]); after that only the
+         * user changes the flag.
          */
-        internal val MIGRATION_1_2 = object : Migration(1, 2) {
+        private fun migration1To2(context: Context) = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE flights ADD COLUMN seatType TEXT NOT NULL DEFAULT ''")
                 db.execSQL("ALTER TABLE flights ADD COLUMN flightReason TEXT NOT NULL DEFAULT ''")
@@ -51,22 +59,9 @@ abstract class AppDatabase : RoomDatabase() {
                 )
                 db.execSQL("ALTER TABLE flights ADD COLUMN purchaseDate INTEGER")
                 db.execSQL("ALTER TABLE flights ADD COLUMN grouped INTEGER NOT NULL DEFAULT 0")
-                val legs = mutableListOf<Groups.Leg>()
-                db.query(
-                    "SELECT id, departureIata, departureIcao, arrivalIata, arrivalIcao, depUtc, arrUtc, actualDepUtc, " +
-                        "actualArrUtc, bookingReference, cancelled, flightDate FROM flights"
-                ).use { c ->
-                    fun long(i: Int): Long? = if (c.isNull(i)) null else c.getLong(i)
-                    while (c.moveToNext()) {
-                        legs += Groups.Leg(
-                            id = c.getString(0), fromIata = c.getString(1), fromIcao = c.getString(2),
-                            toIata = c.getString(3), toIcao = c.getString(4),
-                            dep = long(7) ?: long(5), arr = long(8) ?: long(6),
-                            booking = c.getString(9), cancelled = c.getInt(10) != 0, flightDate = c.getLong(11),
-                        )
-                    }
+                context.getSharedPreferences(DATA_UPDATES, Context.MODE_PRIVATE).edit(commit = true) {
+                    putBoolean(CONNECTIONS_PENDING, true)
                 }
-                for (id in Groups.connectedIds(legs)) db.execSQL("UPDATE flights SET grouped = 1 WHERE id = ?", arrayOf<Any>(id))
             }
         }
 
@@ -88,7 +83,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "arctern.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(migration1To2(context.applicationContext), MIGRATION_2_3)
                     .build()
                     .also { instance = it }
             }

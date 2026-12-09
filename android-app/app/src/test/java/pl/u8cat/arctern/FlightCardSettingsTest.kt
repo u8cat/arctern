@@ -101,4 +101,11 @@ class FlightCardSettingsTest {
         assertTrue(CardSettings.showPrice)
         assertEquals(Codeshare.OPERATING, CardSettings.codeshare)
     }
+
+    @Test
+    fun anAirlineKnownOnlyByItsIcaoCode_stillCounts() {
+        val f = Flight(id = "x", flightDate = 0L, airlineIcao = "XQA")
+        assertEquals("XQA", CardSettings.airline(f, Codeshare.TICKET))
+        assertEquals(1, Stats.overall(listOf(f)).uniqueAirlines)
+    }
 }

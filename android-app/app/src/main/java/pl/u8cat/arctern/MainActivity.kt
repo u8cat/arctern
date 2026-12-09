@@ -180,8 +180,8 @@ private fun ArcternRoot(start: StartWith, message: String?, onStarted: () -> Uni
     var openImport by remember { mutableStateOf(start == StartWith.IMPORT) }
     val firstMessage = remember { message }
     val scope = rememberCoroutineScope()
-    // A change that can be taken back (a deleted flight, a merge, a split): a snackbar with Undo, in place of an
-    // "Are you sure?". It replaces any earlier one; the undo runs here, so it still works after changing tabs.
+    // A merge of trips, which can be taken back: a snackbar with Undo, in place of an "Are you sure?". It replaces any
+    // earlier one; the undo runs here, so it still works after changing tabs.
     fun offerUndo(text: String, undo: Undo) {
         scope.launch {
             snackbar.currentSnackbarData?.dismiss()

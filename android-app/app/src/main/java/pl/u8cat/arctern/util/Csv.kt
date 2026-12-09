@@ -83,7 +83,7 @@ object Csv {
     }
 
     private fun field(value: String): String {
-        if (value.contains(',') || value.contains('"') || value.contains('\n')) {
+        if (value.any { it == ',' || it == '"' || it == '\n' || it == '\r' }) {
             return "\"" + value.replace("\"", "\"\"") + "\""
         }
         return value
@@ -92,7 +92,8 @@ object Csv {
     /**
      * Parses CSV text into a list of [StringArray]. Handles quoted fields.
      */
-    fun parse(text: String): List<List<String>> {
+    fun parse(raw: String): List<List<String>> {
+        val text = raw.removePrefix("\uFEFF") // a byte-order mark, as spreadsheet apps write it
         val rows = mutableListOf<List<String>>()
         val current = mutableListOf<String>()
         val sb = StringBuilder()
@@ -184,10 +185,19 @@ object Csv {
 
     private fun jsonString(s: String?): String = if (s == null) "null" else "\"" + esc(s) + "\""
 
-    private fun esc(s: String): String = s
-        .replace("\\", "\\\\")
-        .replace("\"", "\\\"")
-        .replace("\n", "\\n")
+    /** A JSON string's content (RFC 8259): quotes, backslashes and every control character escaped. */
+    private fun esc(s: String): String = buildString {
+        for (c in s) when (c) {
+            '"' -> append("\\\"")
+            '\\' -> append("\\\\")
+            '\n' -> append("\\n")
+            '\r' -> append("\\r")
+            '\t' -> append("\\t")
+            '\b' -> append("\\b")
+            '\u000C' -> append("\\f")
+            else -> if (c < ' ') append("\\u").append(c.code.toString(16).padStart(4, '0')) else append(c)
+        }
+    }
 
     /**
      * Exports the serialized CSV to a file and returns the File.
@@ -307,6 +317,9 @@ object Csv {
         "arrival_time" to "arrTime",
         "flight number" to "flightNumber",
         "number" to "flightNumber",
+        "flight" to "flightNumber",
+        "flight no" to "flightNumber",
+        "flight no." to "flightNumber",
         "airline" to "airline",
         "from" to "from",
         "departure" to "from",
@@ -435,11 +448,23 @@ object Csv {
      */
     private class TimeCell(val hour: Int, val minute: Int, val utc: Boolean, val instant: Long? = null, val date: Long? = null)
 
-    private val DATE_TIME = Regex("""^(\d{4}-\d{2}-\d{2})[T ](\d{1,2}):(\d{2})(?::\d{2}(?:\.\d+)?)?Z?$""")
+    private val DATE_TIME = Regex("""^(\d{4}-\d{2}-\d{2})[T ](\d{1,2}):(\d{2})(?::\d{2}(?:\.\d+)?)?\s*(Z|[+-]\d{2}(?::?\d{2})?)?$""")
+
+    /** Minutes east of UTC of an ISO 8601 offset: "Z", "+02:00", "+0200" or "+02"; null for none or a malformed one. */
+    private fun offsetMinutes(offset: String): Int? {
+        if (offset.isEmpty()) return null
+        if (offset == "Z") return 0
+        val digits = offset.drop(1).replace(":", "")
+        val h = digits.take(2).toIntOrNull() ?: return null
+        val m = if (digits.length > 2) digits.drop(2).toIntOrNull() ?: return null else 0
+        if (h > 18 || m > 59) return null
+        return (if (offset[0] == '-') -1 else 1) * (h * 60 + m)
+    }
 
     /**
-     * Reads a time cell. A cell ending in "local" is always local time, one ending in "Z" always UTC; otherwise the
-     * cell is UTC when its column says so or the user chose UTC for the file. A date in the cell is kept.
+     * Reads a time cell. A cell ending in "local" is always local time; one with a date and a UTC offset ("Z",
+     * "+02:00") is that exact instant; otherwise the cell is UTC when its column says so or the user chose UTC for the
+     * file. A date in the cell is kept.
      */
     private fun parseTimeCell(raw: String, utc: Boolean): TimeCell? {
         var v = raw.trim()
@@ -450,9 +475,13 @@ object Csv {
             val h = m.groupValues[2].toInt()
             val min = m.groupValues[3].toInt()
             if (h !in 0..23 || min !in 0..59) return null
-            val inUtc = !local && (utc || v.endsWith("Z"))
-            return if (inUtc) TimeCell(h, min, utc = true, instant = FlightTimes.utcOnFlightDate(day, h, min))
-            else TimeCell(h, min, utc = false, date = day)
+            val offset = m.groupValues[4]
+            val east = offsetMinutes(offset)
+            if (offset.isNotEmpty() && east == null) return null
+            if (local || (east == null && !utc)) return TimeCell(h, min, utc = false, date = day)
+            val instant = FlightTimes.utcOnFlightDate(day, h, min) - (east ?: 0) * 60_000L
+            val clock = Math.floorMod(instant / 60_000L, 1440L).toInt()
+            return TimeCell(clock / 60, clock % 60, utc = true, instant = instant)
         }
         val (h, m) = parseTimeOfDay(v) ?: return null
         return TimeCell(h, m, utc && !local)
@@ -496,17 +525,17 @@ object Csv {
             val map = mutableMapOf<String, Int>()
             rows[0].forEachIndexed { i, h -> map[HEADER_ALIASES[h.trim().lowercase()] ?: ""] = i }
             fun col(name: String) = map[name] ?: -1
-            val g = { name: String, fallback: Int -> if (col(name) >= 0) col(name) else fallback }
-            colDate = g("date", colDate)
-            colNumber = g("flightNumber", colNumber)
-            colAirline = g("airline", colAirline)
-            colFrom = g("from", colFrom)
-            colTo = g("to", colTo)
-            colAircraft = g("aircraft", colAircraft)
-            colSeat = g("seat", colSeat)
-            colClass = g("cabinClass", colClass)
-            colNotes = g("notes", colNotes)
-            colDistance = g("distance", colDistance)
+            // With a header, a column is found by its name only: a column the file doesn't have stays empty.
+            colDate = col("date")
+            colNumber = col("flightNumber")
+            colAirline = col("airline")
+            colFrom = col("from")
+            colTo = col("to")
+            colAircraft = col("aircraft")
+            colSeat = col("seat")
+            colClass = col("cabinClass")
+            colNotes = col("notes")
+            colDistance = col("distance")
             colDuration = col("duration")
             colDepTime = col("depTime")
             colArrTime = col("arrTime")

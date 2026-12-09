@@ -1,6 +1,7 @@
 package pl.u8cat.arctern.data
 
 import android.content.Context
+import androidx.core.content.edit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -9,13 +10,15 @@ import java.io.File
 
 /**
  * Flights and their tracks: track positions in the database, the original track files in [files], and each track's
- * [TrackPreview] in [previews] (app data only, never exported; kept in step with the tracks here).
+ * [TrackPreview] in [previews] (app data only, never exported; kept in step with the tracks here). [logbookReplaced]
+ * runs when every flight is deleted or replaced.
  */
 class FlightRepository(
     private val dao: FlightDao,
     private val tracks: TrackDao,
     private val files: TrackFiles,
     private val previews: TrackFiles,
+    private val logbookReplaced: () -> Unit = {},
 ) {
 
     val allFlights: Flow<List<Flight>> = dao.observeAll()
@@ -39,13 +42,13 @@ class FlightRepository(
     suspend fun clear() {
         dao.clear()
         tracks.clear()
-        io { files.clear(); previews.clear() }
+        io { files.clear(); previews.clear(); logbookReplaced() }
     }
 
     suspend fun replaceAll(flights: List<Flight>) {
         dao.replaceAll(flights)
         tracks.clear()
-        io { files.clear(); previews.clear() }
+        io { files.clear(); previews.clear(); logbookReplaced() }
     }
 
     suspend fun track(flightId: String): FlightTrack? = tracks.get(flightId)
@@ -108,6 +111,13 @@ class FlightRepository(
                         it.flightDao(), it.trackDao(), TrackFiles(File(context.filesDir, "tracks")),
                         // Worked out from the tracks, so out of the device's own backups too.
                         TrackFiles(File(context.noBackupFilesDir, "track-previews")),
+                        // What waits for the old logbook goes with it: the connection rule for the flights from before
+                        // v2, and import conflicts.
+                        logbookReplaced = {
+                            context.applicationContext.getSharedPreferences(AppDatabase.DATA_UPDATES, Context.MODE_PRIVATE)
+                                .edit { remove(AppDatabase.CONNECTIONS_PENDING) }
+                            ImportQueue.clear()
+                        },
                     )
                 }.also { instance = it }
             }

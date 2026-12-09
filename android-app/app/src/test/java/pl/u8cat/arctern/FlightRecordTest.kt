@@ -244,7 +244,7 @@ class FlightRecordTest {
     }
 
     @Test
-    fun estimatedSchedule_isMarked_hasNoDelay_andOnlyWarns() {
+    fun estimatedSchedule_isMarked_andHasNoDelay() {
         val f = Enricher.enrich(lateNight().copy(scheduledEstimated = true, actualDepLocal = null, takeoffLocal = null,
             landingLocal = null, actualArrLocal = null), ref)
         assertEquals("~22:30", Format.departureShort(f))
@@ -253,13 +253,12 @@ class FlightRecordTest {
         val actual = Enricher.enrich(lateNight().copy(scheduledEstimated = true), ref)
         assertNull(FlightTimes.delayMinutes(actual, departure = true)) // no delay against a guessed schedule
         assertEquals("23:20", Format.departureShort(actual))           // the actual time isn't an estimate
-        // Overlapping only by estimated times: a warning, not an error.
+        // Overlapping by estimated times is still an error: no estimate can have the traveller on two flights.
         val next = Flight(id = "n", flightDate = day("2026-07-02"), departureIata = "JFK", arrivalIata = "CDG",
             depUtc = utc("2026-07-02T04:00:00Z"), arrUtc = utc("2026-07-02T11:00:00Z"))
         val issue = Connections.check(listOf(f, next), ref)["n"]!!.single()
         assertEquals(Connections.Kind.OVERLAP, issue.kind)
-        assertEquals(Connections.Level.WARNING, issue.level)
-        assertEquals(Connections.Level.ERROR, Connections.check(listOf(f.copy(scheduledEstimated = false), next), ref)["n"]!!.single().level)
+        assertEquals(Connections.Level.ERROR, issue.level)
         assertTrue(Csv.parseFlights(Csv.serialize(listOf(f))).single().scheduledEstimated)
     }
 

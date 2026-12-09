@@ -14,17 +14,18 @@ import kotlin.math.roundToInt
  *   averaging [FLIGHT_ERROR_KMH] or more (or arriving before it leaves);
  * - warning (⚠️): a gap shorter than a realistic connection — [CHECK_IN_MINUTES] plus ground travel at [GROUND_KMH]
  *   when the airports differ, [MIN_CONNECTION_MINUTES] at the same airport; a flight averaging [FLIGHT_WARNING_KMH]
- *   or more. Warnings can be silenced per flight (Flight.confirmed); errors can't. Problems found only through
- *   estimated scheduled times (Flight.scheduledEstimated) are warnings, not errors;
+ *   or more. Warnings can be silenced per flight (Flight.confirmed); errors can't. What can't happen is an error
+ *   even when it comes from estimated times: an estimate that describes it is wrong;
  * - connected flights (Flight.grouped, see [Groups]): an error when the flight before doesn't land where the connected
  *   one leaves (or there is none), or when a connected flight has its own price; a warning when it has its own booking
  *   reference. Both belong to the trip's first flight;
- * - each flight on its own ([flightIssues]): an error when its times are out of order (gate out, takeoff, landing, gate
- *   in; planned departure and arrival, a warning when they are estimates); warnings for a taxi over [MAX_TAXI_OUT_MINUTES]
- *   or [MAX_TAXI_IN_MINUTES], leaving [EARLY_MINUTES] early or [LATE_MINUTES] late, taking over [LONG_FLIGHT_MINUTES] or,
- *   over [SLOW_MIN_KM], averaging below [SLOW_KMH] in the air, a cancelled flight with actual times, a track or a diversion, a diversion to its own
- *   destination, departure and arrival at one airport, a purchase after the flight date, and an A seat that isn't a
- *   window seat.
+ * - each flight on its own ([flightIssues]): errors for times out of order (gate out, takeoff, landing, gate in;
+ *   planned departure and arrival), a flight both cancelled and diverted, a diversion to its own destination and a
+ *   purchase over [PURCHASE_AFTER_DAYS] days after the flight date; warnings for a taxi over [MAX_TAXI_OUT_MINUTES] or
+ *   [MAX_TAXI_IN_MINUTES], leaving [EARLY_MINUTES] early or [LATE_MINUTES] late, taking over [LONG_FLIGHT_MINUTES] or,
+ *   over [SLOW_MIN_KM], averaging below [SLOW_KMH] in the air, a cancelled flight with actual times or a track,
+ *   departure and arrival at one airport, a purchase up to [PURCHASE_AFTER_DAYS] days after the flight date (time
+ *   zones far apart can make it real), and an A seat that isn't a window seat.
  */
 object Connections {
     const val IMPOSSIBLE_KMH = 200.0
@@ -38,6 +39,12 @@ object Connections {
     const val EARLY_MINUTES = 120
     const val LATE_MINUTES = 24 * 60
     const val LONG_FLIGHT_MINUTES = 20 * 60
+
+    /**
+     * A purchase date can be this many days after the flight date when the buyer's time zone is far ahead of the
+     * departure airport's (UTC+14 and UTC−12 are 26 hours apart); later than that, it can't be.
+     */
+    const val PURCHASE_AFTER_DAYS = 2
     const val SLOW_KMH = 200.0
     const val SLOW_MIN_KM = 300.0
 
@@ -91,8 +98,7 @@ object Connections {
         for (f in timed) {
             val l = last
             if (l != null) pairIssue(l, f, ref)?.let { (found, kind, km, needed) ->
-                // Found only through estimated times: worth a look, not an error.
-                val level = if (FlightTimes.arrivalEstimated(l) || FlightTimes.departureEstimated(f)) Level.WARNING else found
+                val level = found
                 val gap = (dep(f)!! - arr(l)!!) / 60_000
                 val from = Format.code(l.arrivalIata, l.arrivalIcao)
                 val to = Format.code(f.departureIata, f.departureIcao)
@@ -141,7 +147,7 @@ object Connections {
             val actual = listOf(f.actualDepUtc, f.takeoffUtc, f.landingUtc, f.actualArrUtc, f.actualDepLocal,
                 f.takeoffLocal, f.landingLocal, f.actualArrLocal).any { it != null }
             if (actual || f.trackDistance != null) add(Level.WARNING, Kind.CANCELLED_FLOWN)
-            if (f.divertedTo.isNotBlank()) add(Level.WARNING, Kind.CANCELLED_DIVERTED)
+            if (f.divertedTo.isNotBlank()) add(Level.ERROR, Kind.CANCELLED_DIVERTED) // not flown, yet landed elsewhere
         } else {
             // Gate out, takeoff, landing, gate in: each after the one before. Takeoff and landing can't be at the same
             // minute; a gate time may round to the runway's.
@@ -156,7 +162,7 @@ object Connections {
             val plannedDep = f.depUtc
             val plannedArr = f.arrUtc
             if (plannedDep != null && plannedArr != null && plannedArr <= plannedDep) {
-                add(if (f.scheduledEstimated) Level.WARNING else Level.ERROR, Kind.TIME_ORDER, "planned departure", "planned arrival",
+                add(Level.ERROR, Kind.TIME_ORDER, "planned departure", "planned arrival",
                     (plannedDep - plannedArr) / 60_000)
             }
             val gateOut = f.actualDepUtc
@@ -182,14 +188,16 @@ object Connections {
             }
             val diverted = f.divertedTo.trim().uppercase(java.util.Locale.ROOT)
             if (diverted.isNotEmpty() && (diverted == f.arrivalIata.uppercase(java.util.Locale.ROOT) || diverted == f.arrivalIcao.uppercase(java.util.Locale.ROOT))) {
-                add(Level.WARNING, Kind.DIVERTED_HOME, to = arrCode)
+                add(Level.ERROR, Kind.DIVERTED_HOME, to = arrCode) // a diversion lands elsewhere
             }
             if (diverted.isEmpty() && depCode.isNotEmpty() && FlightMerge.sameAirport(f.departureIata, f.departureIcao, f.arrivalIata, f.arrivalIcao)) {
                 add(Level.WARNING, Kind.SAME_AIRPORT, from = depCode)
             }
         }
         val bought = f.purchaseDate
-        if (bought != null && bought > f.flightDate) add(Level.WARNING, Kind.PURCHASE_AFTER)
+        if (bought != null && bought > f.flightDate) {
+            add(if (bought > f.flightDate + PURCHASE_AFTER_DAYS * 86_400_000L) Level.ERROR else Level.WARNING, Kind.PURCHASE_AFTER)
+        }
         val seat = f.seatNumber.trim().uppercase(java.util.Locale.ROOT)
         if (Regex("""\d+A""").matches(seat) && (f.seatType == "Middle" || f.seatType == "Aisle")) {
             add(Level.WARNING, Kind.SEAT_TYPE, from = seat, to = f.seatType.lowercase(java.util.Locale.ROOT))
@@ -207,9 +215,8 @@ object Connections {
         if (f.distance <= 0) return null
         val minutes = (arr(f)!! - dep(f)!!) / 60_000
         val kmh = if (minutes <= 0) Double.POSITIVE_INFINITY else f.distance / (minutes / 60.0)
-        val estimated = FlightTimes.departureEstimated(f) || FlightTimes.arrivalEstimated(f)
         val level = when {
-            kmh >= FLIGHT_ERROR_KMH && !estimated -> Level.ERROR
+            kmh >= FLIGHT_ERROR_KMH -> Level.ERROR // faster than Concorde gate to gate, estimated times or not
             kmh >= FLIGHT_WARNING_KMH -> Level.WARNING
             else -> return null
         }

@@ -285,4 +285,20 @@ class UtcTimesTest {
         assertEquals("UTC−03:30", Format.utcOffset(-210))
         assertEquals("UTC+00:00", Format.utcOffset(0))
     }
+
+    @Test
+    fun estimates_followTheTimesActuallyUsed() {
+        val dep = Instant.parse("2025-06-01T10:00:00Z").toEpochMilli()
+        val f = Flight(id = "e", flightDate = Format.parseIso("2025-06-01")!!, departureIata = "LHR", arrivalIata = "SIN",
+            depUtc = dep, arrUtc = dep + 13 * 3_600_000L)
+        assertFalse(FlightTimes.durationEstimated(f))
+        assertTrue(FlightTimes.durationEstimated(f.copy(scheduledEstimated = true)))
+        // An actual time still waiting for its time zone isn't used, so the estimated schedule still is.
+        val waiting = f.copy(scheduledEstimated = true, actualDepLocal = dep + 3_600_000L)
+        assertTrue(FlightTimes.departureEstimated(waiting))
+        assertFalse(FlightTimes.departureEstimated(waiting.copy(actualDepUtc = dep)))
+        // A duration without two known instants: from local clocks, a file, or the distance.
+        assertTrue(FlightTimes.durationEstimated(f.copy(depUtc = null, arrUtc = null, durationMinutes = 780)))
+        assertFalse(FlightTimes.durationEstimated(f.copy(depUtc = null, arrUtc = null, durationMinutes = 0)))
+    }
 }

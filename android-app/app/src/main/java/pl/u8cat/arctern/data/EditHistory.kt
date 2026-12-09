@@ -2,7 +2,9 @@ package pl.u8cat.arctern.data
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -240,11 +242,20 @@ object EditHistory {
         }
     }
 
+    private var expiry: Job? = null
+
+    /** Under [lock]: the state now, and again when its next step leaves the window, so Undo and Redo turn off then. */
     private fun publish() {
         val now = System.currentTimeMillis()
         val undo = steps.nextUndo(now)
         val redo = steps.nextRedo(now)
         _state.value = State(undo?.first?.label, undo?.second ?: 0, redo?.first?.label, redo?.second ?: 0)
+        expiry?.cancel()
+        val made = listOfNotNull(undo?.second, redo?.second).minOrNull() ?: return
+        expiry = scope.launch {
+            delay(made + WINDOW_MS + 1 - System.currentTimeMillis())
+            lock.withLock { publish() }
+        }
     }
 
     /** The steps as JSON for the cache file: each with when it was made; flights as in a backup ([Backup.flightToJson]). */

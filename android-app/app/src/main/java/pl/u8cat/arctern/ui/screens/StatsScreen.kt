@@ -324,8 +324,8 @@ private fun RecordsPanel(r: Records.All, onFlightClick: (Flight) -> Unit) {
             fun click(f: Flight): () -> Unit = { onFlightClick(f) }
             r.longestDistance?.let { InfoRow("Longest flight", Format.distance(it.value), flightLabel(it.flight), click(it.flight)) }
             r.shortestDistance?.let { InfoRow("Shortest flight", Format.distance(it.value), flightLabel(it.flight), click(it.flight)) }
-            r.longestTime?.let { InfoRow("Longest in time", Format.duration(it.value.toInt()), flightLabel(it.flight), click(it.flight)) }
-            r.shortestTime?.let { InfoRow("Shortest in time", Format.duration(it.value.toInt()), flightLabel(it.flight), click(it.flight)) }
+            r.longestTime?.let { InfoRow("Longest in time", (if (it.estimated) "~" else "") + Format.duration(it.value.toInt()), flightLabel(it.flight), click(it.flight)) }
+            r.shortestTime?.let { InfoRow("Shortest in time", (if (it.estimated) "~" else "") + Format.duration(it.value.toInt()), flightLabel(it.flight), click(it.flight)) }
             r.fastest?.let { InfoRow("Fastest", (if (it.estimated) "~" else "") + Format.speed(it.value), flightLabel(it.flight), click(it.flight)) }
             r.slowest?.let { InfoRow("Slowest", (if (it.estimated) "~" else "") + Format.speed(it.value), flightLabel(it.flight), click(it.flight)) }
             r.northernmost?.let { a ->
@@ -336,7 +336,7 @@ private fun RecordsPanel(r: Records.All, onFlightClick: (Flight) -> Unit) {
             }
             r.mostTimeZones?.let {
                 val h = it.value
-                InfoRow("Most time zones crossed", if (h % 1.0 == 0.0) "${h.toInt()} h" else "%.1f h".format(Format.numberLocale, h),
+                InfoRow("Most time zones crossed", if (h % 1.0 == 0.0) "${h.toInt()}${Format.UNIT_SPACE}h" else "%.1f${Format.UNIT_SPACE}h".format(Format.numberLocale, h),
                     flightLabel(it.flight), click(it.flight))
             }
         }
@@ -370,6 +370,7 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
     val routes = remember(flights) { Stats.topRoutes(flights) }
     val airports = remember(flights) { Stats.topAirports(flights) }
     val registrations = remember(flights) { Stats.topRegistrations(flights) }
+    val airportNames = remember(flights) { Stats.AirportNames(flights) }
     val countries = remember(flights) { Stats.topCountries(flights) }
     val early = remember(flights) { Stats.earlyFlightList(flights) }
     val night = remember(flights) { Stats.nightFlightList(flights) }
@@ -531,8 +532,8 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
             }
             val groupClick = { title: String -> { g: TimeStats.DelayGroup -> detail = "$title · ${g.label}" to g.delays.delays.map { it.flight } } }
             DelayGroupPanel("Delays by airline", remember(delays, CardSettings.codeshare) { TimeStats.delaysBy(delays) { CardSettings.airline(it) } }, groupClick("Delays"))
-            DelayGroupPanel("Delays by route", remember(delays) { TimeStats.delaysBy(delays) { "${Format.code(it.departureIata, it.departureIcao)} → ${Format.code(it.arrivalIata, it.arrivalIcao)}" } }, groupClick("Delays"))
-            DelayGroupPanel("Delays by departure airport", remember(delays) { TimeStats.delaysBy(delays) { Format.code(it.departureIata, it.departureIcao) } }, groupClick("Delays"))
+            DelayGroupPanel("Delays by route", remember(delays, airportNames) { TimeStats.delaysBy(delays) { airportNames.route(it) } }, groupClick("Delays"))
+            DelayGroupPanel("Delays by departure airport", remember(delays, airportNames) { TimeStats.delaysBy(delays) { airportNames.departure(it) } }, groupClick("Delays"))
 
             RecordsPanel(records, onFlightClick = { flightDetail = it })
 

@@ -8,12 +8,14 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import pl.u8cat.arctern.data.AppDatabase
 import pl.u8cat.arctern.data.EditHistory
 import pl.u8cat.arctern.data.Enricher
 import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.FlightRepository
 import pl.u8cat.arctern.data.FlightTimes
 import pl.u8cat.arctern.data.FlightTrack
+import pl.u8cat.arctern.data.ImportQueue
 import pl.u8cat.arctern.data.TrackPreview
 import pl.u8cat.arctern.data.ReferenceData
 import pl.u8cat.arctern.ui.screens.MapPrefs
@@ -50,6 +52,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.OutputStream
@@ -75,12 +79,14 @@ data class RestoreProgress(
 /** Puts back what a change replaced: the Undo of a deleted flight, a merge or a split. */
 typealias Undo = suspend () -> Unit
 
-/** One-time updates of the stored data, done once each: which are done. */
-private const val DATA_UPDATES = "data-updates"
+/** In [AppDatabase.DATA_UPDATES]: tracks were measured in the air (app 0.1.2). */
 private const val TRACKS_IN_THE_AIR = "tracksInTheAir"
 
-/** Each tab has a view model: one of them at a time measures the tracks. */
-private val measuringTracks = java.util.concurrent.atomic.AtomicBoolean(false)
+/**
+ * Each tab has a view model, and each brings the stored data up to date when it starts: one after another, so none
+ * writes a flight back from a copy read before another one changed it.
+ */
+private val startupUpdates = Mutex()
 
 class ArcternViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -120,10 +126,30 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val ref = ReferenceData.get(application)
             _refData.value = ref
-            resolvePendingTimes(ref)
-            repo.prepareTrackPreviews()
-            measureTracksInTheAir(ref)
+            startupUpdates.withLock {
+                resolvePendingTimes(ref)
+                judgeConnections()
+                repo.prepareTrackPreviews()
+                measureTracksInTheAir(ref)
+            }
         }
+    }
+
+    /**
+     * Once after the v2 migration: the connection rule for the flights logged before it, which the migration can't
+     * judge while their times are local clocks. [resolvePendingTimes] has converted them by now; a flight whose
+     * airport has no known time zone stays a trip of its own, as on import.
+     */
+    private suspend fun judgeConnections() {
+        val prefs = getApplication<Application>().getSharedPreferences(AppDatabase.DATA_UPDATES, Context.MODE_PRIVATE)
+        if (!prefs.getBoolean(AppDatabase.CONNECTIONS_PENDING, false)) return
+        val all = repo.getAll()
+        val changed = withContext(Dispatchers.Default) {
+            val before = all.associateBy { it.id }
+            Groups.applyRule(all).filter { it != before[it.id] }
+        }
+        if (changed.isNotEmpty()) repo.updateAll(changed)
+        prefs.edit { remove(AppDatabase.CONNECTIONS_PENDING) }
     }
 
     /**
@@ -131,20 +157,16 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
      * Tracks attached before are measured again from their files (one without a file keeps its distance).
      */
     private suspend fun measureTracksInTheAir(ref: ReferenceData) {
-        val prefs = getApplication<Application>().getSharedPreferences(DATA_UPDATES, Context.MODE_PRIVATE)
-        if (prefs.getBoolean(TRACKS_IN_THE_AIR, false) || !measuringTracks.compareAndSet(false, true)) return
-        try {
-            for (info in repo.trackList()) {
-                val text = repo.trackFile(info.flightId) ?: continue
-                val km = withContext(Dispatchers.Default) { Tracks.airLengthKm(Tracks.parse(text)) }
-                val air = Math.round(km * 1000) / 1000.0
-                val flight = repo.getAll().find { it.id == info.flightId } ?: continue
-                if (km > 0 && flight.trackDistance != air) repo.update(Enricher.enrich(flight.copy(trackDistance = air), ref))
-            }
-            prefs.edit { putBoolean(TRACKS_IN_THE_AIR, true) }
-        } finally {
-            measuringTracks.set(false)
+        val prefs = getApplication<Application>().getSharedPreferences(AppDatabase.DATA_UPDATES, Context.MODE_PRIVATE)
+        if (prefs.getBoolean(TRACKS_IN_THE_AIR, false)) return
+        for (info in repo.trackList()) {
+            val text = repo.trackFile(info.flightId) ?: continue
+            val km = withContext(Dispatchers.Default) { Tracks.airLengthKm(Tracks.parse(text)) }
+            val air = Math.round(km * 1000) / 1000.0
+            val flight = repo.getAll().find { it.id == info.flightId } ?: continue
+            if (km > 0 && flight.trackDistance != air) repo.update(Enricher.enrich(flight.copy(trackDistance = air), ref))
         }
+        prefs.edit { putBoolean(TRACKS_IN_THE_AIR, true) }
     }
 
     /**
@@ -428,10 +450,8 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private val _importConflicts = MutableStateFlow<List<FlightMerge.Conflict>>(emptyList())
-
     /** Imported flights that match an existing entry but disagree with it, waiting for the user's decision. */
-    val importConflicts: StateFlow<List<FlightMerge.Conflict>> = _importConflicts
+    val importConflicts: StateFlow<List<FlightMerge.Conflict>> = ImportQueue.conflicts
 
     /**
      * Adds the flights read from a file, or with [replace] replaces the logbook with them. When adding, a flight that
@@ -472,12 +492,11 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
             }
         }
         if (replace) {
-            repo.replaceAll(plan.added)
-            _importConflicts.value = emptyList()
+            repo.replaceAll(plan.added) // the conflicts queued for the old logbook go with it
         } else {
             repo.updateAll(plan.merged)
             repo.addAll(plan.added)
-            _importConflicts.update { it + plan.conflicts }
+            ImportQueue.add(plan.conflicts)
         }
         return withContext(Dispatchers.Default) {
             val mergedIds = plan.merged.map { it.id }.toSet()
@@ -489,9 +508,6 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
                 ImportCheck.durationMismatches(parsed, enriched), marked) to plan
         }
     }
-
-    /** Track files from a backup whose flight is in a queued conflict: imported flight id to (name, file text). */
-    private val pendingTracks = mutableMapOf<String, Pair<String, String>>()
 
     /** Whether the logbook has any flight yet (the welcome screen asks once, as it opens). */
     suspend fun hasFlights(): Boolean = repo.count().first() > 0
@@ -565,8 +581,6 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
             val flights = if (archive.connectionsKnown) archive.flights else Groups.applyRule(archive.flights)
             repo.replaceAll(flights)
             resolvePendingTimes(ref) // codes, names and times brought up to date now, not at the next start
-            _importConflicts.value = emptyList()
-            pendingTracks.clear()
             restoreStep { copy(flightsDone = true) }
             archive.settings?.let {
                 restoreSettings(it) // on the main thread: they are Compose state
@@ -594,7 +608,7 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
             val text = read(t)
             if (text != null) {
                 when (id) {
-                    in conflicted -> pendingTracks[id] = t.name to text
+                    in conflicted -> ImportQueue.addTrack(id, ImportQueue.Track(t.name, text))
                     in plan.matched -> if (restoreTrack(plan.matched.getValue(id), t.name, text, onlyIfNone = true, ref)) restored++
                     else -> if (restoreTrack(id, t.name, text, onlyIfNone = false, ref)) restored++
                 }
@@ -654,41 +668,39 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
 
     /** Settles a queued conflict with one of the dialog's buttons. */
     fun resolveConflict(conflict: FlightMerge.Conflict, choice: FlightMerge.Choice) {
-        _importConflicts.update { it - conflict }
+        val track = ImportQueue.remove(conflict)
         viewModelScope.launch {
             val label = "Settled the import of ${short(conflict.existing)}"
-            EditHistory.record(repo, label, setOf(conflict.existing.id, conflict.imported.id)) { settle(conflict, choice) }
+            EditHistory.record(repo, label, setOf(conflict.existing.id, conflict.imported.id)) { settle(conflict, choice, track) }
         }
     }
 
-    private suspend fun settle(conflict: FlightMerge.Conflict, choice: FlightMerge.Choice) {
+    private suspend fun settle(conflict: FlightMerge.Conflict, choice: FlightMerge.Choice, track: ImportQueue.Track?) {
         when (choice) {
             FlightMerge.Choice.KEEP_EXISTING -> saveResolved(FlightMerge.keepExisting(conflict.existing, conflict.imported))
             FlightMerge.Choice.OVERRIDE -> saveResolved(FlightMerge.override(conflict.existing, conflict.imported))
             FlightMerge.Choice.KEEP_BOTH -> repo.add(conflict.imported)
         }
         // A backup's track for this flight goes with the imported entry if both are kept, else onto the existing one.
-        pendingTracks.remove(conflict.imported.id)?.let { (name, text) ->
+        track?.let {
             val target = if (choice == FlightMerge.Choice.KEEP_BOTH) conflict.imported.id else conflict.existing.id
-            restoreTrack(target, name, text, onlyIfNone = true, ensureRef())
+            restoreTrack(target, it.name, it.text, onlyIfNone = true, ensureRef())
         }
     }
 
     /** Settles a queued conflict with the user's per-field choice from the conflict screen. */
     fun resolveConflict(conflict: FlightMerge.Conflict, fromImported: Set<FlightFields.Key>) {
-        _importConflicts.update { it - conflict }
+        val track = ImportQueue.remove(conflict) // none for a track's review, which isn't queued
         viewModelScope.launch {
             EditHistory.record(repo, "Chose values for ${short(conflict.existing)}", setOf(conflict.existing.id)) {
-                settle(conflict, fromImported)
+                settle(conflict, fromImported, track)
             }
         }
     }
 
-    private suspend fun settle(conflict: FlightMerge.Conflict, fromImported: Set<FlightFields.Key>) {
+    private suspend fun settle(conflict: FlightMerge.Conflict, fromImported: Set<FlightFields.Key>, track: ImportQueue.Track?) {
         saveResolved(FlightMerge.choose(conflict.existing, conflict.imported, fromImported))
-        pendingTracks.remove(conflict.imported.id)?.let { (name, text) ->
-            restoreTrack(conflict.existing.id, name, text, onlyIfNone = true, ensureRef())
-        }
+        track?.let { restoreTrack(conflict.existing.id, it.name, it.text, onlyIfNone = true, ensureRef()) }
     }
 
     private suspend fun saveResolved(flight: Flight) = repo.update(Enricher.enrich(flight, ensureRef()))

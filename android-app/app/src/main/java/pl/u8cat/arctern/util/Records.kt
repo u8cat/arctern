@@ -70,8 +70,8 @@ object Records {
         return All(
             longestDistance = withDistance.maxByOrNull { it.distance }?.let { FlightRecord(it, it.distance) },
             shortestDistance = withDistance.minByOrNull { it.distance }?.let { FlightRecord(it, it.distance) },
-            longestTime = withTime.maxByOrNull { it.durationMinutes }?.let { FlightRecord(it, it.durationMinutes.toDouble()) },
-            shortestTime = withTime.minByOrNull { it.durationMinutes }?.let { FlightRecord(it, it.durationMinutes.toDouble()) },
+            longestTime = withTime.maxByOrNull { it.durationMinutes }?.let { FlightRecord(it, it.durationMinutes.toDouble(), FlightTimes.durationEstimated(it)) },
+            shortestTime = withTime.minByOrNull { it.durationMinutes }?.let { FlightRecord(it, it.durationMinutes.toDouble(), FlightTimes.durationEstimated(it)) },
             fastest = speeds.maxByOrNull { it.value },
             slowest = speeds.minByOrNull { it.value },
             northernmost = north,

@@ -34,6 +34,7 @@ object Milestones {
     fun of(flights: List<Flight>, ref: ReferenceData?, codeshare: Codeshare = CardSettings.codeshare): List<Milestone> {
         val out = mutableListOf<Milestone>()
         val airports = HashSet<String>()
+        val names = Stats.AirportNames(flights)
         val countries = HashSet<String>()
         val airlines = HashSet<String>()
         val aircraft = HashSet<String>()
@@ -56,7 +57,7 @@ object Milestones {
                 if (country.isNotEmpty() && countries.add(country) && !first) out += Milestone(f, Kind.NEW_COUNTRY, "First time in $country")
             }
             for ((iata, icao, city) in listOf(Triple(f.departureIata, f.departureIcao, f.departureCity), Triple(f.arrivalIata, f.arrivalIcao, f.arrivalCity))) {
-                val code = Format.code(iata, icao)
+                val code = names.of(iata, icao) // an end without a code is no airport to count
                 if (code.isNotEmpty() && airports.add(code) && !first) {
                     val place = city.ifEmpty { ref?.airport(code)?.city.orEmpty() }
                     out += Milestone(f, Kind.NEW_AIRPORT, "First time at $code" + if (place.isNotEmpty()) " ($place)" else "")
