@@ -277,6 +277,11 @@ fun FlightsScreen(
             ref = ref,
             editing = editing,
             hasWarnings = issues[editing?.id].orEmpty().any { it.level == Connections.Level.WARNING },
+            tripFirst = editing?.let { e -> trips.firstOrNull { trip -> trip.any { it.id == e.id } }?.first()?.takeIf { it.id != e.id } },
+            usedCurrencies = remember(flights) {
+                flights.map { it.priceCurrency }.filter { it.isNotBlank() }.groupingBy { it }.eachCount()
+                    .entries.sortedByDescending { it.value }.map { it.key }
+            },
             onSave = { f ->
                 if (editing == null) vm.addFlight(f) else vm.updateFlight(f)
                 showForm = false

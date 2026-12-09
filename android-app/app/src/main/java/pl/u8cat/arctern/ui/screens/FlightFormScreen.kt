@@ -83,6 +83,7 @@ import pl.u8cat.arctern.data.ReferenceData
 import pl.u8cat.arctern.ui.ScreenTopBar
 import pl.u8cat.arctern.util.Csv
 import java.time.ZoneId
+import pl.u8cat.arctern.util.ExchangeRates
 import pl.u8cat.arctern.util.Format
 import pl.u8cat.arctern.util.TimeMode
 import pl.u8cat.arctern.util.Units
@@ -99,11 +100,13 @@ private fun AutoCompleteField(
     onChange: (String) -> Unit,
     suggestions: List<String>,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    isError: Boolean = false,
 ) {
     var expanded by remember { mutableStateOf(false) }
     ExposedDropdownMenuBox(
-        expanded = expanded,
-        onExpandedChange = { expanded = it },
+        expanded = expanded && enabled,
+        onExpandedChange = { expanded = it && enabled },
         modifier = modifier,
     ) {
         OutlinedTextField(
@@ -114,13 +117,15 @@ private fun AutoCompleteField(
             },
             label = { Text(label) },
             singleLine = true,
+            enabled = enabled,
+            isError = isError,
             modifier = Modifier
                 .fillMaxWidth()
                 .menuAnchor(MenuAnchorType.PrimaryEditable)
                 .onFocusChanged { if (!it.isFocused) expanded = false },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
         )
-        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        ExposedDropdownMenu(expanded = expanded && enabled, onDismissRequest = { expanded = false }) {
             val options = rankedSuggestions(suggestions, value)
             if (options.isEmpty()) {
                 DropdownMenuItem(
@@ -206,6 +211,22 @@ private fun planeSuggestions(ref: ReferenceData): List<String> =
         .distinctBy { (_, code) -> code }
         .map { (p, code) -> "$code · ${p.name}" }
 
+/** A flight number's digits, without the airline code before them: "400" of "LH400", "8888" of "3U8888". */
+internal fun flightDigitsOf(flightNumber: String): String {
+    val n = flightNumber.trim().uppercase(Locale.ROOT)
+    return n.removePrefix(Enricher.designator(n).orEmpty()).filter(Char::isDigit).take(4)
+}
+
+/**
+ * Every currency as "CNY · Chinese Yuan": those in [used] first (the logbook's, most used first), then the major ones
+ * with exchange rates, then the rest by code.
+ */
+internal fun currencySuggestions(used: List<String>): List<String> {
+    val all = java.util.Currency.getAvailableCurrencies().associateBy { it.currencyCode }
+    return (used + ExchangeRates.CURRENCIES + all.keys.sorted()).distinct()
+        .mapNotNull { code -> all[code]?.let { "$code · ${it.getDisplayName(Locale.ENGLISH)}" } }
+}
+
 private val cabinClassOptions = listOf("Economy", "Premium Economy", "Business", "First", "Private")
 private val seatTypeOptions = listOf("Window", "Middle", "Aisle")
 private val flightReasonOptions = listOf("Leisure", "Business", "Crew", "Other")
@@ -224,11 +245,14 @@ fun FlightFormScreen(
     onSave: (flight: Flight) -> Unit,
     onCancel: () -> Unit,
     hasWarnings: Boolean = false, // the flight shows ⚠️, which the user may confirm away
+    usedCurrencies: List<String> = emptyList(), // the logbook's, most used first: first in the currency list
+    tripFirst: Flight? = null, // the first flight of the trip this one continues: its booking and price are the trip's
 ) {
     val today = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
 
     var flightDate by remember { mutableLongStateOf(editing?.flightDate ?: utcDateMillis(today.get(Calendar.YEAR), today.get(Calendar.MONTH), today.get(Calendar.DAY_OF_MONTH))) }
-    var flightNumber by remember { mutableStateOf(editing?.flightNumber?.uppercase(Locale.ROOT) ?: "") }
+    // The flight number as typed: its digits only. The airline's code goes before them (see `designator`).
+    var flightDigits by remember { mutableStateOf(editing?.flightNumber?.let { flightDigitsOf(it) } ?: "") }
     var airline by remember { mutableStateOf(editing?.let { it.airlineName.ifEmpty { it.airlineIata } } ?: "") }
     var dep by remember { mutableStateOf(editing?.let { Format.code(it.departureIata, it.departureIcao) } ?: "") }
     var arr by remember { mutableStateOf(editing?.let { Format.code(it.arrivalIata, it.arrivalIcao) } ?: "") }
@@ -263,7 +287,7 @@ fun FlightFormScreen(
     var baggageBelt by remember { mutableStateOf(editing?.baggageBelt ?: "") }
     var booking by remember { mutableStateOf(editing?.bookingReference ?: "") }
     var price by remember { mutableStateOf(editing?.price?.let { Format.plainAmount(it) } ?: "") }
-    var priceCurrency by remember { mutableStateOf(editing?.priceCurrency ?: "") }
+    var priceCurrency by remember { mutableStateOf(editing?.priceCurrency.orEmpty().ifEmpty { Units.currency }) } // else the setting's
     var purchaseDate by remember { mutableStateOf(editing?.purchaseDate) }
     var cancelled by remember { mutableStateOf(editing?.cancelled ?: false) }
     // Continues the trip of the flight before it; split and merged in My Flights, set by the rule for a new flight.
@@ -285,6 +309,15 @@ fun FlightFormScreen(
 
     val airportOpts = remember(ref) { ref?.let { airportSuggestions(it) } ?: emptyList() }
     val airlineOpts = remember(ref) { ref?.let { airlineSuggestions(it) } ?: emptyList() }
+    val currencyOpts = remember(usedCurrencies) { currencySuggestions(usedCurrencies) }
+    // The airline code before the flight number's digits: the airline picked (or typed as a code), else the one the
+    // flight number had, else the flight's airline code.
+    val keptDesignator = remember(editing) {
+        editing?.let { Enricher.designator(it.flightNumber) ?: it.airlineIata.ifEmpty { it.airlineIcao } }.orEmpty()
+    }
+    val designator = Csv.extractCode(airline, 2).takeIf { it.length in 2..3 } ?: keptDesignator
+    // The price's currency as a code: picked from the list, or typed ("eur"); blank when what is typed isn't one.
+    fun currencyCode(): String = priceCurrency.trim().uppercase(Locale.ROOT).takeIf { it.matches(Regex("[A-Z]{3}")) }.orEmpty()
     val planeOpts = remember(ref) { ref?.let { planeSuggestions(it) } ?: emptyList() }
 
     fun zoneOf(text: String): ZoneId? {
@@ -338,7 +371,7 @@ fun FlightFormScreen(
         val flight = Flight(
             id = editing?.id ?: UUID.randomUUID().toString(),
             flightDate = shownFlightDate,
-            flightNumber = flightNumber.trim().uppercase(Locale.ROOT),
+            flightNumber = if (flightDigits.isEmpty()) "" else designator + flightDigits,
             airlineIata = airlineCode,
             airlineName = if (airlineCode.isEmpty()) airline.trim() else "",
             departureIata = depCode,
@@ -377,7 +410,7 @@ fun FlightFormScreen(
             baggageBelt = baggageBelt.trim(),
             bookingReference = booking.trim().uppercase(Locale.ROOT),
             price = paid?.first,
-            priceCurrency = if (paid == null) "" else priceCurrency.trim().uppercase(Locale.ROOT).ifEmpty { paid.second },
+            priceCurrency = if (paid == null) "" else currencyCode().ifEmpty { paid.second },
             purchaseDate = purchaseDate,
             cancelled = cancelled,
             divertedTo = Csv.extractCode(divertedTo).ifEmpty { divertedTo.trim().uppercase(Locale.ROOT) },
@@ -464,18 +497,20 @@ fun FlightFormScreen(
         ) {
             // Always open: the flight and its times.
             FormSection("Flight") {
-                PickerField("Date", Format.dateWithWeekday(shownFlightDate), onClick = { pickingDate = DateTarget.FLIGHT }, Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PickerField("Date", Format.dateWithWeekday(shownFlightDate), onClick = { pickingDate = DateTarget.FLIGHT }, Modifier.weight(3f))
+                    // Digits only; the airline's code stands before them.
                     OutlinedTextField(
-                        value = flightNumber,
-                        onValueChange = { flightNumber = it.uppercase(Locale.ROOT) },
+                        value = flightDigits,
+                        onValueChange = { flightDigits = it.filter(Char::isDigit).take(4) },
                         label = { Text("Flight number") },
+                        prefix = if (designator.isEmpty()) null else { { Text(designator) } },
                         singleLine = true,
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
-                        modifier = Modifier.weight(1f),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(2f),
                     )
-                    AutoCompleteField("Airline", airline, { airline = it }, airlineOpts, Modifier.weight(1f))
                 }
+                AutoCompleteField("Airline", airline, { airline = it }, airlineOpts, Modifier.fillMaxWidth())
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         AutoCompleteField("From", dep, { dep = it }, airportOpts)
@@ -532,49 +567,59 @@ fun FlightFormScreen(
                 ChipChoice("Seat type", seatType, seatTypeOptions) { seatType = it }
                 ChipChoice("Reason", flightReason, flightReasonOptions) { flightReason = it }
             }
-            val priceText = Format.parsePrice(price)?.let { (amount, currency) -> Format.money(amount, priceCurrency.ifBlank { currency }) }
+            // A flight that continues a trip has no booking or price of its own: the trip's are on its first flight,
+            // shown here in grey. One that has its own shows them in grey too, with a button to clear them.
+            val ownPayment = booking.isNotBlank() || price.isNotBlank() || purchaseDate != null
+            val tripPayment = tripFirst?.takeIf { grouped && !ownPayment }
+            val shownBooking = tripPayment?.bookingReference ?: booking
+            val shownPrice = tripPayment?.let { t -> t.price?.let { Format.plainAmount(it) }.orEmpty() } ?: price
+            val shownCurrency = tripPayment?.priceCurrency ?: priceCurrency
+            val shownPurchase = if (tripPayment != null) tripPayment.purchaseDate else purchaseDate
+            val priceText = if (tripPayment != null) tripPayment.price?.let { Format.money(it, tripPayment.priceCurrency) }
+            else Format.parsePrice(price)?.let { (amount, currency) -> Format.money(amount, currencyCode().ifBlank { currency }) }
             FoldedSection(
                 "Booking and price",
-                summaryOf(booking, priceText.orEmpty(), purchaseDate?.let { "bought " + Format.date(it) }.orEmpty()),
+                summaryOf(shownBooking, priceText.orEmpty(), shownPurchase?.let { "bought " + Format.date(it) }.orEmpty()),
                 "booking" in open, { toggle("booking") },
             ) {
-                // A connection flight's trip has its price and booking reference on its first flight; values it already
-                // has are kept (and marked ⚠️).
                 if (grouped) {
-                    Text(
-                        "This flight continues a trip. The trip's booking reference and price go on its first flight.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            if (ownPayment) "This flight continues a trip, but has a booking or price of its own. The trip's go on its first flight."
+                            else "This flight continues a trip. Its booking and price are the trip's, from its first flight.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (ownPayment) {
+                            TextButton(onClick = {
+                                booking = ""
+                                price = ""
+                                purchaseDate = null
+                            }) { Text("Clear") }
+                        }
+                    }
                 }
-                SmallField("Booking reference", booking, { booking = it }, Modifier.fillMaxWidth(), enabled = !grouped)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = price,
-                        onValueChange = { price = it },
-                        label = { Text("Price") },
-                        singleLine = true,
-                        enabled = !grouped,
-                        isError = price.isNotBlank() && Format.parsePrice(price) == null,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.weight(2f),
-                    )
-                    OutlinedTextField(
-                        value = priceCurrency,
-                        onValueChange = { priceCurrency = it.uppercase(Locale.ROOT).take(3) },
-                        label = { Text("Currency") },
-                        placeholder = { Text("e.g. CNY") },
-                        singleLine = true,
-                        enabled = !grouped,
-                        isError = priceCurrency.isNotBlank() && !priceCurrency.matches(Regex("[A-Z]{3}")),
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
-                        modifier = Modifier.weight(1f),
-                    )
-                }
+                SmallField("Booking reference", shownBooking, { booking = it }, Modifier.fillMaxWidth(), enabled = !grouped)
+                // Picked from the list like an airline or airport (by code or name); only the code stays in the field.
+                AutoCompleteField(
+                    "Currency", shownCurrency, { priceCurrency = it.substringBefore(" · ") }, currencyOpts, Modifier.fillMaxWidth(),
+                    enabled = !grouped, isError = priceCurrency.isNotBlank() && currencyCode().isEmpty(),
+                )
+                OutlinedTextField(
+                    value = shownPrice,
+                    onValueChange = { price = it },
+                    label = { Text("Price") },
+                    singleLine = true,
+                    enabled = !grouped,
+                    isError = price.isNotBlank() && Format.parsePrice(price) == null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 PickerField(
-                    "Bought on", purchaseDate?.let { Format.dateWithWeekday(it) }.orEmpty(),
+                    "Bought on", shownPurchase?.let { Format.dateWithWeekday(it) }.orEmpty(),
                     onClick = { pickingDate = DateTarget.PURCHASE }, Modifier.fillMaxWidth(), enabled = !grouped,
-                    onClear = purchaseDate?.let { { purchaseDate = null } },
+                    onClear = purchaseDate?.takeIf { !grouped }?.let { { purchaseDate = null } },
                 )
             }
             FoldedSection(

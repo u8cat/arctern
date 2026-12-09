@@ -91,8 +91,10 @@ object Connections {
             val from = prev?.let { Format.code(it.arrivalIata, it.arrivalIcao) }.orEmpty()
             val to = Format.code(f.departureIata, f.departureIcao)
             val gap = prev?.let { p -> arr(p)?.let { a -> dep(f)?.let { d -> (d - a) / 60_000 } } } ?: 0L
+            // A price of its own would count the trip's twice: an error. A booking reference alone may be right.
             if (f.price != null || f.bookingReference.isNotBlank()) {
-                out.getOrPut(f.id) { mutableListOf() } += Issue(Level.WARNING, Kind.TRIP_PAYMENT, prev, true, from, to, gap, 0.0, 0)
+                val level = if (f.price != null) Level.ERROR else Level.WARNING
+                out.getOrPut(f.id) { mutableListOf() } += Issue(level, Kind.TRIP_PAYMENT, prev, true, from, to, gap, 0.0, 0)
             }
             if (prev == null || !FlightMerge.sameAirport(prev.arrivalIata, prev.arrivalIcao, f.departureIata, f.departureIcao)) {
                 out.getOrPut(f.id) { mutableListOf() } += Issue(Level.ERROR, Kind.TRIP_BREAK, prev, true, from, to, gap, 0.0, 0)

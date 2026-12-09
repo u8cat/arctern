@@ -95,14 +95,16 @@ class GroupsTest {
     }
 
     @Test
-    fun aConnectionWithItsOwnPrice_isAWarning_andOneNotFollowingItsFlight_anError() {
+    fun aConnectionWithItsOwnPrice_isAnError_itsOwnBookingAWarning_andOneNotFollowingItsFlight_anError() {
         val lhr = Airport("LHR", "EGLL", "Heathrow", "London", "United Kingdom", 51.47, -0.45, "Europe/London")
         val fra = Airport("FRA", "EDDF", "Frankfurt", "Frankfurt", "Germany", 50.03, 8.56, "Europe/Berlin")
         val sin = Airport("SIN", "WSSS", "Changi", "Singapore", "Singapore", 1.36, 103.99, "Asia/Singapore")
         val ref = ReferenceData(listOf(lhr, fra, sin).associateBy { it.iata }, emptyMap(), emptyMap())
         val paid = Connections.check(listOf(first, second.copy(grouped = true, price = 500.0, priceCurrency = "EUR")), ref)
         assertEquals(listOf(Connections.Kind.TRIP_PAYMENT), paid["b"].orEmpty().map { it.kind })
-        assertEquals(Connections.Level.WARNING, Connections.marker(second, paid["b"]))
+        assertEquals(Connections.Level.ERROR, Connections.marker(second.copy(confirmed = true), paid["b"])) // can't be confirmed away
+        val booked = Connections.check(listOf(first, second.copy(grouped = true, bookingReference = "ABC123")), ref)
+        assertEquals(Connections.Level.WARNING, Connections.marker(second, booked["b"]))
         val broken = Connections.check(listOf(first, home.copy(grouped = true)), ref)
         // (It also gets the usual warning that FRA → SIN can't be covered on the ground in four days.)
         val gap = broken["c"].orEmpty().single { it.kind == Connections.Kind.TRIP_BREAK }
