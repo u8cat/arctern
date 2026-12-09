@@ -1,5 +1,6 @@
 package pl.u8cat.arctern
 
+import pl.u8cat.arctern.data.Enricher
 import pl.u8cat.arctern.data.Airport
 import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.FlightTimes
@@ -109,6 +110,9 @@ class StatisticsTest {
         assertEquals(0.08913, Emissions.factor(8000.0, "").co2, 0.0) // class unknown: average passenger
         assertNull(Emissions.of(short.copy(distance = 0.0)))
         assertEquals(2, Emissions.total(listOf(short, short.copy(id = "t"))).flights)
+        // Along a track, the distance already is the route flown: DESNZ's 8% uplift comes off.
+        val tracked = short.copy(distance = 1080.0, trackDistance = 1080.0)
+        assertEquals(73.44, Emissions.of(tracked)!!.co2, 1e-9)
     }
 
     @Test
@@ -127,8 +131,55 @@ class StatisticsTest {
         assertEquals("KEF", r.northernmost!!.airport.iata)
         assertEquals("AKL", r.southernmost!!.airport.iata)
         assertEquals("2", r.longestDistance!!.flight.id)
-        assertEquals("1", r.fastest!!.flight.id) // only flights with measured takeoff and landing
-        assertEquals(1000.0 / (165 / 60.0), r.fastest!!.value, 1e-9)
+        // Speeds estimated from accurate planned times count too: 26 h less both default taxi times (15 + 7 min).
+        // Without a track, the route is taken as 8% longer than the airports' straight line, as for CO₂.
+        assertEquals("2", r.fastest!!.flight.id)
+        assertEquals(18000.0 * 1.08 / (1538 / 60.0), r.fastest!!.value, 1e-9)
+        assertTrue(r.fastest!!.estimated)
+        assertEquals("1", r.slowest!!.flight.id) // measured takeoff to landing, but no track: still an estimate
+        assertEquals(1000.0 * 1.08 / (165 / 60.0), r.slowest!!.value, 1e-9)
+        assertTrue(r.slowest!!.estimated)
+        // With a track, its distance in the air, as measured.
+        val tracked = Records.of(listOf(a.copy(trackDistance = 1050.0, distance = 1050.0)), ref).fastest!!
+        assertEquals(1050.0 / (165 / 60.0), tracked.value, 1e-9)
+        assertFalse(tracked.estimated)
+    }
+
+    @Test
+    fun speed_takeoffAndLanding_thenGateTimes_thenAccuratePlannedTimes() {
+        fun kmh(minutes: Int) = 5555.0 / (minutes / 60.0)
+        // Planned 10:00–18:00, less the taxi times (LHR the default 15 min out, JFK 10 min in): 7 h 35 m.
+        assertEquals(TimeStats.Speed(kmh(455), estimated = true), TimeStats.speed(base, taxi))
+        // Planned times that are only estimates give no speed…
+        val guessed = base.copy(scheduledEstimated = true)
+        assertNull(TimeStats.speed(guessed, taxi))
+        // …but actual gate times do: 10:05 + 15 → 17:50 − 10.
+        val gates = guessed.copy(actualDepUtc = utc("2025-03-01T10:05:00Z"), actualArrUtc = utc("2025-03-01T17:50:00Z"))
+        assertEquals(TimeStats.Speed(kmh(440), estimated = true), TimeStats.speed(gates, taxi))
+        // Takeoff and landing win, measured.
+        val flown = gates.copy(takeoffUtc = utc("2025-03-01T10:30:00Z"), landingUtc = utc("2025-03-01T17:30:00Z"))
+        assertEquals(TimeStats.Speed(kmh(420), estimated = false), TimeStats.speed(flown, taxi))
+        // A takeoff alone: the arrival side falls back on its own (planned 18:00 − 10 min).
+        assertEquals(TimeStats.Speed(kmh(440), estimated = true), TimeStats.speed(base.copy(takeoffUtc = utc("2025-03-01T10:30:00Z")), taxi))
+        // A short hop whose taxi times outlast it: at least half the time gate to gate (20 min → 10 min).
+        val hop = flight("h", "LHR", "LGW", "2025-03-01T10:00:00Z", "2025-03-01T10:20:00Z", 100.0)
+        assertEquals(TimeStats.Speed(600.0, estimated = true), TimeStats.speed(hop, taxi))
+        assertNull(TimeStats.speed(base.copy(cancelled = true), taxi))
+        assertNull(TimeStats.speed(base.copy(divertedTo = "BOS"), taxi))
+        assertNull(TimeStats.speed(base.copy(distance = 0.0), taxi))
+    }
+
+    @Test
+    fun velocity_isTheDisplacementOverTheSameTimeInTheAir() {
+        // 7 h 35 m in the air, as for the speed; 5,000 km straight from airport to airport.
+        assertEquals(TimeStats.Speed(5000.0 / (455 / 60.0), estimated = true), TimeStats.speed(base, taxi, km = 5000.0))
+        val lhr = Airport("LHR", "EGLL", "Heathrow", "London", "United Kingdom", 51.47, -0.45)
+        val jfk = Airport("JFK", "KJFK", "John F. Kennedy", "New York", "United States", 40.64, -73.78)
+        val ref = ReferenceData(listOf(lhr, jfk).associateBy { it.iata }, emptyMap(), emptyMap())
+        val straight = Math.round(Enricher.geodesicKm(51.47, -0.45, 40.64, -73.78) * 1000) / 1000.0
+        // The displacement is the airports' straight line, whatever distance a track gave the flight.
+        assertEquals(straight, Enricher.displacementKm(base.copy(trackDistance = 5900.0, distance = 5900.0), ref)!!, 0.0)
+        assertNull(Enricher.displacementKm(base.copy(arrivalIata = "XXX"), ref))
     }
 
     @Test

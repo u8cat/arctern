@@ -35,6 +35,17 @@ class TrackAnalysisTest {
     }
 
     @Test
+    fun theDistance_isTheTracksLengthInTheAir() {
+        val track = flight()
+        val inAir = track.filter { it.time!! in t0 + 620_000L..t0 + 3_610_000L } // takeoff to landing
+        assertEquals(Tracks.lengthKm(inAir), Tracks.airLengthKm(track), 1e-9)
+        assertTrue(Tracks.lengthKm(track) - Tracks.airLengthKm(track) > 4.0) // the taxiing, about 5 km, left out
+        // Without times there is no telling: the whole length.
+        val untimed = track.map { it.copy(time = null) }
+        assertEquals(Tracks.lengthKm(untimed), Tracks.airLengthKm(untimed), 1e-9)
+    }
+
+    @Test
     fun timesAreEstimatedFromSpeedAndStanding() {
         val e = TrackAnalysis.analyze(flight())!!
         assertEquals(t0 + 240_000L, e.gateOut)   // last moment standing at the gate

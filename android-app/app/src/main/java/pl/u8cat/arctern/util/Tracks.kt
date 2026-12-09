@@ -50,6 +50,19 @@ object Tracks {
     fun lengthKm(points: List<Point>): Double =
         points.zipWithNext { a, b -> Enricher.geodesicKm(a.lat, a.lon, b.lat, b.lon) }.sum()
 
+    /**
+     * The track's length in the air: from takeoff to landing where its times show them ([TrackAnalysis.analyze]),
+     * from its start if it starts in the air and to its end if it ends in the air; without times, its whole length.
+     */
+    fun airLengthKm(points: List<Point>, estimate: TrackAnalysis.Estimate? = TrackAnalysis.analyze(points)): Double {
+        if (estimate == null) return lengthKm(points)
+        val off = estimate.takeoff
+        val on = estimate.landing
+        val inAir = points.filter { it.time != null }.sortedBy { it.time }
+            .filter { p -> (off == null || p.time!! >= off) && (on == null || p.time!! <= on) }
+        return lengthKm(inAir).takeIf { it > 0 } ?: lengthKm(points)
+    }
+
     /** The stored form: positions only. */
     fun encode(points: List<Point>): String =
         points.joinToString(";") { "%.6f,%.6f".format(Locale.US, it.lat, it.lon) }

@@ -1,5 +1,6 @@
 package pl.u8cat.arctern.util
 
+import pl.u8cat.arctern.data.TaxiTimes
 import pl.u8cat.arctern.data.Airport
 import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.FlightTimes
@@ -12,7 +13,7 @@ import kotlin.math.abs
  */
 object Records {
     /** A flight's record value: km, minutes, km/h or hours of time difference. */
-    data class FlightRecord(val flight: Flight, val value: Double)
+    data class FlightRecord(val flight: Flight, val value: Double, val estimated: Boolean = false)
 
     /** An airport record, with the first flight that used it. */
     data class AirportRecord(val airport: Airport, val flight: Flight)
@@ -44,11 +45,14 @@ object Records {
     fun of(flights: List<Flight>, ref: ReferenceData?): All {
         val withDistance = flights.filter { it.distance > 0 }
         val withTime = flights.filter { it.durationMinutes > 0 }
-        // Average speed only from measured takeoff and landing (an estimate would say little about the flight).
+        // Average speed in the air: over the time from takeoff to landing, else estimated from the actual or (unless they
+        // are only estimates) planned times, as on each flight's details. Along a track, the distance flown; without
+        // one, the displacement with DESNZ's 8% for the longer route, as for CO₂ — an estimate either way.
+        val taxi = ref?.taxiTimes ?: TaxiTimes()
         val speeds = flights.mapNotNull { f ->
-            val off = f.takeoffUtc ?: return@mapNotNull null
-            val on = f.landingUtc ?: return@mapNotNull null
-            if (on <= off || f.distance <= 0) null else FlightRecord(f, f.distance / ((on - off) / 3_600_000.0))
+            val tracked = f.trackDistance != null
+            val km = if (tracked) f.distance else f.distance * Emissions.UPLIFT
+            TimeStats.speed(f, taxi, km)?.let { FlightRecord(f, it.kmh, it.estimated || !tracked) }
         }
         val zones = flights.mapNotNull { f -> timeZonesCrossed(f)?.takeIf { it > 0 }?.let { FlightRecord(f, it) } }
         var north: AirportRecord? = null

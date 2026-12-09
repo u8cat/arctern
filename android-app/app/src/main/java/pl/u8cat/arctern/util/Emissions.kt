@@ -8,7 +8,8 @@ import java.util.Locale
  * (Department for Energy Security and Net Zero, "Greenhouse gas reporting: conversion factors 2026", Business
  * travel- air; kg per passenger-km). Contains public sector information licensed under the Open Government Licence
  * v3.0. The factors already include DESNZ's 8% uplift for routes longer than the great circle, so they apply to the
- * airport-to-airport distance.
+ * airport-to-airport distance. A distance measured along a track (in the air) already is the route flown: for it the
+ * uplift comes off ([UPLIFT]).
  *
  * DESNZ sorts flights by country (UK domestic, Europe, rest of the world). Arctern sorts them by distance instead, so
  * the factors work anywhere: under [DOMESTIC_KM] the domestic factor, under [SHORT_HAUL_KM] (DESNZ's earlier
@@ -21,6 +22,9 @@ import java.util.Locale
  */
 object Emissions {
     const val DOMESTIC_KM = 500.0
+
+    /** DESNZ's allowance for routes longer than the great circle, already in its factors. */
+    const val UPLIFT = 1.08
 
     /**
      * The 100-year global warming potentials DESNZ gives methane and N2O as CO2 equivalents with (IPCC AR5; 2026
@@ -90,7 +94,8 @@ object Emissions {
     fun of(f: Flight): Amount? {
         if (f.cancelled || f.distance <= 0) return null
         val k = factor(f.distance, f.cabinClass)
-        return Amount(k.co2 * f.distance, k.ch4 * f.distance, k.n2o * f.distance, k.withNonCo2 * f.distance, 1)
+        val km = if (f.trackDistance != null) f.distance / UPLIFT else f.distance // a track's distance is the route flown
+        return Amount(k.co2 * km, k.ch4 * km, k.n2o * km, k.withNonCo2 * km, 1)
     }
 
     fun total(flights: List<Flight>): Amount = flights.mapNotNull(::of).fold(NONE, Amount::plus)

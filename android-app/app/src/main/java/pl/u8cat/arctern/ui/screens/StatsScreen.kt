@@ -326,8 +326,8 @@ private fun RecordsPanel(r: Records.All, onFlightClick: (Flight) -> Unit) {
             r.shortestDistance?.let { InfoRow("Shortest flight", Format.distance(it.value), flightLabel(it.flight), click(it.flight)) }
             r.longestTime?.let { InfoRow("Longest in time", Format.duration(it.value.toInt()), flightLabel(it.flight), click(it.flight)) }
             r.shortestTime?.let { InfoRow("Shortest in time", Format.duration(it.value.toInt()), flightLabel(it.flight), click(it.flight)) }
-            r.fastest?.let { InfoRow("Fastest", Format.speed(it.value), flightLabel(it.flight), click(it.flight)) }
-            r.slowest?.let { InfoRow("Slowest", Format.speed(it.value), flightLabel(it.flight), click(it.flight)) }
+            r.fastest?.let { InfoRow("Fastest", (if (it.estimated) "~" else "") + Format.speed(it.value), flightLabel(it.flight), click(it.flight)) }
+            r.slowest?.let { InfoRow("Slowest", (if (it.estimated) "~" else "") + Format.speed(it.value), flightLabel(it.flight), click(it.flight)) }
             r.northernmost?.let { a ->
                 InfoRow("Northernmost airport", "${Format.code(a.airport.iata, a.airport.icao)} · ${latitude(a.airport.lat)}", a.airport.city.ifEmpty { a.airport.name }, click(a.flight))
             }
@@ -421,6 +421,7 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
         FlightDetailScreen(
             flight = f,
             taxi = ref?.taxiTimes,
+            ref = ref,
             issues = issues[f.id].orEmpty(),
             milestones = milestones.filter { it.flight.id == f.id }.map { it.text },
             onBack = { flightDetail = null },

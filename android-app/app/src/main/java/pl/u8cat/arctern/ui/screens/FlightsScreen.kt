@@ -339,7 +339,7 @@ fun FlightsScreen(
                         if (r.points == 0) {
                             Text("The file has no GPX or KML track points.")
                         } else {
-                            Text("${r.points} points. The track's length is now the flight's distance.")
+                            Text("${r.points} points. Its length in the air is now the flight's distance.")
                             if (r.filled.isNotEmpty()) {
                                 Text("Filled in from the track", style = MaterialTheme.typography.labelLarge)
                                 r.filled.forEach { (label, value) -> Text("$label: $value", style = MaterialTheme.typography.bodySmall) }
@@ -364,6 +364,7 @@ fun FlightsScreen(
             trip = trips.firstOrNull { trip -> trip.any { it.id == flight.id } } ?: listOf(flight),
             now = now,
             taxi = ref?.taxiTimes,
+            ref = ref,
             issues = issues[flight.id].orEmpty(),
             milestones = milestones.filter { it.flight.id == flight.id }.map { it.text },
             trackPreview = trackPreview,

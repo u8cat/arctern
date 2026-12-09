@@ -112,6 +112,18 @@ object Enricher {
     }
 
     /** The geodesic distance between two airports in km, rounded to the metre; null without both positions. */
+    /**
+     * A flight's displacement: the straight (geodesic) line between its airports as they were on its date, in km; null
+     * without both positions. Its distance ([Flight.distance]) follows an attached track instead.
+     */
+    fun displacementKm(f: Flight, ref: ReferenceData): Double? {
+        fun on(iata: String, icao: String): Airport? {
+            val code = iata.ifEmpty { icao }
+            return if (code.isEmpty()) null else ref.airportOn(code, f.flightDate) ?: ref.airport(code)
+        }
+        return airportDistanceKm(on(f.departureIata, f.departureIcao), on(f.arrivalIata, f.arrivalIcao))
+    }
+
     fun airportDistanceKm(dep: Airport?, arr: Airport?): Double? {
         if (dep == null || arr == null) return null
         if ((dep.lat == 0.0 && dep.lon == 0.0) || (arr.lat == 0.0 && arr.lon == 0.0)) return null // unknown position

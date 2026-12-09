@@ -74,6 +74,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import pl.u8cat.arctern.data.Enricher
+import pl.u8cat.arctern.data.ReferenceData
 import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.FlightTimes
 import pl.u8cat.arctern.data.TrackPreview
@@ -81,6 +83,7 @@ import pl.u8cat.arctern.data.TaxiTimes
 import pl.u8cat.arctern.ui.PanelCard
 import pl.u8cat.arctern.ui.ScreenTopBar
 import pl.u8cat.arctern.ui.statusColors
+import pl.u8cat.arctern.util.TimeStats
 import pl.u8cat.arctern.util.CardSettings
 import pl.u8cat.arctern.util.AirlineIcons
 import pl.u8cat.arctern.util.Codeshare
@@ -108,6 +111,7 @@ internal fun FlightDetailScreen(
     trip: List<Flight> = listOf(flight),
     now: Long = System.currentTimeMillis(),
     taxi: TaxiTimes? = null,
+    ref: ReferenceData? = null, // for the displacement between the airports
     onEdit: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
     onOpenFlight: ((Flight) -> Unit)? = null,
@@ -169,7 +173,10 @@ internal fun FlightDetailScreen(
             TimelineCard(flight, now, taxi)
             TripLink(flight, trip, onOpenFlight)
             Tiles(flight, trip)
-            NumbersCard(flight, milestones)
+            val displacement = remember(flight, ref) {
+                ref?.let { Enricher.displacementKm(flight, it) } ?: flight.distance.takeIf { flight.trackDistance == null && it > 0 }
+            }
+            NumbersCard(flight, milestones, taxi, displacement)
             if (onAttachTrack != null) TrackCard(flight, trackPreview, onAttachTrack, onRemoveTrack)
             if (flight.notes.isNotBlank()) {
                 PanelCard {
@@ -542,13 +549,22 @@ private fun TileCard(tile: Tile, modifier: Modifier) {
 
 // ----------------------------------------------------------------------------------------------------------- numbers
 
-/** Distance, gate to gate, in the air and this seat's CO₂, two by two, and the flight's milestones. */
+/**
+ * The flight in numbers, two by two: with a track, its distance and average speed along it in the air beside the
+ * displacement and average velocity (straight from airport to airport); without, only those. Then gate to gate, in the
+ * air, this seat's CO₂ and the flight's milestones.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun NumbersCard(f: Flight, milestones: List<String>) {
+private fun NumbersCard(f: Flight, milestones: List<String>, taxi: TaxiTimes?, displacement: Double?) {
     val colors = MaterialTheme.colorScheme
+    val tracked = f.trackDistance != null && f.distance > 0
+    fun speed(km: Double) = TimeStats.speed(f, taxi ?: TaxiTimes(), km)?.let { (if (it.estimated) "~" else "") + Format.speed(it.kmh) }
     val numbers = buildList {
-        if (f.distance > 0) add(Format.distance(f.distance) to "Distance")
+        if (tracked) add(Format.distance(f.distance) to "Distance")
+        displacement?.let { add(Format.distance(it) to "Displacement") }
+        if (tracked) speed(f.distance)?.let { add(it to "Average speed") }
+        displacement?.let { d -> speed(d)?.let { add(it to "Average velocity") } }
         FlightTimes.minutesBetween(f)?.takeIf { it > 0 }?.let {
             add((if (FlightTimes.durationEstimated(f)) "~" else "") + Format.duration(it) to "Gate to gate")
         }
@@ -569,6 +585,14 @@ private fun NumbersCard(f: Flight, milestones: List<String>) {
                 }
                 if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
+        }
+        if (tracked && displacement != null) {
+            Text(
+                "Distance and speed follow the track, in the air; displacement and velocity are the straight line between the airports.",
+                modifier = Modifier.padding(bottom = 10.dp),
+                style = TextStyle(fontSize = 12.sp),
+                color = colors.onSurfaceVariant,
+            )
         }
         if (milestones.isNotEmpty()) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -623,7 +647,7 @@ private fun TrackCard(f: Flight, preview: TrackPreview?, onAttach: () -> Unit, o
                 } else {
                     Spacer(Modifier.weight(1f))
                 }
-                f.trackDistance?.let { Text("Recorded ${Format.distance(it)}", style = TextStyle(fontSize = 12.sp), color = colors.onSurfaceVariant) }
+                f.trackDistance?.let { Text("${Format.distance(it)} in the air", style = TextStyle(fontSize = 12.sp), color = colors.onSurfaceVariant) }
             }
         }
         Spacer(Modifier.height(8.dp))

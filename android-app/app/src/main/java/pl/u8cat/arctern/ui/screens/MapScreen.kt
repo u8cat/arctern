@@ -238,7 +238,7 @@ fun MapScreen(vm: ArcternViewModel = viewModel()) {
                 }
             }
         }
-        detail?.let { FlightDetailScreen(flight = it, taxi = ref?.taxiTimes, issues = issues[it.id].orEmpty(), onBack = { detailId = null }) }
+        detail?.let { FlightDetailScreen(flight = it, taxi = ref?.taxiTimes, ref = ref, issues = issues[it.id].orEmpty(), onBack = { detailId = null }) }
     }
 }
 

@@ -87,6 +87,33 @@ object TimeStats {
         return AirTime(max(minutes(end - start), gateToGate / 2), estimated = true)
     }
 
+    /** A flight's average speed in the air, [estimated] unless both takeoff and landing are known. */
+    data class Speed(val kmh: Double, val estimated: Boolean)
+
+    /**
+     * Average speed in the air: [km] (the flight's distance, else e.g. its displacement for a velocity) over the time
+     * from takeoff to landing. Where one of them is
+     * missing, the actual gate time with the airport's typical taxi time stands in for it, else the planned time — but
+     * not planned times that are only estimates ([Flight.scheduledEstimated]). As for [airTime], an estimated time in
+     * the air is at least half the time gate to gate. Null for a cancelled or diverted flight, or without such times.
+     */
+    fun speed(f: Flight, taxi: TaxiTimes, km: Double = f.distance): Speed? {
+        if (km <= 0 || f.cancelled || f.divertedTo.isNotEmpty()) return null
+        val planned = !f.scheduledEstimated
+        val outMs = taxi.outMinutes(depCode(f)) * MINUTE
+        val inMs = taxi.inMinutes(arrCode(f)) * MINUTE
+        val gateOut = f.actualDepUtc ?: f.depUtc?.takeIf { planned }
+        val gateIn = f.actualArrUtc ?: f.arrUtc?.takeIf { planned }
+        val start = f.takeoffUtc ?: gateOut?.plus(outMs) ?: return null
+        val end = f.landingUtc ?: gateIn?.minus(inMs) ?: return null
+        val estimated = f.takeoffUtc == null || f.landingUtc == null
+        val gateToGate = (end - start) + (if (f.takeoffUtc == null) outMs else 0) + (if (f.landingUtc == null) inMs else 0)
+        if (gateToGate <= 0) return null
+        val inAir = if (estimated) max(end - start, gateToGate / 2) else end - start
+        if (inAir <= 0) return null
+        return Speed(km / (inAir / 3_600_000.0), estimated)
+    }
+
     class AirTotal(val minutes: Long, val flights: Int, val estimatedFlights: Int, val withoutTime: Int) {
         val days: Double get() = minutes / 1440.0
     }

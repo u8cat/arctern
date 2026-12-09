@@ -1,9 +1,11 @@
 package pl.u8cat.arctern.ui
 
 import android.app.Application
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.compose.runtime.snapshotFlow
+import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import pl.u8cat.arctern.data.EditHistory
@@ -73,6 +75,13 @@ data class RestoreProgress(
 /** Puts back what a change replaced: the Undo of a deleted flight, a merge or a split. */
 typealias Undo = suspend () -> Unit
 
+/** One-time updates of the stored data, done once each: which are done. */
+private const val DATA_UPDATES = "data-updates"
+private const val TRACKS_IN_THE_AIR = "tracksInTheAir"
+
+/** Each tab has a view model: one of them at a time measures the tracks. */
+private val measuringTracks = java.util.concurrent.atomic.AtomicBoolean(false)
+
 class ArcternViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repo = FlightRepository.get(application)
@@ -113,6 +122,28 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
             _refData.value = ref
             resolvePendingTimes(ref)
             repo.prepareTrackPreviews()
+            measureTracksInTheAir(ref)
+        }
+    }
+
+    /**
+     * Once: a track's distance is its length in the air since app 0.1.2, no longer its whole length with the taxiing.
+     * Tracks attached before are measured again from their files (one without a file keeps its distance).
+     */
+    private suspend fun measureTracksInTheAir(ref: ReferenceData) {
+        val prefs = getApplication<Application>().getSharedPreferences(DATA_UPDATES, Context.MODE_PRIVATE)
+        if (prefs.getBoolean(TRACKS_IN_THE_AIR, false) || !measuringTracks.compareAndSet(false, true)) return
+        try {
+            for (info in repo.trackList()) {
+                val text = repo.trackFile(info.flightId) ?: continue
+                val km = withContext(Dispatchers.Default) { Tracks.airLengthKm(Tracks.parse(text)) }
+                val air = Math.round(km * 1000) / 1000.0
+                val flight = repo.getAll().find { it.id == info.flightId } ?: continue
+                if (km > 0 && flight.trackDistance != air) repo.update(Enricher.enrich(flight.copy(trackDistance = air), ref))
+            }
+            prefs.edit { putBoolean(TRACKS_IN_THE_AIR, true) }
+        } finally {
+            measuringTracks.set(false)
         }
     }
 
@@ -197,13 +228,14 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         if (points.size < 2) return@async TrackResult(0)
         val stored = repo.getAll().find { it.id == flightId } ?: return@async TrackResult(0)
         val ref = ensureRef()
-        val km = withContext(Dispatchers.Default) { Tracks.lengthKm(points) }
+        val estimate = withContext(Dispatchers.Default) { TrackAnalysis.analyze(points) }
+        // The flight's distance: the track's length in the air, without the taxiing.
+        val km = withContext(Dispatchers.Default) { Tracks.airLengthKm(points, estimate) }
         var f = stored.copy(trackDistance = Math.round(km * 1000) / 1000.0)
         var proposed = f // f plus the track's values where they differ from the user's
         val notes = mutableListOf<String>()
         val filledKinds = mutableListOf<Pair<String, FlightTimes.Kind>>()
         val filledText = mutableListOf<Pair<String, String>>()
-        val estimate = withContext(Dispatchers.Default) { TrackAnalysis.analyze(points) }
         if (estimate == null) {
             notes += "The track has no times, so only its distance is used."
         } else {
@@ -613,10 +645,10 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         if (points.size < 2) return false
         repo.putTrack(FlightTrack(flightId, name, Tracks.encode(points)), text, TrackPreview.of(points))
         val flight = repo.getAll().find { it.id == flightId } ?: return true
-        if (flight.trackDistance == null) {
-            val km = withContext(Dispatchers.Default) { Tracks.lengthKm(points) }
-            repo.update(Enricher.enrich(flight.copy(trackDistance = Math.round(km * 1000) / 1000.0), ref))
-        }
+        // Worked out from the file: a backup from before 0.1.2 holds the whole length, with the taxiing.
+        val km = withContext(Dispatchers.Default) { Tracks.airLengthKm(points) }
+        val air = Math.round(km * 1000) / 1000.0
+        if (flight.trackDistance != air) repo.update(Enricher.enrich(flight.copy(trackDistance = air), ref))
         return true
     }
 
