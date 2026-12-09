@@ -4,6 +4,7 @@ import pl.u8cat.arctern.data.Enricher
 import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.FlightTimes
 import pl.u8cat.arctern.data.ReferenceData
+import pl.u8cat.arctern.data.TaxiTimes
 import kotlin.math.roundToInt
 
 /**
@@ -16,8 +17,14 @@ import kotlin.math.roundToInt
  *   or more. Warnings can be silenced per flight (Flight.confirmed); errors can't. Problems found only through
  *   estimated scheduled times (Flight.scheduledEstimated) are warnings, not errors;
  * - connected flights (Flight.grouped, see [Groups]): an error when the flight before doesn't land where the connected
- *   one leaves (or there is none); a warning when a connected flight has its own price or booking reference, which
- *   belong to the trip's first flight.
+ *   one leaves (or there is none), or when a connected flight has its own price; a warning when it has its own booking
+ *   reference. Both belong to the trip's first flight;
+ * - each flight on its own ([flightIssues]): an error when its times are out of order (gate out, takeoff, landing, gate
+ *   in; planned departure and arrival, a warning when they are estimates); warnings for a taxi over [MAX_TAXI_OUT_MINUTES]
+ *   or [MAX_TAXI_IN_MINUTES], leaving [EARLY_MINUTES] early or [LATE_MINUTES] late, taking over [LONG_FLIGHT_MINUTES] or,
+ *   over [SLOW_MIN_KM], averaging below [SLOW_KMH] in the air, a cancelled flight with actual times, a track or a diversion, a diversion to its own
+ *   destination, departure and arrival at one airport, a purchase after the flight date, and an A seat that isn't a
+ *   window seat.
  */
 object Connections {
     const val IMPOSSIBLE_KMH = 200.0
@@ -26,9 +33,20 @@ object Connections {
     const val MIN_CONNECTION_MINUTES = 30
     const val FLIGHT_ERROR_KMH = 2000.0
     const val FLIGHT_WARNING_KMH = 1000.0
+    const val MAX_TAXI_OUT_MINUTES = 180
+    const val MAX_TAXI_IN_MINUTES = 120
+    const val EARLY_MINUTES = 120
+    const val LATE_MINUTES = 24 * 60
+    const val LONG_FLIGHT_MINUTES = 20 * 60
+    const val SLOW_KMH = 200.0
+    const val SLOW_MIN_KM = 300.0
 
     enum class Level { ERROR, WARNING }
-    enum class Kind { FLIGHT_SPEED, OVERLAP, TOO_FAST, TOO_SHORT, TRIP_PAYMENT, TRIP_BREAK }
+    enum class Kind {
+        FLIGHT_SPEED, OVERLAP, TOO_FAST, TOO_SHORT, TRIP_PAYMENT, TRIP_BREAK,
+        TIME_ORDER, TAXI, OFF_SCHEDULE, FLIGHT_LONG, FLIGHT_SLOW,
+        CANCELLED_FLOWN, CANCELLED_DIVERTED, DIVERTED_HOME, SAME_AIRPORT, PURCHASE_AFTER, SEAT_TYPE,
+    }
 
     /**
      * One problem. For a connection, [other] is the flight before or after it, [from] is where the earlier flight
@@ -62,7 +80,12 @@ object Connections {
     fun check(flights: List<Flight>, ref: ReferenceData): Map<String, List<Issue>> {
         val timed = flights.filter { !it.cancelled && dep(it) != null && arr(it) != null }.sortedBy { dep(it) }
         val out = mutableMapOf<String, MutableList<Issue>>()
-        for (f in timed) flightSpeedIssue(f)?.let { out.getOrPut(f.id) { mutableListOf() } += it }
+        for (f in flights) flightIssues(f).takeIf { it.isNotEmpty() }?.let { out.getOrPut(f.id) { mutableListOf() } += it }
+        for (f in timed) {
+            // Times out of order already say why a flight would arrive before it leaves.
+            if (out[f.id].orEmpty().any { it.kind == Kind.TIME_ORDER }) continue
+            (flightSpeedIssue(f) ?: slowIssue(f, ref.taxiTimes))?.let { out.getOrPut(f.id) { mutableListOf() } += it }
+        }
         groupIssues(flights, out)
         var last: Flight? = null // the flight seen so far that lands last
         for (f in timed) {
@@ -102,6 +125,78 @@ object Connections {
         }
     }
 
+    /**
+     * One flight's own problems, whatever the rest of the logbook. A [Kind.TIME_ORDER] issue has the two times' names
+     * in [Issue.from] (the earlier one) and [Issue.to], and how much earlier the later one is in [Issue.gapMinutes];
+     * [Kind.TAXI] has "out" or "in" and the minutes; [Kind.OFF_SCHEDULE] the minutes late (early: negative).
+     */
+    fun flightIssues(f: Flight): List<Issue> {
+        val out = mutableListOf<Issue>()
+        fun add(level: Level, kind: Kind, from: String = "", to: String = "", minutes: Long = 0, km: Double = 0.0) {
+            out += Issue(level, kind, null, false, from, to, minutes, km, 0)
+        }
+        val depCode = Format.code(f.departureIata, f.departureIcao)
+        val arrCode = Format.code(f.arrivalIata, f.arrivalIcao)
+        if (f.cancelled) {
+            val actual = listOf(f.actualDepUtc, f.takeoffUtc, f.landingUtc, f.actualArrUtc, f.actualDepLocal,
+                f.takeoffLocal, f.landingLocal, f.actualArrLocal).any { it != null }
+            if (actual || f.trackDistance != null) add(Level.WARNING, Kind.CANCELLED_FLOWN)
+            if (f.divertedTo.isNotBlank()) add(Level.WARNING, Kind.CANCELLED_DIVERTED)
+        } else {
+            // Gate out, takeoff, landing, gate in: each after the one before. Takeoff and landing can't be at the same
+            // minute; a gate time may round to the runway's.
+            val actual = listOf("gate out" to f.actualDepUtc, "takeoff" to f.takeoffUtc, "landing" to f.landingUtc, "gate in" to f.actualArrUtc)
+                .mapNotNull { (name, t) -> t?.let { name to it } }
+            for ((a, b) in actual.zipWithNext()) {
+                val strict = a.first == "takeoff" && b.first == "landing"
+                if (b.second < a.second || (strict && b.second == a.second)) {
+                    add(Level.ERROR, Kind.TIME_ORDER, a.first, b.first, (a.second - b.second) / 60_000)
+                }
+            }
+            val plannedDep = f.depUtc
+            val plannedArr = f.arrUtc
+            if (plannedDep != null && plannedArr != null && plannedArr <= plannedDep) {
+                add(if (f.scheduledEstimated) Level.WARNING else Level.ERROR, Kind.TIME_ORDER, "planned departure", "planned arrival",
+                    (plannedDep - plannedArr) / 60_000)
+            }
+            val gateOut = f.actualDepUtc
+            val takeoff = f.takeoffUtc
+            val landing = f.landingUtc
+            val gateIn = f.actualArrUtc
+            if (gateOut != null && takeoff != null && (takeoff - gateOut) / 60_000 > MAX_TAXI_OUT_MINUTES) {
+                add(Level.WARNING, Kind.TAXI, "out", minutes = (takeoff - gateOut) / 60_000)
+            }
+            if (landing != null && gateIn != null && (gateIn - landing) / 60_000 > MAX_TAXI_IN_MINUTES) {
+                add(Level.WARNING, Kind.TAXI, "in", minutes = (gateIn - landing) / 60_000)
+            }
+            val left = gateOut ?: takeoff
+            if (plannedDep != null && left != null && !f.scheduledEstimated) {
+                val late = (left - plannedDep) / 60_000
+                if (late > LATE_MINUTES || late < -EARLY_MINUTES) add(Level.WARNING, Kind.OFF_SCHEDULE, minutes = late)
+            }
+            val start = dep(f)
+            val end = arr(f)
+            if (start != null && end != null && end > start) {
+                val minutes = (end - start) / 60_000
+                if (minutes > LONG_FLIGHT_MINUTES) add(Level.WARNING, Kind.FLIGHT_LONG, minutes = minutes)
+            }
+            val diverted = f.divertedTo.trim().uppercase(java.util.Locale.ROOT)
+            if (diverted.isNotEmpty() && (diverted == f.arrivalIata.uppercase(java.util.Locale.ROOT) || diverted == f.arrivalIcao.uppercase(java.util.Locale.ROOT))) {
+                add(Level.WARNING, Kind.DIVERTED_HOME, to = arrCode)
+            }
+            if (diverted.isEmpty() && depCode.isNotEmpty() && FlightMerge.sameAirport(f.departureIata, f.departureIcao, f.arrivalIata, f.arrivalIcao)) {
+                add(Level.WARNING, Kind.SAME_AIRPORT, from = depCode)
+            }
+        }
+        val bought = f.purchaseDate
+        if (bought != null && bought > f.flightDate) add(Level.WARNING, Kind.PURCHASE_AFTER)
+        val seat = f.seatNumber.trim().uppercase(java.util.Locale.ROOT)
+        if (Regex("""\d+A""").matches(seat) && (f.seatType == "Middle" || f.seatType == "Aisle")) {
+            add(Level.WARNING, Kind.SEAT_TYPE, from = seat, to = f.seatType.lowercase(java.util.Locale.ROOT))
+        }
+        return out
+    }
+
     private fun dep(f: Flight) = FlightTimes.effectiveDeparture(f)
     private fun arr(f: Flight) = FlightTimes.effectiveArrival(f)
 
@@ -121,6 +216,20 @@ object Connections {
         val from = Format.code(f.departureIata, f.departureIcao)
         val to = Format.code(f.arrivalIata, f.arrivalIcao)
         return Issue(level, Kind.FLIGHT_SPEED, null, false, from, to, minutes, f.distance, 0)
+    }
+
+    /**
+     * Too slow: a flight of at least [SLOW_MIN_KM] averaging below [SLOW_KMH] in the air (takeoff to landing, else the
+     * gate or planned times less the taxi times; see [TimeStats.speed]). [Issue.gapMinutes] is the time in the air.
+     */
+    private fun slowIssue(f: Flight, taxi: TaxiTimes): Issue? {
+        if (f.distance < SLOW_MIN_KM) return null
+        val speed = TimeStats.speed(f, taxi) ?: return null
+        if (speed.kmh >= SLOW_KMH) return null
+        val minutes = (f.distance / speed.kmh * 60).roundToInt().toLong()
+        val from = Format.code(f.departureIata, f.departureIcao)
+        val to = Format.code(f.arrivalIata, f.arrivalIcao)
+        return Issue(Level.WARNING, Kind.FLIGHT_SLOW, null, false, from, to, minutes, f.distance, 0)
     }
 
     private fun pairIssue(first: Flight, next: Flight, ref: ReferenceData): Found? {

@@ -650,6 +650,22 @@ internal fun issueText(i: Connections.Issue): String {
             else "Only $gap to get from ${i.from} to ${i.to} (${Format.distance(i.distanceKm)}, $other); with check-in it takes about ${Format.duration(i.neededMinutes)}."
         Connections.Kind.TRIP_PAYMENT ->
             "A connection flight with its own price or booking reference: these belong to the trip's first flight."
+        Connections.Kind.TIME_ORDER -> {
+            val later = i.to.replaceFirstChar { it.uppercase() }
+            if (i.gapMinutes > 0) "$later is ${Format.duration(i.gapMinutes.toInt())} before ${i.from}." else "$later is no later than ${i.from}."
+        }
+        Connections.Kind.TAXI -> "Taxiing ${i.from} takes ${Format.duration(i.gapMinutes.toInt())}: check the gate and runway times."
+        Connections.Kind.OFF_SCHEDULE ->
+            if (i.gapMinutes < 0) "Left ${Format.duration(-i.gapMinutes.toInt())} before its planned departure: check the times."
+            else "Left ${Format.duration(i.gapMinutes.toInt())} after its planned departure: check the dates."
+        Connections.Kind.FLIGHT_LONG -> "Takes ${Format.duration(i.gapMinutes.toInt())} gate to gate: check its dates and times."
+        Connections.Kind.FLIGHT_SLOW -> "Averages ${Format.speed(i.kmh)} in the air over ${Format.distance(i.distanceKm)}: check its times."
+        Connections.Kind.CANCELLED_FLOWN -> "Marked cancelled, but has actual times or a track."
+        Connections.Kind.CANCELLED_DIVERTED -> "Marked both cancelled and diverted."
+        Connections.Kind.DIVERTED_HOME -> "Diverted to its own destination, ${i.to}."
+        Connections.Kind.SAME_AIRPORT -> "Leaves from and lands at the same airport, ${i.from}."
+        Connections.Kind.PURCHASE_AFTER -> "Bought after its flight date."
+        Connections.Kind.SEAT_TYPE -> "Seat ${i.from} is a window seat on almost every aircraft, not ${if (i.to == "aisle") "an" else "a"} ${i.to} seat."
         Connections.Kind.TRIP_BREAK ->
             if (i.other == null) "Marked as a connection flight, but there is no flight before it."
             else "Marked as a connection flight, but the flight before it (${flightLabel(i.other)}) lands at ${i.from}, not ${i.to}."

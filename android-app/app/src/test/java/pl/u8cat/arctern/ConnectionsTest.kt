@@ -104,4 +104,71 @@ class ConnectionsTest {
         val timed = flight("t", "ORD", "EWR", "1970-01-01T09:00:00Z", "1970-01-01T13:00:00Z")
         assertTrue(Connections.check(listOf(waiting, timed), ref).isEmpty())
     }
+
+    private fun kinds(f: Flight) = Connections.flightIssues(f).map { it.level to it.kind }
+
+    @Test
+    fun timesOutOfOrder_areErrors() {
+        val f = flight("t", "ORD", "EWR", "2025-01-01T10:00:00Z", "2025-01-01T12:00:00Z", 1100.0)
+        assertEquals(emptyList<Any>(), kinds(f))
+        val gateInFirst = f.copy(takeoffUtc = utc("2025-01-01T10:20:00Z"), landingUtc = utc("2025-01-01T11:50:00Z"),
+            actualArrUtc = utc("2025-01-01T11:40:00Z"))
+        val issue = Connections.flightIssues(gateInFirst).single()
+        assertEquals(Level.ERROR to Kind.TIME_ORDER, issue.level to issue.kind)
+        assertEquals(listOf("landing", "gate in", 10L), listOf(issue.from, issue.to, issue.gapMinutes))
+        // Takeoff and landing can't share a minute; a gate time may round to the runway's.
+        val sameMinute = utc("2025-01-01T10:20:00Z")
+        assertEquals(listOf(Level.ERROR to Kind.TIME_ORDER), kinds(f.copy(takeoffUtc = sameMinute, landingUtc = sameMinute)))
+        assertEquals(emptyList<Any>(), kinds(f.copy(actualDepUtc = sameMinute, takeoffUtc = sameMinute)))
+        // Planned times the wrong way round: an error, a warning when they are estimates…
+        val swapped = f.copy(arrUtc = utc("2025-01-01T09:00:00Z"))
+        assertEquals(listOf(Level.ERROR to Kind.TIME_ORDER), kinds(swapped))
+        assertEquals(listOf(Level.WARNING to Kind.TIME_ORDER), kinds(swapped.copy(scheduledEstimated = true)))
+        // …and not also a flight that "arrives before it leaves".
+        assertEquals(listOf(Kind.TIME_ORDER), Connections.check(listOf(swapped), ref)["t"].orEmpty().map { it.kind })
+    }
+
+    @Test
+    fun longTaxis_timesFarFromTheSchedule_andOddDurations_areWarnings() {
+        val f = flight("w", "ORD", "EWR", "2025-01-01T10:00:00Z", "2025-01-01T12:00:00Z", 1100.0)
+        val taxi = f.copy(actualDepUtc = utc("2025-01-01T10:00:00Z"), takeoffUtc = utc("2025-01-01T13:30:00Z"))
+        assertEquals(listOf(Level.WARNING to Kind.TAXI), kinds(taxi))
+        assertEquals("out", Connections.flightIssues(taxi).single().from)
+        assertEquals(listOf(Level.WARNING to Kind.OFF_SCHEDULE), kinds(f.copy(actualDepUtc = utc("2025-01-02T11:00:00Z")))) // a day late
+        assertEquals(listOf(Level.WARNING to Kind.OFF_SCHEDULE), kinds(f.copy(actualDepUtc = utc("2025-01-01T07:30:00Z")))) // 2.5 h early
+        assertEquals(emptyList<Any>(), kinds(f.copy(actualDepUtc = utc("2025-01-01T20:00:00Z"), scheduledEstimated = true)))
+        val long = flight("l", "ORD", "EWR", "2025-01-01T10:00:00Z", "2025-01-02T07:00:00Z", 12000.0)
+        assertEquals(listOf(Level.WARNING to Kind.FLIGHT_LONG), kinds(long))
+    }
+
+    @Test
+    fun aFlightTooSlowInTheAir_isAWarning() {
+        // 300 km in 4 h gate to gate: 3 h 38 m in the air less the default taxi times, about 82 km/h.
+        val slow = flight("s", "ORD", "EWR", "2025-01-01T10:00:00Z", "2025-01-01T14:00:00Z", 300.0)
+        val issue = Connections.check(listOf(slow), ref)["s"].orEmpty().single()
+        assertEquals(Level.WARNING to Kind.FLIGHT_SLOW, issue.level to issue.kind)
+        assertEquals(218L, issue.gapMinutes)
+        // Measured from takeoff to landing: 300 km in 1 h is fine, however long the taxiing.
+        val flown = slow.copy(takeoffUtc = utc("2025-01-01T12:00:00Z"), landingUtc = utc("2025-01-01T13:00:00Z"))
+        assertTrue(Connections.check(listOf(flown), ref)["s"].orEmpty().none { it.kind == Kind.FLIGHT_SLOW })
+        // A short hop may well average little: not checked.
+        val hop = flight("h", "ORD", "EWR", "2025-01-01T10:00:00Z", "2025-01-01T11:30:00Z", 80.0)
+        assertNull(Connections.check(listOf(hop), ref)["h"])
+    }
+
+    @Test
+    fun statusAirportsPurchaseAndSeat_areWarnings() {
+        val f = flight("x", "ORD", "EWR", "2025-01-01T10:00:00Z", "2025-01-01T12:00:00Z", 1100.0)
+        assertEquals(listOf(Level.WARNING to Kind.CANCELLED_FLOWN), kinds(f.copy(cancelled = true, takeoffUtc = utc("2025-01-01T10:20:00Z"))))
+        assertEquals(listOf(Level.WARNING to Kind.CANCELLED_FLOWN), kinds(f.copy(cancelled = true, trackDistance = 1100.0)))
+        assertEquals(listOf(Level.WARNING to Kind.CANCELLED_DIVERTED), kinds(f.copy(cancelled = true, divertedTo = "BOS")))
+        assertEquals(listOf(Level.WARNING to Kind.DIVERTED_HOME), kinds(f.copy(divertedTo = "ewr")))
+        assertEquals(emptyList<Any>(), kinds(f.copy(divertedTo = "BOS")))
+        assertEquals(listOf(Level.WARNING to Kind.SAME_AIRPORT), kinds(f.copy(arrivalIata = "ORD")))
+        assertEquals(listOf(Level.WARNING to Kind.PURCHASE_AFTER), kinds(f.copy(purchaseDate = 86_400_000L)))
+        assertEquals(emptyList<Any>(), kinds(f.copy(purchaseDate = 0L))) // bought on the day
+        assertEquals(listOf(Level.WARNING to Kind.SEAT_TYPE), kinds(f.copy(seatNumber = "32a", seatType = "Aisle")))
+        assertEquals(emptyList<Any>(), kinds(f.copy(seatNumber = "32A", seatType = "Window")))
+        assertEquals(emptyList<Any>(), kinds(f.copy(seatNumber = "32C", seatType = "Aisle")))
+    }
 }
