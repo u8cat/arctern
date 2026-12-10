@@ -40,8 +40,30 @@ class TrackPreviewTest {
     @Test
     fun aPreview_isReadBackAsSaved_andAnotherVersionIsWorkedOutAgain() {
         val p = TrackPreview.of(climbCruiseDescend(1_000))
-        assertEquals(p.copy(profile = p.profile.map { Math.round(it).toFloat() }), TrackPreview.parse(p.toJson()))
-        assertNull(TrackPreview.parse(p.toJson().replace("\"v\":1", "\"v\":0")))
+        val saved = p.copy(profile = p.profile.map { Math.round(it).toFloat() }, path = p.path.map { Math.round(it * 1e5) / 1e5 }.toDoubleArray())
+        assertEquals(saved, TrackPreview.parse(p.toJson()))
+        assertNull(TrackPreview.parse(p.toJson().replace("\"v\":${TrackPreview.VERSION}", "\"v\":1")))
         assertNull(TrackPreview.parse("not json"))
+    }
+
+    @Test
+    fun thePath_keepsTheTurns_inAFewPoints() {
+        // 6,000 points north, then 6,000 east: the corner and both ends are all the map needs.
+        val north = (0 until 6_000).map { Tracks.Point(50.0 + it * 1e-4, 8.5) }
+        val east = (1..6_000).map { Tracks.Point(50.5999, 8.5 + it * 1e-4) }
+        val path = TrackPreview.of(north + east).path
+        assertEquals(listOf(50.0, 8.5, 50.5999, 8.5, 50.5999, 9.1), path.map { Math.round(it * 1e4) / 1e4 })
+    }
+
+    @Test
+    fun aLongWigglyPath_isCutToTheLimit_andCrossesTheDateLine() {
+        // A zigzag from 170°E to 170°W across the date line.
+        val points = (0 until 20_000).map { Tracks.Point(40.0 + (it % 7) * 0.01, 170.0 + it * 1e-3) }
+        val path = TrackPreview.of(points).path
+        assertTrue(path.size / 2 in 2..TrackPreview.PATH_POINTS)
+        val lons = path.filterIndexed { i, _ -> i % 2 == 1 }
+        assertTrue(lons.all { it in -180.0..180.0 })
+        assertEquals(170.0, lons.first(), 1e-9)
+        assertEquals(-170.001, lons.last(), 1e-6)
     }
 }

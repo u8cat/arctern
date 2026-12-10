@@ -81,6 +81,19 @@ import pl.u8cat.arctern.data.FlightTimes
 import pl.u8cat.arctern.data.TrackPreview
 import pl.u8cat.arctern.data.TaxiTimes
 import pl.u8cat.arctern.ui.PanelCard
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import org.maplibre.android.camera.CameraPosition
+import org.maplibre.android.camera.CameraUpdateFactory
+import org.maplibre.android.geometry.LatLng
+import pl.u8cat.arctern.data.Airport
+import pl.u8cat.arctern.ui.isAppInDarkTheme
+import pl.u8cat.arctern.ui.map.ArcternMap
+import pl.u8cat.arctern.ui.map.MapAirport
+import pl.u8cat.arctern.ui.map.MapCamera
+import pl.u8cat.arctern.ui.map.MapData
+import pl.u8cat.arctern.ui.map.MapPalette
+import pl.u8cat.arctern.ui.map.MapStyle
 import pl.u8cat.arctern.ui.ScreenTopBar
 import pl.u8cat.arctern.ui.statusColors
 import pl.u8cat.arctern.util.TimeStats
@@ -172,6 +185,7 @@ internal fun FlightDetailScreen(
             if (issues.isNotEmpty()) IssuesCard(flight, issues)
             TimelineCard(flight, now, taxi)
             TripLink(flight, trip, onOpenFlight)
+            RouteMapCard(flight, ref, trackPreview)
             Tiles(flight, trip)
             val displacement = remember(flight, ref) {
                 ref?.let { Enricher.displacementKm(flight, it) } ?: flight.distance.takeIf { flight.trackDistance == null && it > 0 }
@@ -683,5 +697,56 @@ private fun AltitudeProfile(altitudes: List<Float>, modifier: Modifier, lineWidt
         drawPath(area, color.copy(alpha = 0.16f))
         drawPath(line, color, style = Stroke(width = lineWidth.toPx()))
         drawLine(color.copy(alpha = 0.3f), Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = 1f)
+    }
+}
+
+/**
+ * The flight on a flat map: the great circle between its airports, dashed, and its track, drawn from the [preview],
+ * solid; framed so both airports and the track show, with as much of the circle as fits ([MapCamera.flight]), again
+ * for each flight it shows. Left out when either airport's place is unknown. It holds still, so the page scrolls
+ * over it.
+ */
+@Composable
+private fun RouteMapCard(f: Flight, ref: ReferenceData?, preview: TrackPreview?) {
+    val ends = remember(f, ref) {
+        ref?.let { r ->
+            fun at(iata: String, icao: String): Airport? = iata.ifEmpty { icao }.takeIf { it.isNotEmpty() }
+                ?.let { code -> r.airportOn(code, f.flightDate) ?: r.airport(code) }
+                ?.takeIf { it.lat != 0.0 || it.lon != 0.0 }
+            val dep = at(f.departureIata, f.departureIcao)
+            val arr = at(f.arrivalIata, f.arrivalIcao)
+            if (dep != null && arr != null) dep to arr else null
+        }
+    } ?: return
+    val (dep, arr) = ends
+    val context = LocalContext.current
+    val dark = isAppInDarkTheme()
+    val style = remember(dark) { MapStyle.build(if (dark) MapPalette.DARK else MapPalette.LIGHT, globe = false) }
+    val track = preview?.path?.takeIf { it.size >= 4 }
+    val circle = remember(dep, arr) { MapData.greatCircle(dep.lat, dep.lon, arr.lat, arr.lon).flatten() }
+    val trackPoints = remember(track) { track?.let { t -> (0 until t.size / 2).map { doubleArrayOf(t[it * 2 + 1], t[it * 2]) } } ?: emptyList() }
+    val data = remember(dep, arr, track) {
+        val code = { a: Airport -> a.iata.ifEmpty { a.icao } }
+        mapOf(
+            MapStyle.PATH to MapData.path(dep.lat, dep.lon, arr.lat, arr.lon),
+            MapStyle.TRACK to MapData.track(track ?: DoubleArray(0)),
+            MapStyle.AIRPORTS to MapData.airports(
+                listOf(MapAirport(dep, code(dep), dep.lat, dep.lon, 1, emptyList()), MapAirport(arr, code(arr), arr.lat, arr.lon, 1, emptyList())),
+                MapPrefs.markerColor(context),
+            ),
+        )
+    }
+    PanelCard(contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
+        ArcternMap(
+            style = style,
+            data = data,
+            modifier = Modifier.fillMaxWidth().height(200.dp).clip(RoundedCornerShape(16.dp)),
+            interactive = false,
+            cameraKey = circle to trackPoints,
+            placeCamera = { map, width, height ->
+                val view = MapCamera.flight(circle, trackPoints, width, height, padding = 28.0, maxZoom = 9.0)
+                map.moveCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder().target(LatLng(view.lat, view.lon)).zoom(view.zoom).build()))
+            },
+        )
     }
 }

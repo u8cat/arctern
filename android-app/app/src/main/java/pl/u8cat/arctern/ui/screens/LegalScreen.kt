@@ -79,7 +79,15 @@ internal object Legal {
             "Guava: ListenableFuture", APACHE_2, APACHE,
             "Used by the Android Jetpack libraries. Copyright The Guava Authors.",
         ),
-        Notice("osmdroid", APACHE_2, APACHE, "Draws the 2D map."),
+        Notice(
+            "MapLibre Native", "BSD 2-Clause License", "licenses/MapLibre-Native-Android.txt",
+            "Draws the globe and the map. The notice also covers the libraries built into it, and MapLibre's gesture " +
+                "library.",
+        ),
+        Notice("MapLibre Java", APACHE_2, APACHE, "GeoJSON and geometry for the map. Copyright MapLibre contributors and Mapbox."),
+        Notice("OkHttp and Okio", APACHE_2, APACHE, "The map's downloads. Copyright Square, Inc."),
+        Notice("Gson", APACHE_2, APACHE, "Used by the map. Copyright Google LLC."),
+        Notice("Timber", APACHE_2, APACHE, "Used by the map. Copyright Jake Wharton."),
         Notice("AndroidSVG", APACHE_2, APACHE, "Draws airline icons you add as SVG files."),
         Notice(
             "desugar_jdk_libs",
@@ -93,6 +101,16 @@ internal object Legal {
     val data = listOf(
         Notice("mwgg/Airports", "MIT License", "licenses/mwgg-Airports.txt", "Airport time zones."),
         Notice("flag-icons", "MIT License", "flags/LICENSE", "Country flags."),
+        Notice(
+            "OpenStreetMap", "Open Database License", null,
+            "Map data © OpenStreetMap contributors: the world map that comes with the app (from Protomaps) and the " +
+                "map detail from OpenFreeMap (© OpenMapTiles) shown when Map detail is on.",
+            link = "https://www.openstreetmap.org/copyright",
+        ),
+        Notice(
+            "Noto Sans", "SIL Open Font License 1.1", "licenses/Noto-Sans-OFL.txt",
+            "The map's labels. Copyright 2022 The Noto Project Authors.",
+        ),
         Notice(
             "OpenTravelData", "CC BY 4.0", null,
             "The cities airports are sold under (such as New York for Newark) are adapted from OpenTravelData.",

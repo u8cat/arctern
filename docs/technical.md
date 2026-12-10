@@ -2,13 +2,13 @@
 
 How Arctern works inside: what it stores and where, how every statistic is worked out, what each data check looks for, the file formats it reads and writes, and what it sends over the network. It is written for whoever maintains the app; the README covers what the app does for its users.
 
-It describes version 0.1.2 (version code 102, database version 3). Source paths are relative to `android-app/app/src/main/java/pl/u8cat/arctern/` unless they start with `android-app/` or a top-level folder.
+It describes version 0.1.3 (version code 103, database version 3). Source paths are relative to `android-app/app/src/main/java/pl/u8cat/arctern/` unless they start with `android-app/` or a top-level folder.
 
 > **Keeping it current.** When a change alters anything described here (the database, a statistic's rule, a data check, a file format, what is sent online, a threshold), update the matching section in the same commit. This document is the specification: where the code disagrees with it, the code has a bug.
 
 ## Overview
 
-**Stack.** Kotlin 2.0.21, Jetpack Compose with Material 3 (BOM 2024.12.01), Room 2.6.1 (KSP), kotlinx.coroutines, org.json, osmdroid 6.1.20 (2D map), AndroidSVG 1.4, core library desugaring. No dependency injection, analytics or networking library: the app's own requests use `HttpURLConnection`.
+**Stack.** Kotlin 2.2.21, Jetpack Compose with Material 3 (BOM 2024.12.01), Room 2.8.5 (KSP), kotlinx.coroutines, org.json, MapLibre Native 2026.11.2-globe (OpenGL ES; maps and globe), AndroidSVG 1.4, core library desugaring. No dependency injection, analytics or networking library: the app's own requests use `HttpURLConnection` (MapLibre brings OkHttp for its tiles).
 
 **Targets.** `minSdk` 26, `compileSdk`/`targetSdk` 36, JVM 17. Application id `pl.u8cat.arctern`; debug builds add `.debug` ("Arctern Debug"), so they install beside a release. APKs are named `arctern-<versionName>-<variant>.apk`.
 
@@ -58,7 +58,7 @@ It describes version 0.1.2 (version code 102, database version 3). Source paths 
 ### Files outside the database
 
 - **Original track files:** `filesDir/tracks/<hex SHA-256 of the UTF-8 flightId>`, as attached.
-- **Track previews:** `noBackupFilesDir/track-previews/<same hash>`, `{"v":1,"points":n,"maxAltitude":m|null,"profile":[…]}`, the profile being up to 240 integer buckets, each its slice's highest altitude in metres. A missing preview, or one with another `v`, is rebuilt. Never exported.
+- **Track previews:** `noBackupFilesDir/track-previews/<same hash>`, `{"v":2,"points":n,"maxAltitude":m|null,"profile":[…],"path":[lat,lon,…]}`, the profile being up to 240 integer buckets, each its slice's highest altitude in metres, and the path the track cut to at most 500 points by Ramer–Douglas–Peucker (longitude scaled by the cosine of the middle latitude; the tolerance starts at 1e-5° and doubles until few enough remain), 5 decimals, longitudes in −180…180. A missing preview, or one with another `v`, is rebuilt. Never exported.
 
 ### Migrations
 
@@ -76,8 +76,8 @@ Private SharedPreferences, loaded at app start; each group also serialises to JS
 - `appearance_prefs`: `theme` `SYSTEM` (default), `LIGHT`, `DARK`.
 - `card_prefs` (`util/CardSettings.kt`): `price`, `confirmation` (false): show them on cards; `codeshare` `TICKET` (default) or `OPERATING`.
 - `online_prefs` (`util/Online.kt`): `tiles`, `osm`, `rates` (false); `chosen`.
-- `map_prefs`: `tile` `standard` (default), `satellite`, `terrain`, `minimal`, `dark`; `view` `globe` (default) or `map`; `line_color` `0xFF60A5FA`, `marker_color` `0xFF22D3EE`.
-- `exchange_rates`: `fetchedAt`, millis of the last download. `data-updates`: `connectionsPending`, `tracksInTheAir`. `<packageName>_preferences`: osmdroid's own keys.
+- `map_prefs`: `view` `globe` (default) or `map`; `marker_color` `0xFF22D3EE`. (`tile` and `line_color`, from before 0.1.3, are no longer read.)
+- `exchange_rates`: `fetchedAt`, millis of the last download. `data-updates`: `connectionsPending`, `tracksInTheAir`, `osmdroidRemoved`.
 
 **Other files:** `cacheDir/edit-history.json` ([Persistence](#persistence)); `filesDir/import-conflicts.json` ([conflict queue](#import-merging-and-conflicts)); `filesDir/frankfurter-monthly.csv` ([rates](#spending)); `filesDir/airline-icons/` ([User icons](#user-icons)); `cacheDir/import-backup.zip` (a backup being restored); exports in `getExternalFilesDir(null)/exports/`.
 
@@ -87,7 +87,7 @@ Private SharedPreferences, loaded at app start; each group also serialises to JS
 - `airports.json`: `{id, name, city, country, iata, icao, latitude, longitude, altitude, timezone, dst, tzDatabase, type, source, validFrom?, validTo?}`; rows with neither code are skipped. From OurAirports, mwgg/Airports (zones), Wikidata and OpenTravelData.
 - `airlines.json`: `{name, iata, icao, callsign, logo, validFrom?, validTo?}`; `planes.json`: `{name, iata, icao}`.
 - `taxi-times.json`: `{"airports": {IATA: [outMin, inMin]}}`, medians for US airports with ≥ 300 flights (US DOT BTS, January and July 2025).
-- `continents.json`: country name → `AF`/`AN`/`AS`/`EU`/`NA`/`OC`/`SA`; `country-codes.json` and `flags/` give each country's flag. Also `world-110m.json`, `sample-flights.csv` (replaces all flights when loaded) and [airline icons](#airline-icons).
+- `continents.json`: country name → `AF`/`AN`/`AS`/`EU`/`NA`/`OC`/`SA`; `country-codes.json` and `flags/` give each country's flag. Also `sample-flights.csv` (replaces all flights when loaded) and [airline icons](#airline-icons).
 
 ### Indexing and lookups
 
@@ -462,7 +462,7 @@ A Replace import replaces every flight and deletes all tracks.
 - `flights`: every `Flight` property by Kotlin name, times as epoch millis, nulls omitted. Missing fields take defaults; `id` and `flightDate` are required.
 - `tracks`: `[{flightId, name, file}]`, for flights in the backup: the original file, or a regenerated GPX 1.1 without altitudes or times. Entry names keep the base name, replace `:*?"<>|` and control characters with `_`, are cut to 100 characters and fall back to `track.gpx`.
 - `airlineIcons`: `[{airline, file}]`.
-- `settings` (since 0.1.2): groups `appearance`, `units`, `card` and `online` with the preference keys above, and `map` with `view`, `style`, `lineColor`, `markerColor` (`#RRGGBB`). Missing or unknown values keep the current setting.
+- `settings` (since 0.1.2): groups `appearance`, `units`, `card` and `online` with the preference keys above, and `map` with `view` and `markerColor` (`#RRGGBB`). Missing or unknown values keep the current setting; an older backup's `style` and `lineColor` are ignored.
 
 ### Opening and validation
 
@@ -530,19 +530,31 @@ All network use is optional and controlled by `util/Online.kt`: the switches `ti
 
 | Service | When and what | Hosts |
 |---|---|---|
-| `tiles` | The 2D map only; osmdroid downloads tiles while the switch is on, else shows its cache. Tile URLs reveal the area viewed; User-Agent `ArcternApp/1.0 (Android; flight log)`. | `tile.openstreetmap.org`; `basemap.nationalmap.gov/arcgis/rest/services/USGSImageryTopo/MapServer/tile/`; `{a,b,c}.tile.opentopomap.org`; `{a,b,c,d}.basemaps.cartocdn.com/light_all/` and `/dark_all/` |
+| `tiles` | Map detail from zoom 5 on the globe and maps ([Maps and globe](#maps-and-globe)); off, MapLibre is told it has no network (`MapLibre.setConnected(false)`) and requests nothing. Requests reveal the area viewed; MapLibre's User-Agent. | `tiles.openfreemap.org` |
 | `osm` | [Attaching a track](#attaching-a-track): POST `data=` `[out:json][timeout:25];(way["aeroway"="runway"](around:3000,LAT,LON); node["aeroway"~"^(gate\|parking_position\|holding_position)$"](around:250,…); way["aeroway"~"^(parking_position\|taxiway\|taxilane\|apron\|runway)$"](around:250,…);…);out geom;` for each point. Only coordinates are sent (6 decimals). User-Agent `Arctern (Android flight logbook)`; timeouts 15 s connect, 30 s read. Only the resulting fields are kept. | `overpass-api.de/api/interpreter`, then `maps.vk.com/osm/tools/overpass/api/interpreter`, each tried twice 3 s apart; 429, 502–504 or a network error retries, other errors move on |
 | `rates` | Stats with a currency set and stale rates: GET `/v2/rates.csv?from=1999-01-01&group=month&base=USD&quotes=<48 codes>`, the same for everyone; User-Agent as for `osm`; timeouts 15 s and 60 s. Saved only if it parses. | `api.frankfurter.dev` |
 
-Outside these switches: a **Replace all** restore applies the backup's `online` settings (on the welcome screen, without asking), the consent coming from the user's earlier backup; Android's Auto Backup (`allowBackup="true"`, no rules) may copy app data except `cacheDir` and `noBackupFilesDir` per device settings; links and Share act only when tapped. There is no other HTTP client.
+Outside these switches: a **Replace all** restore applies the backup's `online` settings (on the welcome screen, without asking), the consent coming from the user's earlier backup; Android's Auto Backup (`allowBackup="true"`, no rules) may copy app data except `cacheDir` and `noBackupFilesDir` per device settings; links and Share act only when tapped. There is no other HTTP client than MapLibre's.
 
 ## Maps and globe
 
-The **globe** (`ui/globe/`) works offline: Natural Earth land and borders, and one great-circle arc per airport pair of the non-cancelled flights, in either direction. The **2D map** (osmdroid, `ui/screens/MapScreen.kt`) draws geodesic route lines and airport markers in the styles and colours of `map_prefs`.
+**Engine.** MapLibre Native (`ui/map/`): one `MapView` per map, following the screen's lifecycle; the details map draws into a texture and ignores touches. The style comes from `MapStyle.build(palette, globe)`: light or dark by the app theme, `"projection":{"type":"globe"}` for the globe. Sources: `world` (`pmtiles://asset://map/world.pmtiles`: Protomaps' basemap, schema 4, zoom 0–4, overzoomed beyond), `openfreemap` (`https://tiles.openfreemap.org/planet`, OpenMapTiles schema; its layers start at zoom 5, so nothing is fetched below), and GeoJSON `routes`, `airports`, `path`, `track` that the screens fill. Glyphs: `asset://map/fonts/{fontstack}/{range}.pbf`.
+
+**Layers**, bottom up: land (background); the world map's water (fading out from zoom 6 to 8, where its coastline is too coarse) and country borders (to zoom 6); OpenFreeMap's water (5+), rivers (8+), runways and taxiways (lines 9+, areas with aprons 10+), roads (motorway and trunk 6+, primary 8+, secondary and tertiary 10+) and country borders (6+); the details' great circle (dashed) and track; routes, sorted by band so the most flown are on top; airport dots; labels: countries (1.5–6, Medium) and places (3–6) from the world map, OpenFreeMap's countries, cities and towns (6+), airport codes (Medium, 11, sorted by flights). A label is `name:en`, else `name:latin`, else `name`; where the name shown has Protomaps' pre-shaped Devanagari form (`pgf:` + the field), that, in `NotoSansDevanagari-Regular-v1`. A local name uses Regular, which holds every bundled script. Chinese, Japanese and Korean are drawn with the phone's font (`localIdeographFontFamily`).
+
+**Map tab** (`ui/screens/MapScreen.kt`). Globe or flat map (`view`), with one line per airport pair of the non-cancelled flights, coloured as below: its great circle in pieces of at most 1°, cut at ±180°. Dots: radius `2.5 + min(√flights, 4)·0.6` dp (×0.75 over 50 airports, ×0.55 over 150), ×1.5 by zoom 8, in the marker colour with a ring. First view, once the map has its size: the globe turned to the airports' middle on the sphere (latitude within ±35°, zoom from `MapCamera.globe` held to 1–4); the flat map around all airports (`MapCamera.flat`), the short way across the date line. A tap within 22 dp of an airport opens its card and flights (each opening the flight); within 11 dp of a route, its card (both codes, flights flown and upcoming). The settings panel: view, a legend of route colours ("Upcoming" on a line of its own), marker colour.
+
+**Flight details** (`RouteMapCard`). A flat map, 200 dp high: the great circle dashed, the track preview's path solid, both airports. View (`MapCamera.flight`, 28 dp margin, zoom ≤ 9): around the circle and the track if they fit at zoom ≥ 0, else without the circle's points nearest a pole, as few as needed, so both airports and the track always show. Placed again for each flight shown. The flat map is 512 dp wide at zoom 0, doubling per zoom, in Web Mercator (latitudes within ±85.05°).
+
+**Route colours** (`util/RouteColors.kt`) follow Flightradar24: by the pair's flights that have left ([`departedBy`](#derived-values)), either way: 1 `#F89800`, 2 `#E90000`, 3–4 `#C6005D`, 5–6 `#BF00B9`, 7–8 `#9000BA`, 9–10 `#000B97`, 11+ `#000000`; a pair with only upcoming flights is gray (`#8E98A6`). On dark maps the colours are lighter so they stay in sight, the most flown brightest: `#FFA00D`, `#FF3B30`, `#F2357F`, `#E046DA`, `#B060FF`, `#5C6CFF`, `#9FB4FF`, upcoming white (`#FFFFFF`). Width `1.2 + max(band, 1)·0.35` dp; opacity `0.9·√(60/routes)`, 0.35–0.9, alike for all lines.
+
+**Offline.** Without `tiles`, the maps show the bundled world map and what MapLibre's ambient cache holds of what was viewed (its default, 50 MB). The world map and fonts are downloaded while building ([Build](#build-tests-and-ci)). At the first start of 0.1.3, `OldMapCache` deletes what the earlier osmdroid map left in the app's storage (its tile folders and `<packageName>_preferences`; flag `osmdroidRemoved`).
 
 ## Build, tests and CI
 
-**Toolchain.** Gradle 8.13, Android Gradle Plugin 8.11.1, KSP 2.0.21-1.0.28. From `android-app/`: `./gradlew build` (APKs, lint, tests), `assembleDebug`, `testDebugUnitTest`. Lint errors fail `build`. Release builds are signed with the key in `keystore.properties` at the repository root (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`; not in git); without it a release build fails.
+**Toolchain.** Gradle 8.13, Android Gradle Plugin 8.11.1, KSP 2.2.21-2.0.5. From `android-app/`: `./gradlew build` (APKs, lint, tests), `assembleDebug`, `testDebugUnitTest`. Lint errors fail `build`. Release builds are signed with the key in `keystore.properties` at the repository root (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`; not in git); without it a release build fails. Release builds leave out unused code and resources (R8, `proguard-rules.pro`) but keep all names (`-dontobfuscate`), so stack traces need no mapping file. Native code ships for `arm64-v8a`, `armeabi-v7a` and `x86_64` (not 32-bit x86), compressed in the APK (`useLegacyPackaging`): one APK serves every phone, so this keeps both the download and the installed size smaller.
+
+**Map data.** Downloaded while building into `build/generated/assets/`, not kept in git: `fetchWorldMap` reads `build-metadata.protomaps.dev/builds.json` and cuts zoom 0–4 out of the newest build with schema 4 (`build.protomaps.com/<date>.pmtiles`, by HTTP range requests), kept until the build folder is cleaned; `fetchMapFonts` takes glyph ranges from `protomaps/basemaps-assets` at a fixed commit, each checked against its SHA-256: Noto Sans Regular (Latin, Greek, Cyrillic, Hebrew, Arabic with its presentation forms, Devanagari, Thai, punctuation), Medium (Latin) and the pre-shaped Devanagari font.
 
 **Tests.** JVM unit tests in `android-app/app/src/test/` cover the logic without UI. Test data is made up: never put real flights of the app's users into tests or code.
 

@@ -1,11 +1,7 @@
 package pl.u8cat.arctern.ui.screens
 
 import android.content.Context
-import android.content.res.Resources
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.drawable.Drawable
-import android.widget.TextView
+import android.graphics.RectF
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -34,10 +30,10 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -45,79 +41,40 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.core.content.edit
-import androidx.core.graphics.createBitmap
-import androidx.core.graphics.drawable.toDrawable
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.edit
+import androidx.core.graphics.toColorInt
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import pl.u8cat.arctern.R
-import pl.u8cat.arctern.data.Airport
-import pl.u8cat.arctern.data.ReferenceData
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import org.maplibre.android.camera.CameraPosition
+import org.maplibre.android.camera.CameraUpdateFactory
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.maps.MapLibreMap
+import pl.u8cat.arctern.data.FlightTimes
 import pl.u8cat.arctern.ui.ArcternViewModel
 import pl.u8cat.arctern.ui.ScreenTopBar
-import pl.u8cat.arctern.ui.globe.GlobeView
-import pl.u8cat.arctern.util.FlightRoute
+import pl.u8cat.arctern.ui.isAppInDarkTheme
+import pl.u8cat.arctern.ui.map.AirportCard
+import pl.u8cat.arctern.ui.map.ArcternMap
+import pl.u8cat.arctern.ui.map.MapAirport
+import pl.u8cat.arctern.ui.map.MapCamera
+import pl.u8cat.arctern.ui.map.MapFocus
+import pl.u8cat.arctern.ui.map.MapData
+import pl.u8cat.arctern.ui.map.MapPalette
+import pl.u8cat.arctern.ui.map.MapRoute
+import pl.u8cat.arctern.ui.map.MapStyle
+import pl.u8cat.arctern.ui.map.RouteCard
 import pl.u8cat.arctern.util.Online
+import pl.u8cat.arctern.util.RouteColors
 import pl.u8cat.arctern.util.Stats
-import org.osmdroid.config.Configuration
-import org.osmdroid.events.MapEventsReceiver
-import org.osmdroid.tileprovider.tilesource.TileSourceFactory
-import org.osmdroid.tileprovider.tilesource.XYTileSource
-import org.osmdroid.util.BoundingBox
-import org.osmdroid.util.GeoPoint
-import org.osmdroid.views.MapView
-import org.osmdroid.views.overlay.CopyrightOverlay
-import org.osmdroid.views.overlay.MapEventsOverlay
-import org.osmdroid.views.overlay.Marker
-import org.osmdroid.views.overlay.OverlayWithIW
-import org.osmdroid.views.overlay.Polyline
-import org.osmdroid.views.overlay.infowindow.InfoWindow
-import org.json.JSONObject
 
-private data class TileStyle(val id: String, val name: String, val source: org.osmdroid.tileprovider.tilesource.ITileSource)
-
-private val CARTO_LIGHT = XYTileSource(
-    "Carto Light", 0, 19, 256, ".png",
-    arrayOf(
-        "https://a.basemaps.cartocdn.com/light_all/",
-        "https://b.basemaps.cartocdn.com/light_all/",
-        "https://c.basemaps.cartocdn.com/light_all/",
-        "https://d.basemaps.cartocdn.com/light_all/",
-    ),
-)
-
-private val CARTO_DARK = XYTileSource(
-    "Carto Dark", 0, 19, 256, ".png",
-    arrayOf(
-        "https://a.basemaps.cartocdn.com/dark_all/",
-        "https://b.basemaps.cartocdn.com/dark_all/",
-        "https://c.basemaps.cartocdn.com/dark_all/",
-        "https://d.basemaps.cartocdn.com/dark_all/",
-    ),
-)
-
-private val OPEN_TOPO = XYTileSource(
-    "OpenTopoMap", 0, 17, 256, ".png",
-    arrayOf(
-        "https://a.tile.opentopomap.org/",
-        "https://b.tile.opentopomap.org/",
-        "https://c.tile.opentopomap.org/",
-    ),
-)
-
-private val tileStyles = listOf(
-    TileStyle("standard", "Standard", TileSourceFactory.MAPNIK),
-    TileStyle("satellite", "Satellite", TileSourceFactory.USGS_SAT),
-    TileStyle("terrain", "Terrain", OPEN_TOPO),
-    TileStyle("minimal", "Minimal", CARTO_LIGHT),
-    TileStyle("dark", "Dark", CARTO_DARK),
-)
-
-private val lineColors = listOf(
+private val markerColors = listOf(
     0xFF60A5FA.toInt(), // blue
     0xFF22D3EE.toInt(), // cyan
     0xFFF59E0B.toInt(), // amber
@@ -129,27 +86,19 @@ private val lineColors = listOf(
 internal object MapPrefs {
     private const val PREFS = "map_prefs"
     private fun prefs(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-    fun tileId(c: Context): String = prefs(c).getString("tile", "standard") ?: "standard"
-    fun setTileId(c: Context, id: String) { prefs(c).edit { putString("tile", id) } }
     fun viewId(c: Context): String = prefs(c).getString("view", "globe") ?: "globe"
     fun setViewId(c: Context, id: String) { prefs(c).edit { putString("view", id) } }
-    fun lineColor(c: Context): Int = prefs(c).getInt("line_color", 0xFF60A5FA.toInt())
-    fun setLineColor(c: Context, color: Int) { prefs(c).edit { putInt("line_color", color) } }
     fun markerColor(c: Context): Int = prefs(c).getInt("marker_color", 0xFF22D3EE.toInt())
     fun setMarkerColor(c: Context, color: Int) { prefs(c).edit { putInt("marker_color", color) } }
 
     /** These choices for a backup; colours as "#RRGGBB". */
     fun toJson(c: Context): JSONObject = JSONObject()
         .put("view", viewId(c))
-        .put("style", tileId(c))
-        .put("lineColor", hex(lineColor(c)))
         .put("markerColor", hex(markerColor(c)))
 
-    /** Takes the choices a backup holds; one missing or unknown stays as it is. */
+    /** Takes the choices a backup holds; one missing or unknown stays as it is. Older backups' map style is left. */
     fun restore(c: Context, o: JSONObject) {
         o.optString("view").takeIf { it == "globe" || it == "map" }?.let { setViewId(c, it) }
-        o.optString("style").takeIf { id -> tileStyles.any { it.id == id } }?.let { setTileId(c, it) }
-        color(o.optString("lineColor"))?.let { setLineColor(c, it) }
         color(o.optString("markerColor"))?.let { setMarkerColor(c, it) }
     }
 
@@ -164,23 +113,38 @@ fun MapScreen(vm: ArcternViewModel = viewModel()) {
     val flights by vm.flownFlights.collectAsStateWithLifecycle() // cancelled flights are left out
     val ref by vm.refData.collectAsStateWithLifecycle()
     val issues by vm.flightIssues.collectAsStateWithLifecycle()
-    val routes = remember(flights, ref) { ref?.let { Stats.mapRoutes(flights, it) } ?: emptyList() }
+    val now by vm.now.collectAsStateWithLifecycle()
+    // A set, so the routes are worked out again only when a flight leaves, not each minute.
+    val upcoming = remember(flights, now) { flights.filterNot { FlightTimes.departedBy(it, now) }.mapTo(HashSet()) { it.id } }
+    val routes = remember(flights, ref, upcoming) { ref?.let { Stats.mapRoutes(flights, it, upcoming) } ?: emptyList() }
     val loading = ref == null
 
     val context = LocalContext.current
     // Read each time the tab opens, so choices restored from a backup show.
-    var tileId by remember { mutableStateOf(MapPrefs.tileId(context)) }
     var viewId by remember { mutableStateOf(MapPrefs.viewId(context)) }
-    var lineColor by remember { mutableIntStateOf(MapPrefs.lineColor(context)) }
     var markerColor by remember { mutableIntStateOf(MapPrefs.markerColor(context)) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
 
-    // Flight opened from an airport card; drawn over the map so the globe keeps its state.
+    // Flight opened from an airport card; drawn over the map so the map keeps its place.
     var detailId by rememberSaveable { mutableStateOf<String?>(null) }
     val detail = detailId?.let { id -> flights.firstOrNull { it.id == id } }
 
+    val dark = isAppInDarkTheme()
+    val style = remember(dark, viewId) { MapStyle.build(if (dark) MapPalette.DARK else MapPalette.LIGHT, globe = viewId == "globe") }
+    val airports = remember(routes, ref) { MapData.airports(routes, ref) }
+    // Worked out off the main thread: a long logbook means thousands of great circles.
+    val routeJson by produceState<String?>(null, routes, airports, dark) {
+        value = withContext(Dispatchers.Default) { MapData.routes(routes, airports, dark) }
+    }
+    val airportJson = remember(airports, markerColor) { MapData.airports(airports, markerColor) }
+    var selected by remember { mutableStateOf<MapAirport?>(null) }
+    var expanded by remember { mutableStateOf(false) }
+    var route by remember { mutableStateOf<MapRoute?>(null) }
+    val touch = with(LocalDensity.current) { 22.dp.toPx() }
+
     BackHandler(enabled = showSettings) { showSettings = false }
     BackHandler(enabled = detail != null) { detailId = null }
+    BackHandler(enabled = detail == null && (selected != null || route != null)) { selected = null; route = null }
 
     Box(Modifier.fillMaxSize()) {
         Scaffold(
@@ -197,21 +161,36 @@ fun MapScreen(vm: ArcternViewModel = viewModel()) {
             contentWindowInsets = WindowInsets(0),
         ) { pad ->
             Box(Modifier.fillMaxSize().padding(pad)) {
-                if (viewId == "globe") {
-                    GlobeView(routes, ref, lineColor, markerColor, Modifier.fillMaxSize(), onFlightClick = { detailId = it.id })
-                } else {
-                    OsmdroidMap(routes, ref, tileId, lineColor, markerColor, Modifier.fillMaxSize())
-                }
+                ArcternMap(
+                    style = style,
+                    data = listOfNotNull(MapStyle.AIRPORTS to airportJson, routeJson?.let { MapStyle.ROUTES to it }).toMap(),
+                    modifier = Modifier.fillMaxSize(),
+                    placeCamera = { map, width, height -> placeCamera(map, airports, globe = viewId == "globe", width, height) },
+                    onClick = { map, at ->
+                        val near = RectF(at.x - touch, at.y - touch, at.x + touch, at.y + touch)
+                        val airport = map.queryRenderedFeatures(near, MapStyle.AIRPORT_LAYER)
+                            .firstNotNullOfOrNull { f -> f.getNumberProperty("i")?.toInt()?.let { airports.getOrNull(it) } }
+                        val line = if (airport != null) null else map.queryRenderedFeatures(
+                            RectF(at.x - touch / 2, at.y - touch / 2, at.x + touch / 2, at.y + touch / 2), MapStyle.ROUTE_LAYER,
+                        ).firstOrNull()
+                        if (airport !== selected) expanded = false
+                        selected = airport
+                        route = line?.let { f ->
+                            MapRoute(
+                                f.getStringProperty("from") ?: "?",
+                                f.getStringProperty("to") ?: "?",
+                                RouteColors.Use(f.getNumberProperty("flown")?.toInt() ?: 0, f.getNumberProperty("upcoming")?.toInt() ?: 0),
+                            )
+                        }
+                    },
+                )
 
                 if (showSettings) {
                     MapSettingsPanel(
                         viewId = viewId,
-                        tileId = tileId,
-                        lineColor = lineColor,
                         markerColor = markerColor,
+                        dark = dark,
                         onView = { viewId = it; MapPrefs.setViewId(context, it) },
-                        onTile = { tileId = it; MapPrefs.setTileId(context, it) },
-                        onColor = { lineColor = it; MapPrefs.setLineColor(context, it) },
                         onMarkerColor = { markerColor = it; MapPrefs.setMarkerColor(context, it) },
                         modifier = Modifier
                             .align(Alignment.TopEnd)
@@ -219,6 +198,17 @@ fun MapScreen(vm: ArcternViewModel = viewModel()) {
                             .width(210.dp),
                     )
                 }
+
+                selected?.let { a ->
+                    AirportCard(
+                        airport = a,
+                        expanded = expanded,
+                        onToggle = { expanded = !expanded },
+                        onFlightClick = { detailId = it.id },
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp),
+                    )
+                }
+                route?.let { RouteCard(it, Modifier.align(Alignment.BottomCenter).padding(16.dp)) }
 
                 when {
                     loading -> {
@@ -230,7 +220,7 @@ fun MapScreen(vm: ArcternViewModel = viewModel()) {
                     routes.isEmpty() -> {
                         Text(
                             "No flight routes yet.\nAdd flights with airport codes to see your routes.",
-                            modifier = Modifier.align(Alignment.Center),
+                            modifier = Modifier.align(Alignment.Center).padding(24.dp),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -242,15 +232,26 @@ fun MapScreen(vm: ArcternViewModel = viewModel()) {
     }
 }
 
+/** The first view: the globe turned to the airports' middle, or the flat map around all of them. */
+private fun placeCamera(map: MapLibreMap, airports: List<MapAirport>, globe: Boolean, width: Double, height: Double) {
+    val view = when {
+        airports.isEmpty() -> MapFocus(25.0, 10.0, 1.0)
+        globe -> {
+            // The whole globe, turned to the airports' middle: a logbook's airports seldom fit on one side.
+            val middle = MapCamera.globe(airports.map { doubleArrayOf(it.lon, it.lat) }, width, height, padding = 24.0)
+            MapFocus(middle.lat.coerceIn(-35.0, 35.0), middle.lon, maxOf(middle.zoom, 1.0).coerceAtMost(4.0))
+        }
+        else -> MapCamera.flat(airports.map { doubleArrayOf(it.lon, it.lat) }, width, height, padding = 32.0, maxZoom = 8.0)
+    }
+    map.moveCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder().target(LatLng(view.lat, view.lon)).zoom(view.zoom).build()))
+}
+
 @Composable
 private fun MapSettingsPanel(
     viewId: String,
-    tileId: String,
-    lineColor: Int,
     markerColor: Int,
+    dark: Boolean,
     onView: (String) -> Unit,
-    onTile: (String) -> Unit,
-    onColor: (Int) -> Unit,
     onMarkerColor: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -263,30 +264,21 @@ private fun MapSettingsPanel(
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("View", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-            listOf("globe" to "3D globe (offline)", "map" to "2D map (online tiles)").forEach { (id, name) ->
+            listOf("globe" to "Globe", "map" to "Flat map").forEach { (id, name) ->
                 OptionRow(name, selected = viewId == id) { onView(id) }
             }
-            if (viewId == "map" && !Online.isOn(Online.Service.MAP_TILES)) {
+            if (!Online.isOn(Online.Service.MAP_TILES)) {
                 Text(
-                    "Map tiles are off: the 2D map shows only areas you have viewed before. Turn them on in Settings → Online services.",
+                    "Map detail is off: the map shows the world map that comes with the app and places you viewed before. Turn on Map detail in Settings → Online services.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
 
-            if (viewId == "map") {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                Text("Map style", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                tileStyles.forEach { style ->
-                    OptionRow(style.name, selected = tileId == style.id) { onTile(style.id) }
-                }
-            }
-
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            Text("Route color", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-            ColorSwatches(selected = lineColor, onSelect = onColor)
+            Text("Flights on a route", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            RouteLegend(dark)
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
@@ -322,7 +314,7 @@ private fun OptionRow(label: String, selected: Boolean, onClick: () -> Unit) {
 @Composable
 private fun ColorSwatches(selected: Int, onSelect: (Int) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        lineColors.forEach { color ->
+        markerColors.forEach { color ->
             Box(
                 modifier = Modifier
                     .size(26.dp)
@@ -344,176 +336,33 @@ private fun ColorSwatches(selected: Int, onSelect: (Int) -> Unit) {
     }
 }
 
+/** What each route colour means: how many flights have gone between the two airports, either way. */
 @Composable
-private fun OsmdroidMap(
-    routes: List<FlightRoute>,
-    ref: ReferenceData?,
-    tileId: String,
-    lineColor: Int,
-    markerColor: Int,
-    modifier: Modifier = Modifier,
-) {
-    val context = LocalContext.current
-    val airportByPos = remember(ref) {
-        HashMap<Pair<Double, Double>, Airport>().apply {
-            ref?.allAirports?.forEach { put(it.lat to it.lon, it) }
-        }
-    }
-    val mapView = remember {
-        // Same file PreferenceManager.getDefaultSharedPreferences (deprecated) used, so osmdroid keeps its settings.
-        Configuration.getInstance().load(context, context.getSharedPreferences("${context.packageName}_preferences", Context.MODE_PRIVATE))
-        Configuration.getInstance().userAgentValue = "ArcternApp/1.0 (Android; flight log)"
-        MapView(context).apply {
-            setTileSource(tileStyles.first { it.id == tileId }.source)
-            setMultiTouchControls(true)
-            isTilesScaledToDpi = true
-            minZoomLevel = 2.0
-            maxZoomLevel = 19.0
-            controller.setZoom(2.0)
-            controller.setCenter(GeoPoint(25.0, 15.0))
-        }
-    }
-    var cameraSet by remember { mutableStateOf(false) }
-    var resumed by remember { mutableStateOf(false) }
-    var appliedTile by remember { mutableStateOf<String?>(null) }
-
-    DisposableEffect(mapView) {
-        onDispose {
-            mapView.onPause()
-            mapView.onDetach()
-        }
-    }
-
-    AndroidView(
-        factory = { mapView },
-        update = {
-            if (!resumed) {
-                it.onResume()
-                resumed = true
-            }
-            val style = tileStyles.first { it.id == tileId }
-            // Settings → Online services: without map tiles, only tiles saved before are shown.
-            it.setUseDataConnection(Online.isOn(Online.Service.MAP_TILES))
-            if (appliedTile != tileId) {
-                it.setTileSource(style.source)
-                appliedTile = tileId
-            }
-            updateRoutes(it, routes, lineColor, markerColor, airportByPos)
-            if (!cameraSet && routes.isNotEmpty()) {
-                fitCamera(it, routes)
-                cameraSet = true
-            }
-        },
-        modifier = modifier,
-    )
-}
-
-private fun airportLabel(a: Airport?): String =
-    a?.let { it.iata.ifEmpty { it.icao } } ?: "?"
-
-/** Small info bubble shown when tapping a route line or an airport marker. */
-private class MapInfoWindow(mapView: MapView) : InfoWindow(R.layout.map_info_bubble, mapView) {
-    override fun onOpen(item: Any) {
-        val overlay = item as OverlayWithIW
-        mView.findViewById<TextView>(R.id.bubble_title).text = overlay.title ?: ""
-        mView.findViewById<TextView>(R.id.bubble_description).text = overlay.snippet ?: ""
-    }
-
-    override fun onClose() {}
-}
-
-private fun makeMarkerIcon(resources: Resources, color: Int): Drawable {
-    val density = resources.displayMetrics.density
-    val size = (14f * density).toInt().coerceAtLeast(14)
-    val bmp = createBitmap(size, size)
-    val c = Canvas(bmp)
-    val r = size / 2f
-    val p = Paint(Paint.ANTI_ALIAS_FLAG)
-    p.color = android.graphics.Color.WHITE
-    c.drawCircle(r, r, r, p)
-    p.color = color
-    c.drawCircle(r, r, r - 1.5f * density, p)
-    return bmp.toDrawable(resources)
-}
-
-private fun updateRoutes(
-    map: MapView,
-    routes: List<FlightRoute>,
-    lineColor: Int,
-    markerColor: Int,
-    airportByPos: Map<Pair<Double, Double>, Airport>,
-) {
-    map.overlays.clear()
-    map.overlays.add(CopyrightOverlay(map.context))
-    val infoWindow = MapInfoWindow(map)
-
-    // Tapping empty map closes any open info bubble.
-    map.overlays.add(
-        MapEventsOverlay(object : MapEventsReceiver {
-            override fun singleTapConfirmedHelper(p: GeoPoint): Boolean {
-                InfoWindow.closeAllInfoWindowsOn(map)
-                return true
-            }
-
-            override fun longPressHelper(p: GeoPoint): Boolean = false
-        })
-    )
-
-    // Route count per unique route (same departure/arrival flown multiple times)
-    val counts = HashMap<String, Int>()
-    routes.forEach { r ->
-        val k = "${r.depLat},${r.depLon}|${r.arrLat},${r.arrLon}"
-        counts[k] = (counts[k] ?: 0) + 1
-    }
-
-    val markerIcon = makeMarkerIcon(map.context.resources, markerColor)
-    val seenMarkers = HashSet<Pair<Double, Double>>()
-    routes.forEach { r ->
-        val dep = airportByPos[r.depLat to r.depLon]
-        val arr = airportByPos[r.arrLat to r.arrLon]
-        val depCode = airportLabel(dep)
-        val arrCode = airportLabel(arr)
-
-        val line = Polyline(map).apply {
-            isGeodesic = true // before setPoints: osmdroid adds the great-circle points as each point is added
-            setPoints(listOf(GeoPoint(r.depLat, r.depLon), GeoPoint(r.arrLat, r.arrLon)))
-            outlinePaint.color = lineColor
-            outlinePaint.strokeWidth = 3f
-            val key = "${r.depLat},${r.depLon}|${r.arrLat},${r.arrLon}"
-            val count = counts[key] ?: 1
-            title = "$depCode → $arrCode"
-            snippet = "$count flight${if (count == 1) "" else "s"}"
-            setInfoWindow(infoWindow)
-        }
-        map.overlays.add(line)
-
-        listOf(r.depLat to r.depLon, r.arrLat to r.arrLon).forEach { pt ->
-            if (!seenMarkers.add(pt)) return@forEach
-            val a = airportByPos[pt]
-            val marker = Marker(map).apply {
-                position = GeoPoint(pt.first, pt.second)
-                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                icon = markerIcon
-                title = airportLabel(a)
-                snippet = buildString {
-                    if (a != null) {
-                        if (a.city.isNotEmpty()) append(a.city)
-                        if (a.country.isNotEmpty()) {
-                            if (a.city.isNotEmpty()) append(", ")
-                            append(a.country)
+private fun RouteLegend(dark: Boolean) {
+    // The counts four to a row, then "Upcoming" on a line of its own.
+    val counts = RouteColors.Band.entries.filter { it != RouteColors.Band.UPCOMING }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        (counts.chunked(4) + listOf(listOf(RouteColors.Band.UPCOMING))).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                row.forEach { band ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        // The line on a patch of map, light or dark as the map is, so it looks as it does there.
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(Color((if (dark) MapPalette.DARK.land else MapPalette.LIGHT.land).toColorInt()))
+                                .padding(horizontal = 3.dp, vertical = 4.dp),
+                        ) {
+                            Box(Modifier.size(width = 14.dp, height = 3.dp).background(Color(band.color(dark))))
                         }
+                        Text(
+                            " ${band.label}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
-                setInfoWindow(infoWindow)
             }
-            map.overlays.add(marker)
         }
     }
-    map.invalidate()
-}
-
-private fun fitCamera(map: MapView, routes: List<FlightRoute>) {
-    val pts = routes.flatMap { listOf(GeoPoint(it.depLat, it.depLon), GeoPoint(it.arrLat, it.arrLon)) }
-    if (pts.isEmpty()) return
-    map.zoomToBoundingBox(BoundingBox.fromGeoPoints(pts), false)
 }

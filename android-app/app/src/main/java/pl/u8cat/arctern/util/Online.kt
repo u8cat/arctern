@@ -16,9 +16,10 @@ import org.json.JSONObject
 object Online {
     enum class Service(internal val key: String, val title: String, val description: String) {
         MAP_TILES(
-            "tiles", "2D map tiles",
-            "Map images for the 2D map, from OpenStreetMap, OpenTopoMap, CARTO or USGS, depending on the map style. " +
-                "When off, the 2D map shows only areas you have viewed before. The 3D globe never needs the internet.",
+            "tiles", "Map detail",
+            "Roads, towns and airport runways as you zoom in, from OpenFreeMap (tiles.openfreemap.org), which sees the " +
+                "map area you view. What you have seen stays on the phone for later. When off, the globe and the map " +
+                "show the world map that comes with the app, and places you viewed before.",
         ),
         OSM_LOOKUPS(
             "osm", "Runways and gates from OpenStreetMap",

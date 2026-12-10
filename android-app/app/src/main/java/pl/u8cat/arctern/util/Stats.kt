@@ -10,6 +10,8 @@ data class FlightRoute(
     val depLat: Double, val depLon: Double,
     val arrLat: Double, val arrLon: Double,
     val flight: Flight? = null,
+    /** The flight hasn't left yet. */
+    val upcoming: Boolean = false,
 )
 
 data class OverallStats(
@@ -79,8 +81,8 @@ object Stats {
         return counts.toList()
     }
 
-    /** Routes with resolved coordinates, for the map. */
-    fun mapRoutes(flights: List<Flight>, ref: ReferenceData): List<FlightRoute> {
+    /** Routes with resolved coordinates, for the map; those of the flights in [upcoming] (ids) are marked so. */
+    fun mapRoutes(flights: List<Flight>, ref: ReferenceData, upcoming: Set<String> = emptySet()): List<FlightRoute> {
         val out = mutableListOf<FlightRoute>()
         for (f in flights) {
             val depCode = f.departureIata.ifEmpty { f.departureIcao }
@@ -90,7 +92,7 @@ object Stats {
             val arr = ref.airportOn(arrCode, f.flightDate) ?: ref.airport(arrCode) ?: continue
             if (dep.lat == 0.0 && dep.lon == 0.0) continue
             if (arr.lat == 0.0 && arr.lon == 0.0) continue
-            out += FlightRoute(dep.lat, dep.lon, arr.lat, arr.lon, f)
+            out += FlightRoute(dep.lat, dep.lon, arr.lat, arr.lon, f, upcoming = f.id in upcoming)
         }
         return out
     }
