@@ -165,8 +165,6 @@ dependencies {
     // Coroutines
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 
-    // JSON
-    implementation("org.json:json:20240303")
 
     // SVG drawing, for airline icons the user picks as SVG files (Apache-2.0)
     implementation("com.caverock:androidsvg-aar:1.4")
@@ -177,6 +175,9 @@ dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
 
     testImplementation("junit:junit:4.13.2")
+    // Android has org.json built in, and its copy always wins at run time: bundling another let R8 inline that
+    // copy's internals into release builds, which then crashed. The JVM unit tests, which lack Android's, get this one.
+    testImplementation("org.json:json:20240303")
 }
 
 object Http {

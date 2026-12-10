@@ -5,6 +5,9 @@
 <p align="center"><img src="fastlane/metadata/android/en-US/images/icon.png" width="128" alt="Arctern logo"></p>
 
 <p align="center">
+  <a href="https://github.com/u8cat/arctern/releases">
+    <img src="https://img.shields.io/github/v/release/u8cat/arctern" alt="Release">
+  </a>
   <a href="https://github.com/u8cat/arctern/actions/workflows/build.yml">
     <img src="https://github.com/u8cat/arctern/actions/workflows/build.yml/badge.svg?branch=main" alt="Build">
   </a>
@@ -44,6 +47,10 @@
 ## Usage
 
 Tap **+** in *My Flights* and enter at least a date and the two airports (IATA or ICAO codes); everything else is optional. To try Arctern with demo data, tap **Load sample flights** in **Settings**.
+
+## Download
+
+Get the APK from the [Releases page](https://github.com/u8cat/arctern/releases).
 
 ## Build
 

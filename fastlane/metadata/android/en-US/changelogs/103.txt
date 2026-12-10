@@ -1,0 +1,4 @@
+- Maps on MapLibre: a globe with the real stars behind it, and a flat map; a world map comes with the app, with more detail online from OpenFreeMap
+- Routes coloured by how often you flew them; tap an airport or a route
+- A map in each flight's details, with its track
+- New sample flights
