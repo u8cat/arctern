@@ -12,7 +12,7 @@ It describes version 0.1.2 (version code 102, database version 3). Source paths 
 
 **Targets.** `minSdk` 26, `compileSdk`/`targetSdk` 36, JVM 17. Application id `pl.u8cat.arctern`; debug builds add `.debug` ("Arctern Debug"), so they install beside a release. APKs are named `arctern-<versionName>-<variant>.apk`.
 
-**Structure.** The welcome screen shows until the online-services choice is made (`Online.chosen`); then five tabs: Dashboard, My Flights, Map, Stats, Settings. Each tab has its own `ArcternViewModel`, so shared state lives in process-wide singletons (`FlightRepository`, `EditHistory`, the settings, `AirlineIcons`, the import conflict queue). Every change to a flight goes through the view model: the flight is [enriched](#enrichment) and, for user edits, recorded in the [edit history](#edit-history-undo-and-redo).
+**Structure.** The welcome screen shows until the online-services choice is made (`Online.chosen`); then five tabs: Dashboard, My Flights, Map, Stats, Settings. My Flights has three views: Needs attention, Upcoming (soonest first) and Past. In date order, each month's trips sit under a header that stays at the top while they scroll by, and a list of 20 trips or more over two years or more gets a handle on the right edge, shown while it scrolls, that goes year by year when dragged: the list jumps to the top of each year. Each tab has its own `ArcternViewModel`, so shared state lives in process-wide singletons (`FlightRepository`, `EditHistory`, the settings, `AirlineIcons`, the import conflict queue). Every change to a flight goes through the view model: the flight is [enriched](#enrichment) and, for user edits, recorded in the [edit history](#edit-history-undo-and-redo).
 
 ## Data model
 

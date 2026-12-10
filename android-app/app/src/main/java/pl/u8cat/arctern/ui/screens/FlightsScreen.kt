@@ -6,6 +6,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -87,6 +88,10 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -115,10 +120,11 @@ private val sortOptions = listOf(
     "duration" to "Duration",
 )
 
-/** The year selector's "Upcoming" choice (0 = all years). */
+/** My Flights' views: the trips that are over ("Past"), those with a flight still to leave, and those needing attention. */
+private const val PAST = 0
 private const val UPCOMING = -1
 
-/** The year selector's "Needs attention" choice: trips with a flight that has a problem marker or lacks a detail. */
+/** Trips with a flight that has a problem marker or lacks a detail. */
 private const val ATTENTION = -2
 
 /** The trips (cards) in the chosen order; by date, the latest first, or the soonest first for flights to come. */
@@ -146,6 +152,7 @@ private fun matchesQuery(f: Flight, query: String): Boolean {
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class) // LazyListScope.stickyHeader
 @Composable
 fun FlightsScreen(
     vm: ArcternViewModel = viewModel(),
@@ -165,7 +172,7 @@ fun FlightsScreen(
     var detail by remember { mutableStateOf<Flight?>(null) }
     // The order, the year, the search and the place in the list are kept while another tab is open.
     var sortKey by rememberSaveable { mutableStateOf("date") }
-    var selectedYear by rememberSaveable { mutableIntStateOf(0) }
+    var view by rememberSaveable { mutableIntStateOf(PAST) }
     var sortMenuOpen by remember { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var searchVisible by rememberSaveable { mutableStateOf(true) }
@@ -184,36 +191,38 @@ fun FlightsScreen(
         }
     }
     val milestones by vm.milestones.collectAsStateWithLifecycle()
-    // One card per trip. "All" and the years list the trips that are over; "Upcoming" those with a flight still to
-    // leave, soonest first when sorted by date. A trip counts in the year of its first flight; a search finds a trip
-    // by any of its flights.
+    // One card per trip. "Past" lists the trips that are over; "Upcoming" those with a flight still to leave, soonest
+    // first when sorted by date. A trip goes under the month of its first flight; a search finds a trip by any of its
+    // flights.
     val trips = remember(flights) { listTrips(flights) }
     val (upcomingTrips, pastTrips) = remember(trips, now) { trips.partition { !FlightTimes.departedBy(it.last(), now) } }
-    val years = remember(pastTrips) { pastTrips.map { Format.year(it.first().flightDate) }.toSet().sortedDescending() }
     val attentionTrips = remember(trips, issues) { trips.filter { trip -> trip.any { Attention.needed(it, issues[it.id]) } } }
     val attentionCount = remember(attentionTrips, issues) { attentionTrips.sumOf { trip -> trip.count { Attention.needed(it, issues[it.id]) } } }
-    // A chosen year or "Upcoming" with nothing left in it (e.g. after a restore) goes back to "All"; not before the
-    // flights have loaded.
-    // "Needs attention" stays when nothing is left in it, saying so.
-    val viewIsEmpty = when (selectedYear) {
+    // "Upcoming" with nothing left in it (e.g. after a restore), or a year kept from an older version, goes back to
+    // "Past", once the flights have loaded. "Needs attention" stays when nothing is left in it, saying so.
+    val viewIsEmpty = when (view) {
         UPCOMING -> upcomingTrips.isEmpty()
-        ATTENTION, 0 -> false
-        else -> selectedYear !in years
+        ATTENTION, PAST -> false
+        else -> true
     }
     if (trips.isNotEmpty() && viewIsEmpty) {
-        selectedYear = 0
+        view = PAST
     }
-    val display = remember(pastTrips, upcomingTrips, attentionTrips, sortKey, selectedYear, query) {
-        val shown = when (selectedYear) {
+    val display = remember(pastTrips, upcomingTrips, attentionTrips, sortKey, view, query) {
+        val shown = when (view) {
             UPCOMING -> sortTrips(upcomingTrips, sortKey, soonestFirst = true)
             ATTENTION -> sortTrips(attentionTrips, sortKey, soonestFirst = false)
-            0 -> sortTrips(pastTrips, sortKey, soonestFirst = false)
-            else -> sortTrips(pastTrips.filter { Format.year(it.first().flightDate) == selectedYear }, sortKey, soonestFirst = false)
+            else -> sortTrips(pastTrips, sortKey, soonestFirst = false)
         }
         shown.filter { trip -> trip.any { matchesQuery(it, query) } }
     }
+    // In date order, the trips under a header for each month (and over a long list, a scrubber through the years).
+    val sections = remember(display, sortKey) { if (sortKey == "date") monthSections(display) else null }
     val selection = remember(selected, flights) { flights.mapTo(HashSet()) { it.id }.let { ids -> selected.filter { it in ids }.toSet() } }
     val listState = rememberLazyListState()
+    val focusManager = LocalFocusManager.current
+    // The search box and the chips under it hide while the list scrolls down and come back when it scrolls up; not
+    // while the search box has the focus or holds a search.
     val searchScrollThreshold = with(LocalDensity.current) { 12.dp.toPx() }
     val keepSearchVisible = searchFocused || query.isNotEmpty()
     val searchScrollConnection = remember(searchScrollThreshold, keepSearchVisible) {
@@ -225,6 +234,8 @@ fun FlightsScreen(
                 available: Offset,
                 source: NestedScrollSource,
             ): Offset {
+                // Dragging the list is done with typing: the search box lets go of the focus and the keyboard closes.
+                if (searchFocused && source == NestedScrollSource.UserInput) focusManager.clearFocus()
                 if (keepSearchVisible) return Offset.Zero
 
                 val delta = if (searchVisible) consumed.y else consumed.y + available.y
@@ -250,7 +261,7 @@ fun FlightsScreen(
     // Jump to the top when the order, year or search changes, so the new order is immediately visible; coming back
     // from another tab, or a split, merge or edit, keeps the place in the list.
     LaunchedEffect(Unit) {
-        snapshotFlow { Triple(sortKey, selectedYear, query) }.drop(1).collect {
+        snapshotFlow { Triple(sortKey, view, query) }.drop(1).collect {
             listState.scrollToItem(0)
             searchVisible = true
         }
@@ -261,6 +272,7 @@ fun FlightsScreen(
     }
 
     BackHandler(enabled = selection.isNotEmpty() && !showForm && detail == null) { selected = emptySet() }
+    BackHandler(enabled = searchFocused && !showForm && detail == null) { focusManager.clearFocus() }
 
     // System back gesture behaves like the in-app back arrow.
     BackHandler(enabled = showForm || detail != null) {
@@ -400,6 +412,23 @@ fun FlightsScreen(
         return
     }
 
+    @Composable
+    fun TripItem(trip: List<Flight>) {
+        Column {
+            if (view == ATTENTION) AttentionNote(trip, issues)
+            TripCard(
+                trip = trip,
+                issues = issues,
+                now = now,
+                taxi = ref?.taxiTimes,
+                selected = selection,
+                onClick = { f -> if (selection.isEmpty()) detail = f else selected = selection.toggled(f.id) },
+                onLongClick = { f -> selected = selection.toggled(f.id) },
+                onSplit = { f -> vm.splitTrip(f.id) },
+            )
+        }
+    }
+
     Scaffold(
         topBar = {
             if (selection.isEmpty()) {
@@ -470,60 +499,63 @@ fun FlightsScreen(
                     enter = fadeIn() + expandVertically(expandFrom = Alignment.Top),
                     exit = fadeOut() + shrinkVertically(shrinkTowards = Alignment.Top),
                 ) {
-                    OutlinedTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        placeholder = { Text("Search reg, airline, airport…") },
-                        singleLine = true,
-                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                        trailingIcon = {
-                            if (query.isNotEmpty()) {
-                                IconButton(onClick = { query = "" }) { Icon(Icons.Default.Close, contentDescription = "Clear") }
-                            }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 8.dp)
-                            .onFocusChanged {
-                                searchFocused = it.isFocused
-                                if (it.isFocused) searchVisible = true
-                            },
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Box {
-                        YearChip(
-                            label = "Sort: ${sortOptions.first { it.first == sortKey }.second}",
-                            selected = false,
-                            onClick = { sortMenuOpen = true },
-                        )
-                        DropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }) {
-                            sortOptions.forEach { (key, label) ->
-                                DropdownMenuItem(
-                                    text = { Text(if (key == sortKey) "✓ $label" else label) },
-                                    onClick = {
-                                        sortKey = key
-                                        sortMenuOpen = false
-                                    },
-                                )
-                            }
-                        }
-                    }
-                    if (years.isNotEmpty() || upcomingTrips.isNotEmpty() || attentionCount > 0) {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            val attention = if (attentionCount > 0 || selectedYear == ATTENTION) listOf(ATTENTION) else emptyList()
-                            items(attention + (if (upcomingTrips.isEmpty()) emptyList() else listOf(UPCOMING)) + listOf(0) + years) { y ->
-                                val label = when (y) {
-                                    ATTENTION -> "Needs attention ($attentionCount)"
-                                    UPCOMING -> "Upcoming (${upcomingTrips.sumOf { it.size }})"
-                                    0 -> "All"
-                                    else -> "$y"
+                    Column {
+                        OutlinedTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            placeholder = { Text("Search reg, airline, airport…") },
+                            singleLine = true,
+                            // The keyboard's search key closes it; the list already follows each letter typed.
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                            trailingIcon = {
+                                if (query.isNotEmpty()) {
+                                    IconButton(onClick = { query = "" }) { Icon(Icons.Default.Close, contentDescription = "Clear") }
                                 }
-                                YearChip(label, selected = selectedYear == y, onClick = { selectedYear = y })
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp)
+                                .onFocusChanged {
+                                    searchFocused = it.isFocused
+                                    if (it.isFocused) searchVisible = true
+                                },
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box {
+                                YearChip(
+                                    label = "Sort: ${sortOptions.first { it.first == sortKey }.second}",
+                                    selected = false,
+                                    onClick = { sortMenuOpen = true },
+                                )
+                                DropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }) {
+                                    sortOptions.forEach { (key, label) ->
+                                        DropdownMenuItem(
+                                            text = { Text(if (key == sortKey) "✓ $label" else label) },
+                                            onClick = {
+                                                sortKey = key
+                                                sortMenuOpen = false
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                            // The years are in the list itself: under month headers, with the scrubber to go through them.
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                val attention = if (attentionCount > 0 || view == ATTENTION) listOf(ATTENTION) else emptyList()
+                                items(attention + (if (upcomingTrips.isEmpty()) emptyList() else listOf(UPCOMING)) + listOf(PAST)) { v ->
+                                    val label = when (v) {
+                                        ATTENTION -> "Needs attention ($attentionCount)"
+                                        UPCOMING -> "Upcoming (${upcomingTrips.sumOf { it.size }})"
+                                        else -> "Past"
+                                    }
+                                    YearChip(label, selected = view == v, onClick = { view = v })
+                                }
                             }
                         }
                     }
@@ -543,7 +575,7 @@ fun FlightsScreen(
                         Text(
                             when {
                                 query.isNotBlank() -> "No matches for \"${query.trim()}\""
-                                selectedYear == ATTENTION -> "Nothing needs your attention"
+                                view == ATTENTION -> "Nothing needs your attention"
                                 else -> "No flights here"
                             },
                             style = MaterialTheme.typography.bodyMedium,
@@ -551,28 +583,27 @@ fun FlightsScreen(
                         )
                     }
                 } else {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .nestedScroll(searchScrollConnection),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 90.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        items(display, key = { it.first().id }, contentType = { "trip" }) { trip ->
-                            Column {
-                                if (selectedYear == ATTENTION) AttentionNote(trip, issues)
-                                TripCard(
-                                    trip = trip,
-                                    issues = issues,
-                                    now = now,
-                                    taxi = ref?.taxiTimes,
-                                    selected = selection,
-                                    onClick = { f -> if (selection.isEmpty()) detail = f else selected = selection.toggled(f.id) },
-                                    onLongClick = { f -> selected = selection.toggled(f.id) },
-                                    onSplit = { f -> vm.splitTrip(f.id) },
-                                )
+                    Box(Modifier.fillMaxSize()) {
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .nestedScroll(searchScrollConnection),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 90.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            if (sections == null) {
+                                items(display, key = { it.first().id }, contentType = { "trip" }) { TripItem(it) }
+                            } else {
+                                sections.forEachIndexed { i, s ->
+                                    stickyHeader(key = "month-$i-${s.year}-${s.month}", contentType = "month") { MonthHeader(s) }
+                                    items(s.trips, key = { it.first().id }, contentType = { "trip" }) { TripItem(it) }
+                                }
                             }
+                        }
+                        if (sections != null && wantsScrubber(sections)) {
+                            // Clear of the add button at the bottom.
+                            YearScrubber(listState, sections, Modifier.fillMaxSize().padding(top = 4.dp, bottom = 88.dp))
                         }
                     }
                 }
