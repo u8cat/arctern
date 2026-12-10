@@ -87,7 +87,7 @@ Private SharedPreferences, loaded at app start; each group also serialises to JS
 - `airports.json`: `{id, name, city, country, iata, icao, latitude, longitude, altitude, timezone, dst, tzDatabase, type, source, validFrom?, validTo?}`; rows with neither code are skipped. From OurAirports, mwgg/Airports (zones), Wikidata and OpenTravelData.
 - `airlines.json`: `{name, iata, icao, callsign, logo, validFrom?, validTo?}`; `planes.json`: `{name, iata, icao}`.
 - `taxi-times.json`: `{"airports": {IATA: [outMin, inMin]}}`, medians for US airports with ≥ 300 flights (US DOT BTS, January and July 2025).
-- `continents.json`: country name → `AF`/`AN`/`AS`/`EU`/`NA`/`OC`/`SA`; `country-codes.json` and `flags/` give each country's flag. Also `sample-flights.csv` (replaces all flights when loaded) and [airline icons](#airline-icons).
+- `continents.json`: country name → `AF`/`AN`/`AS`/`EU`/`NA`/`OC`/`SA` (from OurAirports' countries); `country-codes.json` and `flags/` give each country's flag. Also `sample-flights.csv` (replaces all flights when loaded) and [airline icons](#airline-icons).
 
 ### Indexing and lookups
 
@@ -555,6 +555,8 @@ Outside these switches: a **Replace all** restore applies the backup's `online` 
 **Toolchain.** Gradle 8.13, Android Gradle Plugin 8.11.1, KSP 2.2.21-2.0.5. From `android-app/`: `./gradlew build` (APKs, lint, tests), `assembleDebug`, `testDebugUnitTest`. Lint errors fail `build`. Release builds are signed with the key in `keystore.properties` at the repository root (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`; not in git); without it a release build fails. Release builds leave out unused code and resources (R8, `proguard-rules.pro`) but keep all names (`-dontobfuscate`), so stack traces need no mapping file. Native code ships for `arm64-v8a`, `armeabi-v7a` and `x86_64` (not 32-bit x86), compressed in the APK (`useLegacyPackaging`): one APK serves every phone, so this keeps both the download and the installed size smaller.
 
 **Map data.** Downloaded while building into `build/generated/assets/`, not kept in git: `fetchWorldMap` reads `build-metadata.protomaps.dev/builds.json` and cuts zoom 0–4 out of the newest build with schema 4 (`build.protomaps.com/<date>.pmtiles`, by HTTP range requests), kept until the build folder is cleaned; `fetchMapFonts` takes glyph ranges from `protomaps/basemaps-assets` at a fixed commit, each checked against its SHA-256: Noto Sans Regular (Latin, Greek, Cyrillic, Hebrew, Arabic with its presentation forms, Devanagari, Thai, punctuation), Medium (Latin) and the pre-shaped Devanagari font.
+
+**Licences.** The AboutLibraries plugin lists the libraries the app ships, direct and indirect (BOMs left out), into `R.raw.aboutlibraries` on every build, offline; Settings → Legal information shows them by owner (three or more under one licence share a row), with licence texts from `assets/licenses` (`Legal.libraries`). Strict mode stops the build on a licence other than Apache 2.0, public domain (CC0-1.0, Unlicense) or MapLibre's BSD 2-Clause. Works the list can't see (Flybook, `desugar_jdk_libs`) and the data are listed by hand. Public-domain data (OurAirports, Wikidata, BTS, Wikimedia Commons logos) needs no notice and gets none in the app.
 
 **Tests.** JVM unit tests in `android-app/app/src/test/` cover the logic without UI. Test data is made up: never put real flights of the app's users into tests or code.
 

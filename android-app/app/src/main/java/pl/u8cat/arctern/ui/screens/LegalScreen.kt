@@ -2,6 +2,8 @@ package pl.u8cat.arctern.ui.screens
 
 import android.content.Context
 import android.content.Intent
+import org.json.JSONObject
+import pl.u8cat.arctern.R
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
@@ -47,7 +49,9 @@ import pl.u8cat.arctern.ui.ScreenTopBar
 
 /**
  * What the Legal information screen lists: Arctern's own licence, then each third-party work the app ships whose
- * licence asks for a notice. The licence texts are plain-text assets (assets/licenses/, flag-icons' in assets/flags/).
+ * licence asks for a notice. The libraries are listed while building ([libraries], from AboutLibraries' list in
+ * R.raw.aboutlibraries); [software] holds what that list can't see. The licence texts are plain-text assets
+ * (assets/licenses/, flag-icons' in assets/flags/).
  */
 internal object Legal {
     /** A third-party work: its licence text is the asset [text], or null where a [link] to the licence is enough. */
@@ -55,40 +59,14 @@ internal object Legal {
 
     const val ARCTERN = "licenses/Arctern.txt"
     private const val APACHE = "licenses/Apache-2.0.txt"
-    private const val APACHE_2 = "Apache License 2.0"
-    private const val JETBRAINS = "Copyright JetBrains s.r.o. and contributors."
+    private const val MAPLIBRE = "licenses/MapLibre-Native-Android.txt"
 
+    /** Works the build's library list doesn't hold: where Arctern began, and what Android adds to the build itself. */
     val software = listOf(
         Notice(
             "Flybook", "MIT License", "licenses/Flybook.txt",
             "The initial version of Arctern is based on Flybook by Luchowl.",
         ),
-        Notice(
-            "Android Jetpack (AndroidX)", APACHE_2, APACHE,
-            "Jetpack Compose, Room, Navigation, Lifecycle and the other Android Jetpack libraries. Copyright " +
-                "The Android Open Source Project.",
-        ),
-        Notice(
-            "Kotlin standard library", APACHE_2, APACHE,
-            "Copyright JetBrains s.r.o. and Kotlin Programming Language contributors.",
-        ),
-        Notice("kotlinx.coroutines", APACHE_2, APACHE, JETBRAINS),
-        Notice("kotlinx.serialization", APACHE_2, APACHE, JETBRAINS),
-        Notice("JetBrains Java Annotations", APACHE_2, APACHE, JETBRAINS),
-        Notice(
-            "Guava: ListenableFuture", APACHE_2, APACHE,
-            "Used by the Android Jetpack libraries. Copyright The Guava Authors.",
-        ),
-        Notice(
-            "MapLibre Native", "BSD 2-Clause License", "licenses/MapLibre-Native-Android.txt",
-            "Draws the globe and the map. The notice also covers the libraries built into it, and MapLibre's gesture " +
-                "library.",
-        ),
-        Notice("MapLibre Java", APACHE_2, APACHE, "GeoJSON and geometry for the map. Copyright MapLibre contributors and Mapbox."),
-        Notice("OkHttp and Okio", APACHE_2, APACHE, "The map's downloads. Copyright Square, Inc."),
-        Notice("Gson", APACHE_2, APACHE, "Used by the map. Copyright Google LLC."),
-        Notice("Timber", APACHE_2, APACHE, "Used by the map. Copyright Jake Wharton."),
-        Notice("AndroidSVG", APACHE_2, APACHE, "Draws airline icons you add as SVG files."),
         Notice(
             "desugar_jdk_libs",
             "GNU GPL v2 with the Classpath Exception",
@@ -97,6 +75,66 @@ internal object Legal {
                 "Oracle and/or its affiliates.",
         ),
     )
+
+    /** Licence texts the app holds, by licence id; and the libraries whose notice is a file of their own. */
+    private val texts = mapOf("Apache-2.0" to APACHE)
+    private val ownTexts = mapOf(
+        // MapLibre's notice also holds those of the C++ libraries built into it, and its gesture library's licence.
+        "org.maplibre.gl:android-sdk-opengl" to MAPLIBRE,
+        "org.maplibre.gl:maplibre-android-gestures" to MAPLIBRE,
+    )
+    private val licenseNames = mapOf("Apache-2.0" to "Apache License 2.0", "BSD-2-Clause" to "BSD 2-Clause License")
+
+    /** Licences that put a work in the public domain (by id or name, any case): they ask for no notice. */
+    private val publicDomain = setOf("public domain", "cc0-1.0", "unlicense")
+
+    /** Whether [notice] needs neither a licence text nor a link: a work in the public domain. */
+    fun isPublicDomain(notice: Notice) = notice.license == PUBLIC_DOMAIN
+    private const val PUBLIC_DOMAIN = "Public domain"
+
+    /** A library in the build's list. */
+    private class Library(val id: String, val name: String, val version: String, val owner: String?, val licenses: List<String>)
+
+    /**
+     * The notices for the libraries in AboutLibraries' [json]: one for each owner with three libraries or more under
+     * the same licence (their names listed), one for each other library, by name.
+     */
+    fun libraries(json: String): List<Notice> {
+        val root = JSONObject(json)
+        val licenses = root.optJSONObject("licenses") ?: JSONObject()
+        val array = root.getJSONArray("libraries")
+        val libs = (0 until array.length()).map { i ->
+            val o = array.getJSONObject(i)
+            val owner = o.optJSONObject("organization")?.optString("name")?.takeIf { it.isNotBlank() }
+                ?: o.optJSONArray("developers")?.optJSONObject(0)?.optString("name")?.takeIf { it.isNotBlank() }
+            val ids = o.optJSONArray("licenses")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty()
+            Library(o.getString("uniqueId"), o.optString("name").ifBlank { o.getString("uniqueId") }, o.optString("artifactVersion"), owner, ids)
+        }
+        fun licenseName(id: String): String {
+            val name = licenses.optJSONObject(id)?.optString("name").orEmpty()
+            return when {
+                id.lowercase() in publicDomain || name.lowercase() in publicDomain -> PUBLIC_DOMAIN
+                else -> licenseNames[id] ?: name.ifBlank { id }
+            }
+        }
+        fun notice(name: String, members: List<Library>, about: String): Notice {
+            val ids = members.flatMap { it.licenses }.distinct()
+            val text = members.firstNotNullOfOrNull { ownTexts[it.id] } ?: ids.firstNotNullOfOrNull { texts[it] }
+            val link = ids.firstNotNullOfOrNull { licenses.optJSONObject(it)?.optString("url")?.takeIf { u -> u.isNotBlank() } }
+            return Notice(name, ids.joinToString(", ") { licenseName(it) }.ifEmpty { "Licence not stated" }, text, about, link)
+        }
+        val groups = libs.groupBy { it.owner to it.licenses }
+        val out = mutableListOf<Notice>()
+        for ((key, members) in groups) {
+            val owner = key.first
+            if (owner != null && members.size >= 3) {
+                out += notice(owner, members, "${members.size} libraries: " + members.sortedBy { it.name.lowercase() }.joinToString(", ") { "${it.name} ${it.version}".trim() } + ".")
+            } else {
+                for (m in members) out += notice(m.name, listOf(m), listOfNotNull("${m.id} ${m.version}".trim(), owner?.let { "by $it" }).joinToString(", ") + ".")
+            }
+        }
+        return out.sortedBy { it.name.lowercase() }
+    }
 
     val data = listOf(
         Notice("mwgg/Airports", "MIT License", "licenses/mwgg-Airports.txt", "Airport time zones."),
@@ -146,7 +184,12 @@ internal object Legal {
 @Composable
 fun LegalScreen(onBack: () -> Unit) {
     var open by rememberSaveable { mutableStateOf<String?>(null) }
-    val notice = (Legal.software + Legal.data).firstOrNull { it.name == open }
+    val context = LocalContext.current
+    // The libraries as the build listed them, after the works that list can't see.
+    val software = remember {
+        Legal.software + Legal.libraries(context.resources.openRawResource(R.raw.aboutlibraries).bufferedReader().use { it.readText() })
+    }
+    val notice = (software + Legal.data).firstOrNull { it.name == open }
     val listScroll = rememberScrollState()
     fun back() {
         if (notice != null) open = null else onBack()
@@ -166,7 +209,7 @@ fun LegalScreen(onBack: () -> Unit) {
         contentWindowInsets = WindowInsets(0),
     ) { pad ->
         if (notice == null) {
-            LegalList(listScroll, Modifier.padding(pad)) { open = it.name }
+            LegalList(software, listScroll, Modifier.padding(pad)) { open = it.name }
         } else {
             NoticePage(notice, Modifier.padding(pad))
         }
@@ -174,7 +217,7 @@ fun LegalScreen(onBack: () -> Unit) {
 }
 
 @Composable
-private fun LegalList(scroll: ScrollState, modifier: Modifier, onOpen: (Legal.Notice) -> Unit) {
+private fun LegalList(software: List<Legal.Notice>, scroll: ScrollState, modifier: Modifier, onOpen: (Legal.Notice) -> Unit) {
     val context = LocalContext.current
     val own = remember { Legal.paragraphs(readAsset(context, Legal.ARCTERN)) }
     Column(
@@ -201,7 +244,7 @@ private fun LegalList(scroll: ScrollState, modifier: Modifier, onOpen: (Legal.No
                 LicenceText(own)
             }
         }
-        NoticeGroup("Software", Legal.software, onOpen)
+        NoticeGroup("Software", software, onOpen)
         NoticeGroup("Data", Legal.data, onOpen)
     }
 }

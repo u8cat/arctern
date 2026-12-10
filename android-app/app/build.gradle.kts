@@ -14,6 +14,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.google.devtools.ksp")
+    id("com.mikepenz.aboutlibraries.plugin.android")
 }
 
 val keystoreProperties = Properties().apply {
@@ -96,6 +97,30 @@ android {
 kotlin {
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_17)
+    }
+}
+
+// The libraries the app ships, direct and indirect, with their licences, listed while building (R.raw.aboutlibraries)
+// for Settings → Legal information. Nothing is fetched: licence texts come from the app's own assets/licenses.
+aboutLibraries {
+    offlineMode = true
+    collect {
+        includePlatform = false // version lists (BOMs), which ship no code
+    }
+    export {
+        excludeFields.addAll("funding")
+    }
+    license {
+        // A library under a licence the app has no text for (Legal.libraries) stops the build, to add its text first.
+        strictMode = com.mikepenz.aboutlibraries.plugin.StrictMode.FAIL
+        // Matched by licence id or name. Public domain asks nothing, under whatever name a library gives it.
+        allowedLicenses.addAll("Apache-2.0", "Public Domain", "CC0-1.0", "Unlicense")
+        allowedLicensesMap = mapOf(
+            "BSD-2-Clause" to listOf("org.maplibre.gl"), // its notice file, licenses/MapLibre-Native-Android.txt
+        )
+    }
+    library {
+        duplicationMode = com.mikepenz.aboutlibraries.plugin.DuplicateMode.MERGE
     }
 }
 
