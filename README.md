@@ -2,7 +2,7 @@
 
 <p align="center">A private, offline flight logbook for Android.</p>
 
-<p align="center"><img src="logo.png" width="128" alt="Arctern logo"></p>
+<p align="center"><img src="fastlane/metadata/android/en-US/images/icon.png" width="128" alt="Arctern logo"></p>
 
 <p align="center">
   <a href="https://github.com/u8cat/arctern/actions/workflows/build.yml">
@@ -30,20 +30,20 @@
 
 <table>
   <tr>
-    <td style="border: 1px solid #d0d7de; padding: 8px;"><img src="docs/screenshots/screenshot-1.png" width="200" height="400" style="object-fit: contain; width: 200px; height: 400px;" alt="Screenshot 1"></td>
-    <td style="border: 1px solid #d0d7de; padding: 8px;"><img src="docs/screenshots/screenshot-2.png" width="200" height="400" style="object-fit: contain; width: 200px; height: 400px;" alt="Screenshot 2"></td>
-    <td style="border: 1px solid #d0d7de; padding: 8px;"><img src="docs/screenshots/screenshot-3.png" width="200" height="400" style="object-fit: contain; width: 200px; height: 400px;" alt="Screenshot 3"></td>
+    <td style="border: 1px solid #d0d7de; padding: 8px;"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.png" width="200" height="414" style="object-fit: contain; width: 200px; height: 414px;" alt="Screenshot 1"></td>
+    <td style="border: 1px solid #d0d7de; padding: 8px;"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/2.png" width="200" height="414" style="object-fit: contain; width: 200px; height: 414px;" alt="Screenshot 2"></td>
+    <td style="border: 1px solid #d0d7de; padding: 8px;"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/3.png" width="200" height="414" style="object-fit: contain; width: 200px; height: 414px;" alt="Screenshot 3"></td>
   </tr>
   <tr>
-    <td style="border: 1px solid #d0d7de; padding: 8px;"><img src="docs/screenshots/screenshot-4.png" width="200" height="400" style="object-fit: contain; width: 200px; height: 400px;" alt="Screenshot 4"></td>
-    <td style="border: 1px solid #d0d7de; padding: 8px;"><img src="docs/screenshots/screenshot-5.png" width="200" height="400" style="object-fit: contain; width: 200px; height: 400px;" alt="Screenshot 5"></td>
-    <td style="border: 1px solid #d0d7de; padding: 8px;"><img src="docs/screenshots/screenshot-6.png" width="200" height="400" style="object-fit: contain; width: 200px; height: 400px;" alt="Screenshot 6"></td>
+    <td style="border: 1px solid #d0d7de; padding: 8px;"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/4.png" width="200" height="414" style="object-fit: contain; width: 200px; height: 414px;" alt="Screenshot 4"></td>
+    <td style="border: 1px solid #d0d7de; padding: 8px;"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/5.png" width="200" height="414" style="object-fit: contain; width: 200px; height: 414px;" alt="Screenshot 5"></td>
+    <td style="border: 1px solid #d0d7de; padding: 8px;"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/6.png" width="200" height="414" style="object-fit: contain; width: 200px; height: 414px;" alt="Screenshot 6"></td>
   </tr>
 </table>
 
 ## Usage
 
-Tap **+** in *My Flights* and enter at least a date and the two airports (IATA or ICAO codes); everything else is optional. To try Arctern with demo data, tap **Load sample flights** in **Settings**, or import [sample-flights.csv](sample-flights.csv).
+Tap **+** in *My Flights* and enter at least a date and the two airports (IATA or ICAO codes); everything else is optional. To try Arctern with demo data, tap **Load sample flights** in **Settings**.
 
 ## Build
 
