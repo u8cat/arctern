@@ -1,0 +1,9 @@
+- Light and dark themes
+- Trips as boarding-pass cards with airline icons (bundled or your own); merge and split trips
+- Flight details as a timeline with country flags, track distance and speed; editing in sections
+- My Flights: Needs attention, month headers, a year scrubber
+- Undo and redo
+- Stats: chart bars and delay counts open their flights
+- Settings in groups; date, clock and number formats
+- Backups keep your settings; a welcome tour
+- More data checks; airport and airline fixes
