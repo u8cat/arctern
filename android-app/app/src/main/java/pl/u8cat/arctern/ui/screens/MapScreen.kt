@@ -70,6 +70,8 @@ import pl.u8cat.arctern.ui.map.MapPalette
 import pl.u8cat.arctern.ui.map.MapRoute
 import pl.u8cat.arctern.ui.map.MapStyle
 import pl.u8cat.arctern.ui.map.RouteCard
+import pl.u8cat.arctern.ui.map.SkyView
+import pl.u8cat.arctern.ui.map.SpaceBackdrop
 import pl.u8cat.arctern.util.Online
 import pl.u8cat.arctern.util.RouteColors
 import pl.u8cat.arctern.util.Stats
@@ -141,6 +143,8 @@ fun MapScreen(vm: ArcternViewModel = viewModel()) {
     var expanded by remember { mutableStateOf(false) }
     var route by remember { mutableStateOf<MapRoute?>(null) }
     val touch = with(LocalDensity.current) { 22.dp.toPx() }
+    // Where the globe faces, for the stars behind it; read only when they are drawn.
+    val sky = remember { mutableStateOf<SkyView?>(null) }
 
     BackHandler(enabled = showSettings) { showSettings = false }
     BackHandler(enabled = detail != null) { detailId = null }
@@ -161,11 +165,16 @@ fun MapScreen(vm: ArcternViewModel = viewModel()) {
             contentWindowInsets = WindowInsets(0),
         ) { pad ->
             Box(Modifier.fillMaxSize().padding(pad)) {
+                // Space around the globe, seen through the map; always see-through, so a switch between light and
+                // dark only restyles the map and keeps its view.
+                SpaceBackdrop(dark, { sky.value }, Modifier.fillMaxSize())
                 ArcternMap(
                     style = style,
                     data = listOfNotNull(MapStyle.AIRPORTS to airportJson, routeJson?.let { MapStyle.ROUTES to it }).toMap(),
                     modifier = Modifier.fillMaxSize(),
+                    transparent = true,
                     placeCamera = { map, width, height -> placeCamera(map, airports, globe = viewId == "globe", width, height) },
+                    onCamera = { c -> c.target?.let { sky.value = SkyView(it.latitude, it.longitude, c.bearing) } },
                     onClick = { map, at ->
                         val near = RectF(at.x - touch, at.y - touch, at.x + touch, at.y + touch)
                         val airport = map.queryRenderedFeatures(near, MapStyle.AIRPORT_LAYER)

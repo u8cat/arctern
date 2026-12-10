@@ -146,6 +146,13 @@ internal object Legal {
             link = "https://www.openstreetmap.org/copyright",
         ),
         Notice(
+            "HYG star database", "CC BY-SA 4.0", null,
+            "The stars behind the globe: positions and magnitudes of the stars to magnitude 6.5 from the HYG " +
+                "database v4.4 by David Nash (astronexus), cut down and converted. That star data is shared under " +
+                "the same licence.",
+            link = "https://creativecommons.org/licenses/by-sa/4.0/",
+        ),
+        Notice(
             "Noto Sans", "SIL Open Font License 1.1", "licenses/Noto-Sans-OFL.txt",
             "The map's labels. Copyright 2022 The Noto Project Authors.",
         ),

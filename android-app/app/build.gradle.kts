@@ -125,17 +125,21 @@ aboutLibraries {
 }
 
 // The map's bundled data is downloaded while building, not kept in git (docs/technical.md, "Maps and globe"): the
-// world map's low zoom levels from the newest Protomaps build, and the label fonts from a fixed commit, checked.
+// world map's low zoom levels from the newest Protomaps build, and the label fonts and stars from fixed commits, checked.
 val fetchWorldMap = tasks.register<FetchWorldMap>("fetchWorldMap") {
     outputDir.set(layout.buildDirectory.dir("generated/map/world"))
 }
 val fetchMapFonts = tasks.register<FetchMapFonts>("fetchMapFonts") {
     outputDir.set(layout.buildDirectory.dir("generated/map/fonts"))
 }
+val fetchStars = tasks.register<FetchStars>("fetchStars") {
+    outputDir.set(layout.buildDirectory.dir("generated/map/stars"))
+}
 androidComponents {
     onVariants { variant ->
         variant.sources.assets?.addGeneratedSourceDirectory(fetchWorldMap, FetchWorldMap::outputDir)
         variant.sources.assets?.addGeneratedSourceDirectory(fetchMapFonts, FetchMapFonts::outputDir)
+        variant.sources.assets?.addGeneratedSourceDirectory(fetchStars, FetchStars::outputDir)
     }
 }
 
@@ -297,6 +301,69 @@ abstract class FetchMapFonts : DefaultTask() {
     }
 
     private fun sha256(b: ByteArray) = MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
+}
+
+/**
+ * The stars behind the globe: those to magnitude [maxMagnitude] from the HYG database v4.4 (CC BY-SA 4.0, by David
+ * Nash) at [commit] on Codeberg, checked against its SHA-256, into `map/stars.bin` (CC BY-SA 4.0 too): the count
+ * (Int32), then for each star, brightest first, its direction (Float32 x, y, z: equatorial, J2000) and magnitude
+ * (Int16, hundredths), all little-endian. Done once: kept until the build folder is cleaned.
+ */
+abstract class FetchStars : DefaultTask() {
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
+    @get:Input val commit = "53e3df311869e813ace5f1ad2ec4ce909f13256c"
+    @get:Input val sha256 = "00b349893b9a53106dd488d8371e8d2fa586043e500bb3cdb8bff3931682197d"
+    @get:Input val maxMagnitude = 6.5
+
+    @TaskAction
+    fun fetch() {
+        val out = outputDir.get().file("map/stars.bin").asFile
+        if (out.isFile && out.length() > 0) return
+        val gz = Http.all("https://codeberg.org/astronexus/hyg/media/commit/$commit/data/hyg/CURRENT/hyg_v44.csv.gz")
+        val digest = MessageDigest.getInstance("SHA-256").digest(gz).joinToString("") { "%02x".format(it) }
+        if (digest != sha256) throw GradleException("hyg_v44.csv.gz from $commit does not match its SHA-256")
+        class Star(val x: Float, val y: Float, val z: Float, val mag: Double)
+        val stars = mutableListOf<Star>()
+        GZIPInputStream(gz.inputStream()).bufferedReader().useLines { lines ->
+            var columns: Map<String, Int> = emptyMap()
+            for (line in lines) {
+                val cells = csvCells(line)
+                if (columns.isEmpty()) { columns = cells.withIndex().associate { it.value to it.index }; continue }
+                fun cell(name: String) = cells[columns.getValue(name)]
+                if (cell("id") == "0") continue // the Sun
+                val mag = cell("mag").toDoubleOrNull() ?: continue
+                if (mag > maxMagnitude) continue
+                val ra = cell("rarad").toDouble()
+                val dec = cell("decrad").toDouble()
+                stars += Star((Math.cos(dec) * Math.cos(ra)).toFloat(), (Math.cos(dec) * Math.sin(ra)).toFloat(), Math.sin(dec).toFloat(), mag)
+            }
+        }
+        stars.sortBy { it.mag }
+        val buffer = ByteBuffer.allocate(4 + stars.size * 14).order(ByteOrder.LITTLE_ENDIAN)
+        buffer.putInt(stars.size)
+        for (s in stars) buffer.putFloat(s.x).putFloat(s.y).putFloat(s.z).putShort(Math.round(s.mag * 100).toInt().toShort())
+        out.parentFile.mkdirs()
+        val part = File(out.path + ".part")
+        part.writeBytes(buffer.array())
+        check(part.renameTo(out)) { "Could not move $part to $out" }
+        logger.lifecycle("${stars.size} stars to magnitude $maxMagnitude from HYG")
+    }
+
+    /** One CSV line's cells; quotes around a cell are dropped, and commas inside them kept. */
+    private fun csvCells(line: String): List<String> {
+        val cells = mutableListOf<String>()
+        val cell = StringBuilder()
+        var quoted = false
+        for (ch in line) {
+            when {
+                ch == '"' -> quoted = !quoted
+                ch == ',' && !quoted -> { cells += cell.toString(); cell.setLength(0) }
+                else -> cell.append(ch)
+            }
+        }
+        cells += cell.toString()
+        return cells
+    }
 }
 
 /** Cuts the lowest zoom levels out of a PMTiles v3 archive on the web, reading only the byte ranges it needs. */
