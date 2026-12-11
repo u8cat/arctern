@@ -63,6 +63,7 @@ import androidx.navigation.compose.rememberNavController
 import kotlinx.coroutines.launch
 import pl.u8cat.arctern.data.EditHistory
 import pl.u8cat.arctern.ui.ArcternTheme
+import pl.u8cat.arctern.ui.TabScreen
 import pl.u8cat.arctern.ui.Undo
 import pl.u8cat.arctern.ui.isAppInDarkTheme
 import androidx.compose.runtime.DisposableEffect
@@ -270,13 +271,13 @@ private fun ArcternRoot(start: StartWith, message: String?, onStarted: () -> Uni
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            composable("dashboard") { DashboardScreen() }
+            composable("dashboard") { TabScreen { DashboardScreen() } }
             composable("flights") {
-                FlightsScreen(openForm = openForm, onFormOpened = { openForm = false }, snackbar = snackbar, onUndoable = ::offerUndo)
+                TabScreen { FlightsScreen(openForm = openForm, onFormOpened = { openForm = false }, snackbar = snackbar, onUndoable = ::offerUndo) }
             }
-            composable("map") { MapScreen() }
-            composable("stats") { StatsScreen() }
-            composable("settings") { SettingsScreen(openImport = openImport, onImportOpened = { openImport = false }) }
+            composable("map") { TabScreen { MapScreen() } }
+            composable("stats") { TabScreen { StatsScreen() } }
+            composable("settings") { TabScreen { SettingsScreen(openImport = openImport, onImportOpened = { openImport = false }) } }
         }
     }
 }

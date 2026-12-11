@@ -145,6 +145,9 @@ fun MapScreen(vm: ArcternViewModel = viewModel()) {
     val touch = with(LocalDensity.current) { 22.dp.toPx() }
     // Where the globe faces, for the stars behind it; read only when they are drawn.
     val sky = remember { mutableStateOf<SkyView?>(null) }
+    // Where the map looks (latitude, longitude, zoom, bearing): each visit to the tab makes a new map, and it
+    // opens here. Kept while other tabs are open, and if Android closes the app in the background.
+    var lastView by rememberSaveable { mutableStateOf<DoubleArray?>(null) }
 
     BackHandler(enabled = showSettings) { showSettings = false }
     BackHandler(enabled = detail != null) { detailId = null }
@@ -173,8 +176,21 @@ fun MapScreen(vm: ArcternViewModel = viewModel()) {
                     data = listOfNotNull(MapStyle.AIRPORTS to airportJson, routeJson?.let { MapStyle.ROUTES to it }).toMap(),
                     modifier = Modifier.fillMaxSize(),
                     transparent = true,
-                    placeCamera = { map, width, height -> placeCamera(map, airports, globe = viewId == "globe", width, height) },
-                    onCamera = { c -> c.target?.let { sky.value = SkyView(it.latitude, it.longitude, c.bearing) } },
+                    placeCamera = { map, width, height ->
+                        val v = lastView
+                        if (v == null) placeCamera(map, airports, globe = viewId == "globe", width, height)
+                        else map.moveCamera(
+                            CameraUpdateFactory.newCameraPosition(
+                                CameraPosition.Builder().target(LatLng(v[0], v[1])).zoom(v[2]).bearing(v[3]).build(),
+                            ),
+                        )
+                    },
+                    onCamera = { c ->
+                        c.target?.let {
+                            sky.value = SkyView(it.latitude, it.longitude, c.bearing)
+                            lastView = doubleArrayOf(it.latitude, it.longitude, c.zoom, c.bearing)
+                        }
+                    },
                     onClick = { map, at ->
                         val near = RectF(at.x - touch, at.y - touch, at.x + touch, at.y + touch)
                         val airport = map.queryRenderedFeatures(near, MapStyle.AIRPORT_LAYER)

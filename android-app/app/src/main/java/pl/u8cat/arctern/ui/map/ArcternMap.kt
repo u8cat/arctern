@@ -42,7 +42,8 @@ internal object MapEngine {
  * A MapLibre map in Compose, following the screen's lifecycle. [style] is the style JSON ([MapStyle]); a new one
  * replaces the old. [data] fills the style's GeoJSON sources (source id to GeoJSON), again whenever it changes.
  * [placeCamera] places the camera, given the map's size in dp: once the first style has loaded and the map has its
- * size, and again whenever [cameraKey] changes. [onCamera] hears where the camera is, at each step of a move. [onClick] gets taps (screen pixels). A map that
+ * size, and again whenever [cameraKey] changes. [onCamera] hears where the camera is, at each step of a move, from
+ * the first placement on. [onClick] gets taps (screen pixels). A map that
  * isn't [interactive] doesn't move under the finger, so it can sit in a scrolling page; it draws into a texture,
  * so it can be clipped to a card's rounded corners. A [transparent] map draws into a see-through texture, so where
  * it draws nothing (the space around the globe, black otherwise) the background of [modifier] shows; a change of it
@@ -93,25 +94,13 @@ private fun MapHost(
     val camera by rememberUpdatedState(onCamera)
     val place by rememberUpdatedState(placeCamera)
 
-    DisposableEffect(lifecycle, mapView) {
-        var started = false
-        var resumed = false
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_START -> if (!started) { mapView.onStart(); started = true }
-                Lifecycle.Event.ON_RESUME -> if (!resumed) { mapView.onResume(); resumed = true }
-                Lifecycle.Event.ON_PAUSE -> if (resumed) { mapView.onPause(); resumed = false }
-                Lifecycle.Event.ON_STOP -> if (started) { mapView.onStop(); started = false }
-                else -> {}
-            }
-        }
-        lifecycle.addObserver(observer)
-        onDispose {
-            lifecycle.removeObserver(observer)
-            if (resumed) mapView.onPause()
-            if (started) mapView.onStop()
-            mapView.onDestroy()
-        }
+    // The map ends only when it leaves the screen. The lifecycle it follows can change under it: a tab shown again
+    // gets a new one from Navigation, while its old screen may still be on show. Then it follows the new one.
+    val life = remember { MapLife(mapView::onStart, mapView::onResume, mapView::onPause, mapView::onStop, mapView::onDestroy) }
+    DisposableEffect(mapView) { onDispose { life.end() } }
+    DisposableEffect(lifecycle) {
+        val leave = life.follow(lifecycle)
+        onDispose { leave() }
     }
 
     LaunchedEffect(mapView) {
@@ -126,7 +115,8 @@ private fun MapHost(
                 setAttributionMargins((6 * dp).toInt(), 0, 0, (6 * dp).toInt())
                 setCompassMargins(0, 0, (12 * dp).toInt(), (12 * dp).toInt())
             }
-            m.addOnCameraMoveListener { camera?.invoke(m.cameraPosition) }
+            // Heard once the camera was first placed: until then, a new map stands where its style puts it.
+            m.addOnCameraMoveListener { if (placedFor !== NotPlaced) camera?.invoke(m.cameraPosition) }
             m.addOnMapClickListener { latLng ->
                 val handler = click ?: return@addOnMapClickListener false
                 handler(m, m.projection.toScreenLocation(latLng))
@@ -166,3 +156,50 @@ private fun MapHost(
 
 /** Before the camera was placed for any key. */
 private object NotPlaced
+
+/**
+ * Takes a map through its lifecycle, each step once and in order: started from [Lifecycle.State.STARTED] on, also
+ * resumed at [Lifecycle.State.RESUMED], paused and stopped again below them. After [end], nothing more.
+ */
+internal class MapLife(
+    private val start: () -> Unit,
+    private val resume: () -> Unit,
+    private val pause: () -> Unit,
+    private val stop: () -> Unit,
+    private val destroy: () -> Unit,
+) {
+    private var started = false
+    private var resumed = false
+    private var ended = false
+
+    /**
+     * Follows [lifecycle], going straight to where it is now: not through the steps up from the start that a new
+     * observer is sent first, which would stop a running map and start it again. The returned function stops following.
+     */
+    fun follow(lifecycle: Lifecycle): () -> Unit {
+        var joined = false
+        val observer = LifecycleEventObserver { _, event -> if (joined) to(event.targetState) }
+        lifecycle.addObserver(observer)
+        joined = true
+        to(lifecycle.currentState)
+        return { lifecycle.removeObserver(observer) }
+    }
+
+    fun to(state: Lifecycle.State) {
+        if (ended) return
+        val beStarted = state.isAtLeast(Lifecycle.State.STARTED)
+        val beResumed = state.isAtLeast(Lifecycle.State.RESUMED)
+        if (beStarted && !started) { start(); started = true }
+        if (beResumed && !resumed) { resume(); resumed = true }
+        if (!beResumed && resumed) { pause(); resumed = false }
+        if (!beStarted && started) { stop(); started = false }
+    }
+
+    /** Paused and stopped if need be, then destroyed. */
+    fun end() {
+        if (ended) return
+        to(Lifecycle.State.CREATED)
+        ended = true
+        destroy()
+    }
+}
