@@ -460,7 +460,7 @@ fun FlightFormScreen(
 
     pickingDate?.let { target ->
         DateDialog(
-            initial = if (target == DateTarget.FLIGHT) shownFlightDate else priceDate ?: shownFlightDate,
+            initial = if (target == DateTarget.FLIGHT) shownFlightDate else paymentPickerStart(priceDate, emptyList(), shownFlightDate),
             onPicked = { if (target == DateTarget.FLIGHT) setFlightDate(it) else priceDate = it },
             onDismiss = { pickingDate = null },
         )
@@ -666,6 +666,7 @@ fun FlightFormScreen(
                     PaymentsEditor(
                         drafts, { drafts = it }, book, airlineName(airline), operating?.let(::airlineName).orEmpty(), currencyOpts,
                         currencyCode().ifEmpty { Units.currency }, actions ?: PaymentActions({ _, _ -> }, { _, _ -> }),
+                        flightDate = shownFlightDate,
                     )
                     val plain = drafts.size <= 1 && drafts.none { d ->
                         d.method != null || d.payee != null || d.adjustment.isNotBlank() || d.item != Payment.Item.TICKET

@@ -12,7 +12,7 @@ It describes version 0.1.4 (version code 104, database version 4). Source paths 
 
 **Targets.** `minSdk` 26, `compileSdk`/`targetSdk` 36, JVM 17. Application id `pl.u8cat.arctern`; debug builds add `.debug` ("Arctern Debug"), so they install beside a release. APKs are named `arctern-<versionName>-<variant>.apk`.
 
-**Structure.** The welcome screen shows until the online-services choice is made (`Online.chosen`); then five tabs: Dashboard, My Flights, Map, Stats, Settings. My Flights has three views: Needs attention, Upcoming (soonest first) and Past. In date order, each month's trips sit under a header that stays at the top while they scroll by, and a list of 20 trips or more over two years or more gets a handle on the right edge, shown while it scrolls, that goes year by year when dragged: the list jumps to the top of each year. Each tab has its own `ArcternViewModel`, so shared state lives in process-wide singletons (`FlightRepository`, `EditHistory`, the settings, `AirlineIcons`, the import conflict queue). Every change to a flight goes through the view model: the flight is [enriched](#enrichment) and, for user edits, recorded in the [edit history](#edit-history-undo-and-redo).
+**Structure.** The welcome screen shows until the online-services choice is made (`Online.chosen`). My Flights gets its year handle with 20 trips or more over two years or more. Each tab has its own `ArcternViewModel`, so shared state lives in process-wide singletons (`FlightRepository`, `EditHistory`, the settings, `AirlineIcons`, the import conflict queue). Every change to a flight goes through the view model: the flight is [enriched](#enrichment) and, for user edits, recorded in the [edit history](#edit-history-undo-and-redo).
 
 ## Data model
 
@@ -259,7 +259,7 @@ The last column (1.7 × CO₂ + CH₄ + N₂O) is DESNZ's; the code adds no mult
 - `NEW_AIRLINE`: label not seen. `NEW_AIRCRAFT`: `aircraftName`, else `aircraftType`, not seen (exact). `NEW_CLASS`: trimmed class not seen, case-insensitive.
 - `SAME_AIRCRAFT`: the trimmed, upper-cased registration seen before, on every repeat ("On REG again").
 
-Flight 1 gets only "1st flight", but its values count as seen.
+Flight 1 gets only `NTH_FLIGHT`, but its values count as seen.
 
 ### Records
 
@@ -334,7 +334,7 @@ In departure order, each timed flight is compared only with `last`, the flight s
 
 ## Needs attention
 
-`util/Attention.kt`: a flight needs attention when its marker isn't null, or when it isn't cancelled and lacks a scheduled departure (`depUtc == null && depHour < 0`), a scheduled arrival (likewise) or an airport name (the code wasn't found). The "Needs attention (N)" view in My Flights (N counts flights) lists every trip card, past or upcoming, with such a flight, with its errors, unconfirmed warnings and missing details. Optional fields, import conflicts and duration mismatches are left out on purpose.
+`util/Attention.kt`: a flight needs attention when its marker isn't null, or when it isn't cancelled and lacks a scheduled departure (`depUtc == null && depHour < 0`), a scheduled arrival (likewise) or an airport name (the code wasn't found). Its count is of flights; its list holds the trips with such a flight, past or upcoming. Optional fields, import conflicts and duration mismatches are left out on purpose.
 
 ## Trips and connections
 
@@ -361,7 +361,7 @@ In departure order, each timed flight is compared only with `last`, the flight s
 
 ### Merging trips
 
-"Merge trips" (`Groups.merge`) acts on the trips holding the selected flights. It fails with `CANCELLED` (a selected flight is cancelled), `ONE_TRIP` (fewer than 2 trips), `BETWEEN` (another trip lies between two chosen ones), `AIRPORT` (a trip's last flight doesn't land where the next chosen trip's first flight leaves) or `RETURN` (that flight flies back to where the last one came from). Otherwise each later trip's first flight gets `grouped = true`. There is no gap limit and booking references aren't compared. It is one edit-history step with a snackbar Undo.
+"Merge trips" (`Groups.merge`) acts on the trips holding the selected flights. It fails with `CANCELLED` (a selected flight is cancelled), `ONE_TRIP` (fewer than 2 trips), `BETWEEN` (another trip lies between two chosen ones), `AIRPORT` (a trip's last flight doesn't land where the next chosen trip's first flight leaves) or `RETURN` (that flight flies back to where the last one came from). Otherwise each later trip's first flight gets `grouped = true`. There is no gap limit and booking references aren't compared. It is one edit-history step.
 
 ### Splitting and deleting
 
@@ -369,7 +369,7 @@ Splitting a trip sets `grouped = false` on the later flight (one history step). 
 
 ### Trip-level booking and price
 
-In the form, a grouped flight's booking and price are disabled, showing the first flight's values in grey (its price as the [total](#totals)), or its own with a Clear button, which clears its payments too. The trip's values are never copied onto a connection flight.
+A connection flight takes no booking or price of its own in the form: it shows the trip's, and one it already has can only be cleared (its payments with it). Its details show the trip's too, unless it has its own, with "bought … ahead" counted from the trip's first flight. The trip's values are never copied onto it.
 
 ## Prices and payments
 
@@ -377,15 +377,15 @@ In the form, a grouped flight's booking and price are disabled, showing the firs
 
 ### Totals
 
-`Money.total(flight)`: each payment's cost (`amount × (1 + adjustment)`); a payment with a `Points` method is in that method's points, worth `points × pointValue` in `pointCurrency`. Each converts into the currency of the first payment (the first with money, when that one is points without a value) at the rate of its `date`, else of the earliest payment date (`Payments.boughtOn`, when the flight was bought), else of `flightDate` ([rates](#spending)). When one can't (no rate, or points without a value), the total is shown in parts instead, per currency and per points method in the order they first come: "CNY 899.00 + EUR 35.00", "20,000 Avios + GBP 30.00" (points without decimals). The kept rates are loaded at start-up. The total is what flight details ("Price" tile) and cards (Settings → Flight card) show, and the CSV's Price.
+`Money.total(flight)`: each payment's cost (`amount × (1 + adjustment)`); a payment with a `Points` method is in that method's points, worth `points × pointValue` in `pointCurrency`. Each converts into the currency of the first payment (the first with money, when that one is points without a value) at the rate of its `date`, else of the earliest payment date (`Payments.boughtOn`, when the flight was bought), else of `flightDate` ([rates](#spending)). When one can't (no rate, or points without a value), the total is given in parts instead, per currency and per points method in the order they first come ("CNY 899.00 + EUR 35.00"). The kept rates are loaded at start-up. Details, cards and the CSV's Price use this total.
 
 ### The form
 
-"Booking and price" shows Currency, Price and Paid on, which edit a single payment (a negative amount is money back); the summary adds "bought" and the earliest payment date. "Advanced: payment methods, payees, several payments" turns them into a list of payments, each with: For (the item), Amount and Currency (for a `Points` method the amount is points, shown with its unit), Paid with (the methods, and "New payment method…"), Fee (+) or cashback (−) in % (a number keyboard, digits, signs and a decimal point or comma only, with a gray "%" drawn after the number; filled with the method's usual one when the method is chosen; cashback over 100 % is marked and keeps the form from saving), Paid to (the payees, the built-in ones with the airline they stand for as typed in the form, `[Operating airline]` only when another airline operates the flight, a code counting as the airline it names; and "New payee…") and Paid on (empty: not known). "Add a payment" adds one in the last currency. A flight opens with the list when it has more than one payment, or one with a method, payee, adjustment or another item; "Back to a single price" returns when the list could be one. The section's summary and "In all" give the [total](#totals). Payments whose amount can't be read are left out when saving.
+A flight's payments are edited as one price (Price, Currency, Paid on) while they could be a single payment with no method, payee, adjustment or other item; otherwise, or after "Advanced", as a list. Choosing a method fills in its usual fee or cashback; cashback over 100 % keeps the flight from being saved. `[Operating airline]` is offered only when another airline operates the flight (a code counts as the airline it names). An undated payment's date picker opens on the last payment's date, else the flight date if it is past, else today. A new payment takes the last one's currency; payments whose amount can't be read are dropped on save. The earliest payment date is shown as when the flight was bought.
 
 ### Settings → Payments
 
-The payment methods (with their type, for `Points` what 100 points are worth, "100 miles = USD 1.00", or "miles, no value set", and the usual fee or cashback) and the user's payees (the built-in ones are noted). Each row opens a dialog: a method's name (never a card number; for `Points`, the program's), type, usual fee or cashback (typed as in a payment; no cashback over 100 %) and, for `Points`, the unit and what 100 of its points are worth in a currency (stored per point; empty: not valued); a payee's name and type (`OTA` or `Travel agent`). A name already taken by one of the same kind (and type) is refused. Removing one nothing uses deletes it; one in use asks which to move its uses to, and merges. The top level shows how many methods and payees there are.
+Methods and payees are edited, deleted and merged here, by the rules of [their tables](#payment_methods-and-payees-tables). A `Points` method's value is entered for 100 points and stored per point; a method's usual fee or cashback has the payments' limit (no cashback over 100 %).
 
 ### The payment breakdown
 
@@ -399,13 +399,7 @@ for example `Ticket 412 EUR by "Mastercard" (credit card, +3%) to "Trip.com" (OT
 
 ### Aircraft page
 
-From the details' Aircraft tile, when the flight has a registration, and from a registration in Stats → Registrations: the aircraft with that registration ([`aircraft`](#aircraft-table)), read-only, with a pencil in the top bar to edit it.
-
-- **Photo** across the page at 16:10, cropped, its credit on it as "© …"; without one, a band with "Add a photo", which saves the picked photo at once.
-- **Tiles**, two by two as in flight details, each only when known: Model (with the type code; the type code alone when there is no model), Age (from Built, with "Built November 2007", a year alone or the day as dates are shown), Airline (with its code), Operator (with its code), Registered in (the country with its [flag](#reference-data), when there is one), Serial number ("MSN") and Mode S ("ICAO address"), the last two in a fixed-width face. Without any of them, a "Nothing about <registration> yet" card with Add details, which opens the editor. Then, when flights that have left (not cancelled) were on it: Your flights (how many and how far) and Last flown (with the first, when more than one).
-- **Your flights on it**: every flight linked to it, newest first, as date, route and flight number; one opens that flight (from Stats over the page, from flight details in its place).
-
-The editor, full screen: a cross (or back) leaves without saving; Save, in the top bar, keeps everything at once. The photo (add, replace or remove, kept only with Save, then saved after the details) and its credit; Aircraft: model, type code, serial number (MSN), Built (`2007`, `2007-11` or `2007-11-15`, with the age, a year alone counting from 1 July and a month from its 1st) and Mode S; Who flies it: airline and code, operator ("When not the airline") and code, country of registration. Model and type code offer the aircraft types of the reference data as the flight form does ("A320 · Airbus A320"): one picked in Model fills the model and the type code, one picked in Type code the type code, and the model when it is empty. Airline and operator offer its airlines (one picked fills the name and its IATA code, else ICAO), the country the countries of airports.json, whose flags the page finds; anything else can be typed.
+Opened from a flight's Aircraft tile or a registration in Stats → Registrations, by the registration as compared everywhere (trimmed, upper-cased). Its numbers count the flights flown on it (left, not cancelled); its list has every flight linked to it. Age: Built `2007`, `2007-11` or `2007-11-15`, a year alone counting from 1 July and a month from its 1st. The editor keeps changes only with Save, a new or removed photo saved after the details so they can't bring the old photo back; a type or airline picked from its list fills its code too (an airline's IATA code, else ICAO). The country's flag is found by its name in any letter case.
 
 ## Import merging and conflicts
 
@@ -428,11 +422,11 @@ Two flights match with the same departure and arrival airports (`sameAirport`), 
 
 ### The user's choices
 
-Conflicts appear one at a time in Settings, in a dialog that can't be dismissed:
+Each conflict must be settled, one at a time:
 - **Keep Existing:** `fillGaps(existing, imported)`.
 - **Override:** the import, with the existing `id`, `confirmed` and `trackDistance`, gaps filled from the existing flight.
 - **Keep Both:** the import is added with its own id.
-- **Edit Flight Info:** each differing field, Existing or Imported (a one-sided field preselects the side with a value), taken whole; no other gaps are filled. The same screen reviews values a track proposes.
+- **Edit Flight Info:** each differing field, Existing or Imported (a one-sided field preselects the side with a value), taken whole; no other gaps are filled. Values a track proposes are reviewed the same way.
 
 On a backup Add, a track goes to its flight if added; for a merged or conflicting flight (once settled), to the entry that is kept, only if that has no track. Backup ids already in use get new UUIDs.
 
@@ -549,7 +543,7 @@ Same ZIP and manifest, `format: "arctern-airline-icons"`; only icons are read, s
 
 ### Drawing
 
-An icon of one colour whose contrast with the card surface is below 1.5 is drawn in the text colour. In the dark theme, an icon with such a low-contrast colour (for a user icon, ≥ 20 % of its pixels) goes on a disc of the text colour; a bundled icon's `dark` value overrides this. An airline without an icon gets its code on a coloured disc. Cards use short names from `airline-short-names.json`.
+An icon of one colour whose contrast with the card surface is below 1.5 is drawn in the text colour. In the dark theme, an icon with such a low-contrast colour (for a user icon, ≥ 20 % of its pixels) goes on a disc of the text colour; a bundled icon's `dark` value overrides this. Cards use short names from `airline-short-names.json`.
 
 ## Tracks (GPX/KML)
 
@@ -583,7 +577,7 @@ A runway is the nearest runway way (≥ 2 nodes, a `ref`) within 1.5 km whose ce
 
 ## Online services
 
-All network use is optional and controlled by `util/Online.kt`: the switches `tiles`, `osm` and `rates`, all off by default. The welcome screen turns the chosen ones on and the rest off; Settings has a switch each and "Stay fully offline".
+All network use is optional and controlled by `util/Online.kt`: the switches `tiles`, `osm` and `rates`, all off by default; the welcome screen sets all three (the chosen ones on, the rest off).
 
 | Service | When and what | Hosts |
 |---|---|---|
@@ -595,13 +589,13 @@ Outside these switches: a **Replace all** restore applies the backup's `online` 
 
 ## Maps and globe
 
-**Engine.** MapLibre Native (`ui/map/`): one `MapView` per map, following the screen's lifecycle; the details map draws into a texture and ignores touches. The Map tab's map draws into a see-through texture over a backdrop of space (`SpaceBackdrop`): deep blue, lighter towards the middle, in light mode, black in dark mode, with the real stars to magnitude 6.5 (`map/stars.bin`). Each is placed for the current time (Greenwich mean sidereal time) straight on beyond the globe as MapLibre's camera sees it (looking along −c from above the place it faces, north up turned by the bearing, a 36.87° high lens), so they move with the globe as a real sky would; zooming leaves them still. Size `1.85 − 0.22·mag` dp (0.5–2.4), opacity `1 − (mag + 1.5)/9.5` (at least 0.18). Switching between light and dark restyles the map and keeps its view. The style comes from `MapStyle.build(palette, globe)`: light or dark by the app theme, `"projection":{"type":"globe"}` for the globe. Sources: `world` (`pmtiles://asset://map/world.pmtiles`: Protomaps' basemap, schema 4, zoom 0–4, overzoomed beyond), `openfreemap` (`https://tiles.openfreemap.org/planet`, OpenMapTiles schema; its layers start at zoom 5, so nothing is fetched below), and GeoJSON `routes`, `airports`, `path`, `track` that the screens fill. Glyphs: `asset://map/fonts/{fontstack}/{range}.pbf`.
+**Engine.** MapLibre Native (`ui/map/`): one `MapView` per map, following the screen's lifecycle; the details map draws into a texture and ignores touches. The Map tab's map draws into a see-through texture over a backdrop of space (`SpaceBackdrop`) with the real stars to magnitude 6.5 (`map/stars.bin`). Each is placed for the current time (Greenwich mean sidereal time) straight on beyond the globe as MapLibre's camera sees it (looking along −c from above the place it faces, north up turned by the bearing, a 36.87° high lens), so they move with the globe as a real sky would; zooming leaves them still. Size `1.85 − 0.22·mag` dp (0.5–2.4), opacity `1 − (mag + 1.5)/9.5` (at least 0.18). Switching between light and dark restyles the map and keeps its view. The style comes from `MapStyle.build(palette, globe)`: light or dark by the app theme, `"projection":{"type":"globe"}` for the globe. Sources: `world` (`pmtiles://asset://map/world.pmtiles`: Protomaps' basemap, schema 4, zoom 0–4, overzoomed beyond), `openfreemap` (`https://tiles.openfreemap.org/planet`, OpenMapTiles schema; its layers start at zoom 5, so nothing is fetched below), and GeoJSON `routes`, `airports`, `path`, `track` that the screens fill. Glyphs: `asset://map/fonts/{fontstack}/{range}.pbf`.
 
-**Layers**, bottom up: land (background); the world map's water (fading out from zoom 6 to 8, where its coastline is too coarse) and country borders (to zoom 6); OpenFreeMap's water (5+), rivers (8+), runways and taxiways (lines 9+, areas with aprons 10+), roads (motorway and trunk 6+, primary 8+, secondary and tertiary 10+) and country borders (6+); the details' great circle (dashed) and track; routes, sorted by band so the most flown are on top; airport dots; labels: countries (1.5–6, Medium) and places (3–6) from the world map, OpenFreeMap's countries, cities and towns (6+), airport codes (Medium, 11, sorted by flights). A label is `name:en`, else `name:latin`, else `name`; where the name shown has Protomaps' pre-shaped Devanagari form (`pgf:` + the field), that, in `NotoSansDevanagari-Regular-v1`. A local name uses Regular, which holds every bundled script. Chinese, Japanese and Korean are drawn with the phone's font (`localIdeographFontFamily`).
+**Layers.** The world map's water fades out from zoom 6 to 8, where its coastline is too coarse, and its borders end at 6, where OpenFreeMap's take over; routes are sorted by band, so the most flown are on top, and airport codes by flights. A label is `name:en`, else `name:latin`, else `name`; where the name shown has Protomaps' pre-shaped Devanagari form (`pgf:` + the field), that, in `NotoSansDevanagari-Regular-v1`. A local name uses Regular, which holds every bundled script. Chinese, Japanese and Korean are drawn with the phone's font (`localIdeographFontFamily`).
 
-**Map tab** (`ui/screens/MapScreen.kt`). Globe or flat map (`view`), with one line per airport pair of the non-cancelled flights, coloured as below: its great circle in pieces of at most 1°, cut at ±180°. Dots: radius `2.5 + min(√flights, 4)·0.6` dp (×0.75 over 50 airports, ×0.55 over 150), ×1.5 by zoom 8, in the marker colour with a ring. First view, once the map has its size: the globe turned to the airports' middle on the sphere (latitude within ±35°, zoom from `MapCamera.globe` held to 1–4); the flat map around all airports (`MapCamera.flat`), the short way across the date line. A tap within 22 dp of an airport opens its card and flights (each opening the flight); within 11 dp of a route, its card (both codes, flights flown and upcoming). The settings panel: view, a legend of route colours ("Upcoming" on a line of its own), marker colour.
+**Map tab** (`ui/screens/MapScreen.kt`). Globe or flat map (`view`), with one line per airport pair of the non-cancelled flights, coloured as below: its great circle in pieces of at most 1°, cut at ±180°. Dots: radius `2.5 + min(√flights, 4)·0.6` dp (×0.75 over 50 airports, ×0.55 over 150), ×1.5 by zoom 8. First view, once the map has its size: the globe turned to the airports' middle on the sphere (latitude within ±35°, zoom from `MapCamera.globe` held to 1–4); the flat map around all airports (`MapCamera.flat`), the short way across the date line. A tap within 22 dp of an airport, or 11 dp of a route, opens it.
 
-**Flight details** (`RouteMapCard`). A flat map, 200 dp high: the great circle dashed, the track preview's path solid, both airports. View (`MapCamera.flight`, 28 dp margin, zoom ≤ 9): around the circle and the track if they fit at zoom ≥ 0, else without the circle's points nearest a pole, as few as needed, so both airports and the track always show. Placed again for each flight shown. The flat map is 512 dp wide at zoom 0, doubling per zoom, in Web Mercator (latitudes within ±85.05°).
+**Flight details** (`RouteMapCard`). View (`MapCamera.flight`, 28 dp margin, zoom ≤ 9): around the circle and the track if they fit at zoom ≥ 0, else without the circle's points nearest a pole, as few as needed, so both airports and the track always show. Placed again for each flight shown. The flat map is 512 dp wide at zoom 0, doubling per zoom, in Web Mercator (latitudes within ±85.05°).
 
 **Route colours** (`util/RouteColors.kt`) follow Flightradar24: by the pair's flights that have left ([`departedBy`](#derived-values)), either way: 1 `#F89800`, 2 `#E90000`, 3–4 `#C6005D`, 5–6 `#BF00B9`, 7–8 `#9000BA`, 9–10 `#000B97`, 11+ `#000000`; a pair with only upcoming flights is gray (`#8E98A6`). On dark maps the colours are lighter so they stay in sight, the most flown brightest: `#FFA00D`, `#FF3B30`, `#F2357F`, `#E046DA`, `#B060FF`, `#5C6CFF`, `#9FB4FF`, upcoming white (`#FFFFFF`). Width `1.2 + max(band, 1)·0.35` dp; opacity `0.9·√(60/routes)`, 0.35–0.9, alike for all lines.
 

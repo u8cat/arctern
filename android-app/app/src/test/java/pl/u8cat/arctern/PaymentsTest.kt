@@ -15,6 +15,8 @@ import pl.u8cat.arctern.data.PaymentBook
 import pl.u8cat.arctern.data.PaymentMethod
 import pl.u8cat.arctern.ui.screens.age
 import pl.u8cat.arctern.ui.screens.builtText
+import pl.u8cat.arctern.ui.screens.paymentPickerStart
+import pl.u8cat.arctern.ui.screens.payeeLabel
 import pl.u8cat.arctern.util.Backup
 import pl.u8cat.arctern.util.Csv
 import pl.u8cat.arctern.util.ExchangeRates
@@ -112,6 +114,17 @@ class PaymentsTest {
     }
 
     @Test
+    fun aPaymentsDatePicker_startsOnTheLastPaymentDate_elseThePastFlightDate_elseToday() {
+        val today = day("2026-12-12")
+        val past = day("2026-03-20")
+        val future = day("2027-01-05")
+        assertEquals(day("2026-02-01"), paymentPickerStart(day("2026-02-01"), listOf(day("2026-01-10")), past, today)) // its own
+        assertEquals(day("2026-01-15"), paymentPickerStart(null, listOf(day("2026-01-10"), null, day("2026-01-15"), null), past, today))
+        assertEquals(past, paymentPickerStart(null, listOf(null), past, today))
+        assertEquals(today, paymentPickerStart(null, emptyList(), future, today))
+    }
+
+    @Test
     fun cashback_isAtMost100Percent() {
         assertTrue(Payments.adjustmentOk(-1.0))
         assertTrue(Payments.adjustmentOk(0.5))
@@ -126,6 +139,13 @@ class PaymentsTest {
         // No codeshare: the operating airline is the ticketing one.
         assertEquals("Air France", Payments.payeeName(Payment(1.0, payee = Payee.OPERATING_AIRLINE), flight.copy(operatingAirlineName = ""), book))
         assertEquals("Trip.com", Payments.payeeName(Payment(1.0, payee = 3), flight, book))
+        // In the payee menu: the airlines as typed in the form, else the payees' own names.
+        val (ticket, operating) = Payee.BUILT_IN
+        assertEquals("Air France", payeeLabel(ticket, "Air France", ""))
+        assertEquals("[Ticket airline]", payeeLabel(ticket, "", ""))
+        assertEquals("Air France", payeeLabel(operating, "Air France", "")) // no codeshare: the ticketing airline
+        assertEquals("[Operating airline]", payeeLabel(operating, "", ""))
+        assertEquals("Trip.com (OTA)", payeeLabel(book.payee(3)!!, "Air France", "KLM"))
     }
 
     @Test

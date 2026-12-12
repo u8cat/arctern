@@ -107,6 +107,10 @@ import pl.u8cat.arctern.util.Format
 import pl.u8cat.arctern.util.Payments
 import pl.u8cat.arctern.util.TimeMode
 import pl.u8cat.arctern.util.Units
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import pl.u8cat.arctern.ui.ArcternViewModel
+import pl.u8cat.arctern.util.Groups
 import java.util.Locale
 
 /*
@@ -122,7 +126,7 @@ private const val WIDEST_FLIGHT_NUMBER = "MMM2222"
 internal fun FlightDetailScreen(
     flight: Flight,
     onBack: () -> Unit,
-    trip: List<Flight> = listOf(flight),
+    trip: List<Flight>? = null, // the trip it belongs to, in order; null: found among all flights
     now: Long = System.currentTimeMillis(),
     taxi: TaxiTimes? = null,
     ref: ReferenceData? = null, // for the displacement between the airports
@@ -134,7 +138,12 @@ internal fun FlightDetailScreen(
     issues: List<Connections.Issue> = emptyList(),
     trackPreview: TrackPreview? = null,
     milestones: List<String> = emptyList(),
+    vm: ArcternViewModel = viewModel(),
 ) {
+    val allFlights by vm.flights.collectAsStateWithLifecycle()
+    val tripShown = trip ?: remember(allFlights, flight.id) {
+        Groups.trips(allFlights).firstOrNull { t -> t.any { it.id == flight.id } } ?: listOf(flight)
+    }
     var iconSheet by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var showSource by remember { mutableStateOf(false) }
@@ -192,9 +201,9 @@ internal fun FlightDetailScreen(
         ) {
             if (issues.isNotEmpty()) IssuesCard(flight, issues)
             TimelineCard(flight, now, taxi)
-            TripLink(flight, trip, onOpenFlight)
+            TripLink(flight, tripShown, onOpenFlight)
             RouteMapCard(flight, ref, trackPreview)
-            Tiles(flight, trip, onAircraft = { aircraftPage = true })
+            Tiles(flight, tripShown, onAircraft = { aircraftPage = true })
             val displacement = remember(flight, ref) {
                 ref?.let { Enricher.displacementKm(flight, it) } ?: flight.distance.takeIf { flight.trackDistance == null && it > 0 }
             }
@@ -539,15 +548,18 @@ private fun Tiles(f: Flight, trip: List<Flight>, onAircraft: () -> Unit) {
             add(Tile(Icons.Filled.Flight, "Aircraft", aircraft.ifBlank { f.registration }, if (aircraft.isBlank()) "" else f.registration,
                 onClick = onAircraft.takeIf { f.registration.isNotBlank() }))
         }
-        if (f.bookingReference.isNotBlank()) add(Tile(Icons.Outlined.ConfirmationNumber, "Booking", f.bookingReference, f.flightReason, copy = true))
+        // A flight that continues a trip shows the trip's booking and price, from its first flight, as the form does,
+        // unless it has a booking or price of its own.
+        val booked = trip.firstOrNull()?.takeIf { f.grouped && it.id != f.id && f.bookingReference.isBlank() && f.payments.isEmpty() } ?: f
+        if (booked.bookingReference.isNotBlank()) add(Tile(Icons.Outlined.ConfirmationNumber, "Booking", booked.bookingReference, f.flightReason, copy = true))
         else if (f.flightReason.isNotBlank()) add(Tile(Icons.Outlined.ConfirmationNumber, "Reason", f.flightReason, ""))
-        if (f.payments.isNotEmpty()) {
-            val ahead = Payments.boughtOn(f.payments)?.let { Math.floorDiv(f.flightDate - it, 86_400_000L) }?.takeIf { it >= 0 }
+        if (booked.payments.isNotEmpty()) {
+            val ahead = Payments.boughtOn(booked.payments)?.let { Math.floorDiv(booked.flightDate - it, 86_400_000L) }?.takeIf { it >= 0 }
             val sub = listOfNotNull(
                 "for the trip".takeIf { trip.size > 1 },
                 ahead?.let { if (it == 0L) "bought the same day" else "bought $it day${if (it == 1L) "" else "s"} ahead" },
             ).joinToString(" · ")
-            add(Tile(Icons.Outlined.Payments, "Price", Payments.price(f), sub))
+            add(Tile(Icons.Outlined.Payments, "Price", Payments.price(booked), sub))
         }
     }
     TileRows(tiles)

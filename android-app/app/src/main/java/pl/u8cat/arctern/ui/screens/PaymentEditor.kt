@@ -59,6 +59,7 @@ import pl.u8cat.arctern.util.Format
 import pl.u8cat.arctern.util.Payments
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.time.LocalDate
 import java.util.Locale
 
 /** A payment as the form edits it: its texts as typed. */
@@ -155,18 +156,33 @@ class PaymentActions(
 /** "Visa (Credit card)", "Flying Blue (Points)". */
 internal fun methodLabel(m: PaymentMethod): String = "${m.name} (${m.type})"
 
-/** A user payee, "Trip.com (OTA)"; a built-in one with the airline it stands for, "[Ticket airline]: China Eastern Airlines". */
+/**
+ * A user payee, "Trip.com (OTA)"; a built-in one as the airline it stands for, "China Eastern Airlines" (the operating
+ * one falling back to the ticketing one), or its own name, "[Ticket airline]", while that airline isn't known.
+ */
 internal fun payeeLabel(p: Payee, ticketAirline: String, operatingAirline: String): String = when (p.id) {
-    Payee.TICKET_AIRLINE -> ticketAirline
-    Payee.OPERATING_AIRLINE -> operatingAirline
+    Payee.TICKET_AIRLINE -> ticketAirline.ifBlank { p.name }
+    Payee.OPERATING_AIRLINE -> operatingAirline.ifBlank { ticketAirline }.ifBlank { p.name }
     else -> "${p.name} (${p.type})"
 }
 
 /**
+ * The day a payment's date picker opens on: its own date ([own]); else the date of the last payment that has one
+ * ([others], in order); else the flight date ([flightDate]) when the flight is in the past; else [today]. Dates as
+ * flightDate (UTC-midnight millis of the day).
+ */
+internal fun paymentPickerStart(
+    own: Long?,
+    others: List<Long?>,
+    flightDate: Long,
+    today: Long = LocalDate.now().toEpochDay() * 86_400_000L,
+): Long = own ?: others.lastOrNull { it != null } ?: minOf(flightDate, today)
+
+/**
  * Every payment of a flight, each a card: what it was for, amount and currency (the unit, for points), the method with
- * its fee or cashback, the payee and the day. [ticketAirline] and [operatingAirline] name the built-in payees;
- * [operatingAirline] is empty when the ticketing airline operates the flight, and then [Payee.OPERATING_AIRLINE] isn't
- * offered (a payment that has it keeps it).
+ * its fee or cashback, the payee and the day ([paymentPickerStart] for one without a day; [flightDate] is the flight's).
+ * [ticketAirline] and [operatingAirline] name the built-in payees; [operatingAirline] is empty when the ticketing
+ * airline operates the flight, and then [Payee.OPERATING_AIRLINE] isn't offered (a payment that has it keeps it).
  */
 @Composable
 internal fun PaymentsEditor(
@@ -178,6 +194,7 @@ internal fun PaymentsEditor(
     currencyOpts: List<String>,
     defaultCurrency: String,
     actions: PaymentActions,
+    flightDate: Long,
 ) {
     var pickingDate by remember { mutableStateOf<Int?>(null) }
     var newMethodFor by remember { mutableStateOf<Int?>(null) }
@@ -264,7 +281,7 @@ internal fun PaymentsEditor(
 
     pickingDate?.let { i ->
         drafts.getOrNull(i)?.let { d ->
-            DateDialog(d.date ?: System.currentTimeMillis().let { it - Math.floorMod(it, 86_400_000L) }, onPicked = { set(i, d.copy(date = it)) }, onDismiss = { pickingDate = null })
+            DateDialog(paymentPickerStart(d.date, drafts.map { it.date }, flightDate), onPicked = { set(i, d.copy(date = it)) }, onDismiss = { pickingDate = null })
         }
     }
     newMethodFor?.let { i ->

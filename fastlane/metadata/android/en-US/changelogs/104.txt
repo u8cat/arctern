@@ -3,4 +3,5 @@
 - Exchange rates since 1999 come with the app
 - Countries in Stats show their flags
 - Data checks for payments after the flight and cashback over 100%
-- Fixes for the map and for fields hidden by the keyboard
+- Connecting flights show the trip's booking and price
+- Map and keyboard fixes
