@@ -162,6 +162,21 @@ internal object Legal {
             link = "https://creativecommons.org/licenses/by/4.0/",
         ),
         Notice(
+            "Exchange rates", "CC BY-SA 4.0", null,
+            "The monthly exchange rates the app comes with include rates from the European Central Bank (ECB), the " +
+                "National Bank of Kazakhstan and, for the Colombian peso, the Superintendencia Financiera de Colombia " +
+                "(TRM, from datos.gov.co, CC BY-SA 4.0). Arctern averages them by month, combines them with other " +
+                "sources and converts them to US dollars, so they differ from the published figures. These rates are " +
+                "shared under the same licence.",
+            link = "https://creativecommons.org/licenses/by-sa/4.0/",
+        ),
+        Notice(
+            "Frankfurter", "Frankfurter's terms", null,
+            "With Exchange rates on: Frankfurter's monthly averages of rates from central banks, which keep the " +
+                "exchange rates up to date.",
+            link = "https://frankfurter.dev/license/",
+        ),
+        Notice(
             "UK greenhouse gas conversion factors", "Open Government Licence v3.0", null,
             "Emission estimates. Contains public sector information licensed under the Open Government Licence v3.0.",
             link = "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",

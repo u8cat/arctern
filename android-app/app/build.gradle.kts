@@ -1,5 +1,6 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 import java.nio.ByteBuffer
@@ -7,7 +8,6 @@ import java.nio.ByteOrder
 import java.security.MessageDigest
 import java.util.Properties
 import java.util.zip.GZIPInputStream
-import java.util.zip.GZIPOutputStream
 
 plugins {
     id("com.android.application")
@@ -124,8 +124,8 @@ aboutLibraries {
     }
 }
 
-// The map's bundled data is downloaded while building, not kept in git (docs/technical.md, "Maps and globe"): the
-// world map's low zoom levels from the newest Protomaps build, and the label fonts and stars from fixed commits, checked.
+// The map's bundled data is downloaded while building from arctern-data (ArcternData), not kept in git
+// (docs/technical.md, "Maps and globe"): the world map's low zoom levels, the label fonts and the stars, checked.
 val fetchWorldMap = tasks.register<FetchWorldMap>("fetchWorldMap") {
     outputDir.set(layout.buildDirectory.dir("generated/map/world"))
 }
@@ -135,11 +135,16 @@ val fetchMapFonts = tasks.register<FetchMapFonts>("fetchMapFonts") {
 val fetchStars = tasks.register<FetchStars>("fetchStars") {
     outputDir.set(layout.buildDirectory.dir("generated/map/stars"))
 }
+// The exchange rates the app comes with, downloaded while building too, from arctern-data (docs/technical.md, "Spending").
+val fetchExchangeRates = tasks.register<FetchExchangeRates>("fetchExchangeRates") {
+    outputDir.set(layout.buildDirectory.dir("generated/rates"))
+}
 androidComponents {
     onVariants { variant ->
         variant.sources.assets?.addGeneratedSourceDirectory(fetchWorldMap, FetchWorldMap::outputDir)
         variant.sources.assets?.addGeneratedSourceDirectory(fetchMapFonts, FetchMapFonts::outputDir)
         variant.sources.assets?.addGeneratedSourceDirectory(fetchStars, FetchStars::outputDir)
+        variant.sources.assets?.addGeneratedSourceDirectory(fetchExchangeRates, FetchExchangeRates::outputDir)
     }
 }
 
@@ -181,39 +186,49 @@ dependencies {
 }
 
 object Http {
-    /** Reads [length] bytes of [url] from [start] (an HTTP range request). */
-    fun range(url: String, start: Long, length: Long): ByteArray {
-        var last: Exception? = null
-        repeat(5) {
+    /**
+     * The whole of [url]. A read that stalls or breaks off is resumed where it stopped (an HTTP range request), so a
+     * slow connection still gets there; five failures in a row without progress give up, a 4xx answer at once.
+     */
+    fun all(url: String): ByteArray {
+        val out = ByteArrayOutputStream()
+        var total = -1L
+        var failures = 0
+        while (true) {
+            val before = out.size()
             try {
                 val c = URI(url).toURL().openConnection() as HttpURLConnection
-                c.setRequestProperty("Range", "bytes=$start-${start + length - 1}")
                 c.setRequestProperty("User-Agent", "Arctern build (github.com/u8cat/arctern)")
+                if (before > 0) c.setRequestProperty("Range", "bytes=$before-")
                 c.connectTimeout = 30_000
                 c.readTimeout = 120_000
-                val bytes = c.inputStream.use { it.readBytes() }
-                check(bytes.size.toLong() == length) { "$url: got ${bytes.size} of $length bytes" }
-                return bytes
-            } catch (e: Exception) {
-                last = e
+                val code = c.responseCode
+                if (code in 400..499) throw GradleException("$url: HTTP $code")
+                if (code == HttpURLConnection.HTTP_OK) {
+                    out.reset() // the whole file, also when a range was asked for and not given
+                    total = c.contentLengthLong
+                }
+                c.inputStream.use { it.copyTo(out) }
+                if (total >= 0 && out.size().toLong() != total) throw IOException("got ${out.size()} of $total bytes")
+                return out.toByteArray()
+            } catch (e: IOException) {
+                if (out.size() > before) failures = 0
+                if (++failures == 5) throw GradleException("Could not download $url", e)
             }
         }
-        throw GradleException("Could not read $url", last)
-    }
-
-    fun all(url: String): ByteArray {
-        val c = URI(url).toURL().openConnection() as HttpURLConnection
-        c.setRequestProperty("User-Agent", "Arctern build (github.com/u8cat/arctern)")
-        c.connectTimeout = 30_000
-        c.readTimeout = 120_000
-        return c.inputStream.use { it.readBytes() }
     }
 }
 
+/** Where the build downloads the data the app comes with from: the arctern-data repository, branch main. */
+object ArcternData {
+    fun url(path: String) = "https://raw.githubusercontent.com/u8cat/arctern-data/main/" + path.replace(" ", "%20")
+}
+
 /**
- * The world map's zoom levels 0 to [maxZoom] (land, water, borders, places), cut out of the newest Protomaps
- * basemap build with the schema the app's styles are written for ([schema]), into `map/world.pmtiles`. Done once:
- * after that the file is kept until the build folder is cleaned.
+ * The world map's zoom levels 0 to [maxZoom] (land, water, borders, places) of a Protomaps basemap build with the
+ * schema the app's styles are written for ([schema]), into `map/world.pmtiles`: arctern-data's copy (its
+ * `tools/cache_world_map.py` cuts it out of the newest such build), checked for both. Done once: after that the file
+ * is kept until the build folder is cleaned.
  */
 abstract class FetchWorldMap : DefaultTask() {
     @get:OutputDirectory abstract val outputDir: DirectoryProperty
@@ -224,23 +239,21 @@ abstract class FetchWorldMap : DefaultTask() {
     fun fetch() {
         val out = outputDir.get().file("map/world.pmtiles").asFile
         if (out.isFile && out.length() > 0) return
-        val builds = String(Http.all("https://build-metadata.protomaps.dev/builds.json"))
-        val key = Regex("\"key\":\\s*\"(\\d{8}\\.pmtiles)\"[^}]*?\"version\":\\s*\"$schema\\.")
-            .findAll(builds).map { it.groupValues[1] }.maxOrNull()
-            ?: throw GradleException("No Protomaps build with schema $schema in builds.json")
-        val url = "https://build.protomaps.com/$key"
-        logger.lifecycle("Cutting zoom 0–$maxZoom out of $url")
+        val bytes = Http.all(ArcternData.url("world-map/world.pmtiles"))
+        val version = PmTiles.check(bytes, schema, maxZoom)
         out.parentFile.mkdirs()
         // Written aside and then moved, so a build stopped half-way leaves no cut-off map behind.
         val part = File(out.path + ".part")
-        part.writeBytes(PmTiles.extract(url, maxZoom))
+        part.writeBytes(bytes)
         check(part.renameTo(out)) { "Could not move $part to $out" }
+        logger.lifecycle("World map from arctern-data: zoom 0–$maxZoom of Protomaps basemap $version")
     }
 }
 
 /**
- * The label fonts' glyph ranges from protomaps/basemaps-assets at [commit], each checked against its SHA-256. Their
- * licence (SIL OFL 1.1) is kept with the others in assets/licenses.
+ * The label fonts' glyph ranges, as protomaps/basemaps-assets publishes them at [commit]: arctern-data's copies (its
+ * `tools/cache_map_fonts.py` fetches them from there), each checked against its SHA-256. Their licence (SIL OFL 1.1)
+ * is kept with the others in assets/licenses.
  */
 abstract class FetchMapFonts : DefaultTask() {
     @get:OutputDirectory abstract val outputDir: DirectoryProperty
@@ -294,8 +307,8 @@ abstract class FetchMapFonts : DefaultTask() {
         for ((path, sha256) in files) {
             val out = target(path)
             if (out.isFile && sha256(out.readBytes()) == sha256) continue
-            val bytes = Http.all("https://raw.githubusercontent.com/protomaps/basemaps-assets/$commit/fonts/${path.replace(" ", "%20")}")
-            if (sha256(bytes) != sha256) throw GradleException("fonts/$path from $commit does not match its SHA-256")
+            val bytes = Http.all(ArcternData.url("map-fonts/$path"))
+            if (sha256(bytes) != sha256) throw GradleException("map-fonts/$path from arctern-data does not match its SHA-256")
             out.parentFile.mkdirs()
             out.writeBytes(bytes)
         }
@@ -305,10 +318,11 @@ abstract class FetchMapFonts : DefaultTask() {
 }
 
 /**
- * The stars behind the globe: those to magnitude [maxMagnitude] from the HYG database v4.4 (CC BY-SA 4.0, by David
- * Nash) at [commit] on Codeberg, checked against its SHA-256, into `map/stars.bin` (CC BY-SA 4.0 too): the count
- * (Int32), then for each star, brightest first, its direction (Float32 x, y, z: equatorial, J2000) and magnitude
- * (Int16, hundredths), all little-endian. Done once: kept until the build folder is cleaned.
+ * The stars behind the globe, into `map/stars.bin`: arctern-data's (its `tools/cache_stars.py` makes it from the HYG
+ * database v4.4, CC BY-SA 4.0, by David Nash, at [commit] on Codeberg, checked against [sha256]), the stars to
+ * magnitude [maxMagnitude] (CC BY-SA 4.0 too): the count (Int32), then for each star, brightest first, its direction
+ * (Float32 x, y, z: equatorial, J2000) and magnitude (Int16, hundredths), all little-endian; checked for that. Done
+ * once: kept until the build folder is cleaned.
  */
 abstract class FetchStars : DefaultTask() {
     @get:OutputDirectory abstract val outputDir: DirectoryProperty
@@ -320,156 +334,95 @@ abstract class FetchStars : DefaultTask() {
     fun fetch() {
         val out = outputDir.get().file("map/stars.bin").asFile
         if (out.isFile && out.length() > 0) return
-        val gz = Http.all("https://codeberg.org/astronexus/hyg/media/commit/$commit/data/hyg/CURRENT/hyg_v44.csv.gz")
-        val digest = MessageDigest.getInstance("SHA-256").digest(gz).joinToString("") { "%02x".format(it) }
-        if (digest != sha256) throw GradleException("hyg_v44.csv.gz from $commit does not match its SHA-256")
-        class Star(val x: Float, val y: Float, val z: Float, val mag: Double)
-        val stars = mutableListOf<Star>()
-        GZIPInputStream(gz.inputStream()).bufferedReader().useLines { lines ->
-            var columns: Map<String, Int> = emptyMap()
-            for (line in lines) {
-                val cells = csvCells(line)
-                if (columns.isEmpty()) { columns = cells.withIndex().associate { it.value to it.index }; continue }
-                fun cell(name: String) = cells[columns.getValue(name)]
-                if (cell("id") == "0") continue // the Sun
-                val mag = cell("mag").toDoubleOrNull() ?: continue
-                if (mag > maxMagnitude) continue
-                val ra = cell("rarad").toDouble()
-                val dec = cell("decrad").toDouble()
-                stars += Star((Math.cos(dec) * Math.cos(ra)).toFloat(), (Math.cos(dec) * Math.sin(ra)).toFloat(), Math.sin(dec).toFloat(), mag)
-            }
+        val bytes = Http.all(ArcternData.url("stars/stars.bin"))
+        val b = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        val count = if (bytes.size >= 4) b.getInt(0) else 0
+        val magnitudes = if (count > 0 && 4L + 14L * count == bytes.size.toLong()) List(count) { b.getShort(16 + 14 * it).toInt() } else emptyList()
+        if (magnitudes.size < 1000 || magnitudes.zipWithNext().any { (a, c) -> c < a } || magnitudes.last() > Math.round(maxMagnitude * 100)) {
+            throw GradleException("arctern-data's stars.bin isn't as expected: ${bytes.size} bytes, $count stars")
         }
-        stars.sortBy { it.mag }
-        val buffer = ByteBuffer.allocate(4 + stars.size * 14).order(ByteOrder.LITTLE_ENDIAN)
-        buffer.putInt(stars.size)
-        for (s in stars) buffer.putFloat(s.x).putFloat(s.y).putFloat(s.z).putShort(Math.round(s.mag * 100).toInt().toShort())
         out.parentFile.mkdirs()
         val part = File(out.path + ".part")
-        part.writeBytes(buffer.array())
+        part.writeBytes(bytes)
         check(part.renameTo(out)) { "Could not move $part to $out" }
-        logger.lifecycle("${stars.size} stars to magnitude $maxMagnitude from HYG")
-    }
-
-    /** One CSV line's cells; quotes around a cell are dropped, and commas inside them kept. */
-    private fun csvCells(line: String): List<String> {
-        val cells = mutableListOf<String>()
-        val cell = StringBuilder()
-        var quoted = false
-        for (ch in line) {
-            when {
-                ch == '"' -> quoted = !quoted
-                ch == ',' && !quoted -> { cells += cell.toString(); cell.setLength(0) }
-                else -> cell.append(ch)
-            }
-        }
-        cells += cell.toString()
-        return cells
+        logger.lifecycle("$count stars to magnitude $maxMagnitude from arctern-data")
     }
 }
 
-/** Cuts the lowest zoom levels out of a PMTiles v3 archive on the web, reading only the byte ranges it needs. */
+/**
+ * The exchange rates the app comes with, into `rates/monthly.csv`: Arctern's own monthly averages since 1999, as units
+ * per USD, for the major currencies the app offers ([currencies]), blended from free sources only (Federal Reserve
+ * Board, ECB, National Bank of Kazakhstan, Colombia's TRM, U.S. Treasury, official pegs) by
+ * `tools/cache_exchange_rates.py` in the arctern-data repository, which keeps the result there. A month later it is
+ * downloaded again; if that fails, the kept file stays.
+ */
+abstract class FetchExchangeRates : DefaultTask() {
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
+
+    /** The same as ExchangeRates.CURRENCIES in the app. */
+    @get:Input val currencies = listOf(
+        "AED", "ARS", "AUD", "BDT", "BRL", "CAD", "CHF", "CLP", "CNY", "COP", "CZK", "DKK", "EGP", "EUR", "GBP", "HKD",
+        "HUF", "IDR", "ILS", "INR", "ISK", "JPY", "KRW", "KWD", "KZT", "MAD", "MOP", "MXN", "MYR", "NGN", "NOK", "NZD",
+        "PEN", "PHP", "PKR", "PLN", "QAR", "RON", "RUB", "SAR", "SEK", "SGD", "THB", "TRY", "TWD", "UAH", "USD", "VND",
+        "ZAR",
+    )
+
+    private val maxAgeMillis = 30L * 24 * 3_600_000
+
+    init {
+        outputs.upToDateWhen { fresh(file()) }
+    }
+
+    private val url = ArcternData.url("exchange-rates/monthly.csv")
+
+    private fun file(): File = outputDir.get().file("rates/monthly.csv").asFile
+
+    private fun fresh(f: File) = f.isFile && f.length() > 0 && System.currentTimeMillis() - f.lastModified() < maxAgeMillis
+
+    @TaskAction
+    fun fetch() {
+        val out = file()
+        if (fresh(out)) return
+        val csv = try {
+            Http.all(url).toString(Charsets.UTF_8)
+        } catch (e: Exception) {
+            if (out.isFile && out.length() > 0) {
+                logger.warn("Exchange rates not refreshed (${e.message}): keeping the ones downloaded before")
+                return
+            }
+            throw GradleException("Could not download the exchange rates from arctern-data", e)
+        }
+        val lines = csv.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+        if (lines.firstOrNull()?.replace(" ", "") != "date,base,quote,rate" || lines.size < 1000) {
+            throw GradleException("arctern-data's exchange rates aren't as expected: ${lines.firstOrNull()}, ${lines.size} lines")
+        }
+        val quoted = lines.drop(1).map { it.split(',')[2].trim() }.toSet()
+        val missing = currencies.filter { it != "USD" && it !in quoted }
+        if (missing.isNotEmpty()) logger.warn("arctern-data has no exchange rates for $missing")
+        out.parentFile.mkdirs()
+        val part = File(out.path + ".part")
+        part.writeText(lines.joinToString("\n", postfix = "\n"))
+        check(part.renameTo(out)) { "Could not move $part to $out" }
+        out.parentFile.listFiles()?.filter { it != out }?.forEach { it.delete() } // earlier names (frankfurter-monthly.csv)
+        logger.lifecycle("${lines.size - 1} monthly exchange rates from arctern-data, ${lines[1].substringBefore(',')} to ${lines.last().substringBefore(',')}")
+    }
+}
+
+/** Checks arctern-data's world map, a PMTiles v3 archive: all there, zoom 0 to [maxZoom], Protomaps schema [schema]. */
 object PmTiles {
-    private class Entry(val id: Long, val run: Long, val length: Long, val offset: Long)
-
-    fun extract(url: String, maxZoom: Int): ByteArray {
-        val h = ByteBuffer.wrap(Http.range(url, 0, 127)).order(ByteOrder.LITTLE_ENDIAN)
-        check(String(h.array(), 0, 7) == "PMTiles" && h.get(7).toInt() == 3) { "$url is not PMTiles v3" }
-        val rootOff = h.getLong(8); val rootLen = h.getLong(16)
+    /** The basemap's version. */
+    fun check(bytes: ByteArray, schema: Int, maxZoom: Int): String {
+        fun fail(why: String): Nothing = throw GradleException("arctern-data's world map $why")
+        if (bytes.size < 127 || String(bytes, 0, 7) != "PMTiles" || bytes[7].toInt() != 3) fail("is not PMTiles v3")
+        val h = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         val metaOff = h.getLong(24); val metaLen = h.getLong(32)
-        val leafOff = h.getLong(40); val dataOff = h.getLong(56)
-        check(h.get(97).toInt() == 2) { "directories not gzipped" }
-        val tileCompression = h.get(98); val tileType = h.get(99)
-        val bounds = ByteArray(16).also { h.position(102); h.get(it) }
-        val maxId = (0..maxZoom).sumOf { 1L shl (2 * it) } - 1
-
-        val found = mutableListOf<Entry>()
-        fun walk(raw: ByteArray) {
-            for (e in readDirectory(raw)) {
-                if (e.id > maxId) break
-                if (e.run == 0L) walk(Http.range(url, leafOff + e.offset, e.length))
-                else found += Entry(e.id, minOf(e.run, maxId - e.id + 1), e.length, e.offset)
-            }
-        }
-        walk(Http.range(url, rootOff, rootLen))
-
-        // The archive is clustered: these tiles sit together, so read their span at once.
-        val lo = found.minOf { it.offset }
-        val hi = found.maxOf { it.offset + it.length }
-        val span = Http.range(url, dataOff + lo, hi - lo)
-        val data = ByteArrayOutputStream()
-        val placed = HashMap<Long, Long>()
-        val entries = found.map { e ->
-            val at = placed.getOrPut(e.offset) {
-                data.size().toLong().also { data.write(span, (e.offset - lo).toInt(), e.length.toInt()) }
-            }
-            Entry(e.id, e.run, e.length, at)
-        }
-
-        val meta = String(gunzip(Http.range(url, metaOff, metaLen)))
-            .replace(Regex("\"maxzoom\":\\s*\\d+"), "\"maxzoom\":$maxZoom")
-        val metaRaw = gzip(meta.toByteArray())
-        val root = gzip(writeDirectory(entries))
-        val dataBytes = data.toByteArray()
-        val metaStart = 127L + root.size
-        val dataStart = metaStart + metaRaw.size
-        val header = ByteBuffer.allocate(127).order(ByteOrder.LITTLE_ENDIAN)
-        header.put("PMTiles".toByteArray()).put(3)
-        header.putLong(127).putLong(root.size.toLong())
-        header.putLong(metaStart).putLong(metaRaw.size.toLong())
-        header.putLong(dataStart + dataBytes.size).putLong(0) // no leaf directories
-        header.putLong(dataStart).putLong(dataBytes.size.toLong())
-        header.putLong(entries.sumOf { it.run }).putLong(entries.size.toLong()).putLong(placed.size.toLong())
-        header.put(1).put(2).put(tileCompression).put(tileType).put(0).put(maxZoom.toByte())
-        header.put(bounds).put(0).putInt(0).putInt(0)
-        return header.array() + root + metaRaw + dataBytes
+        val dataOff = h.getLong(56); val dataLen = h.getLong(64)
+        if (maxOf(metaOff + metaLen, dataOff + dataLen) > bytes.size) fail("is cut off (${bytes.size} bytes)")
+        if (h.get(100).toInt() != 0 || h.get(101).toInt() != maxZoom) fail("has zoom ${h.get(100)}–${h.get(101)}, not 0–$maxZoom")
+        val raw = bytes.copyOfRange(metaOff.toInt(), (metaOff + metaLen).toInt())
+        val meta = String(if (h.get(97).toInt() == 2) GZIPInputStream(raw.inputStream()).use { it.readBytes() } else raw)
+        val version = Regex("\"version\":\\s*\"([^\"]*)\"").find(meta)?.groupValues?.get(1)
+        if (version == null || !version.startsWith("$schema.")) fail("has Protomaps schema $version, not $schema")
+        return version
     }
-
-    private fun readDirectory(raw: ByteArray): List<Entry> {
-        val b = gunzip(raw)
-        var pos = 0
-        fun varint(): Long {
-            var shift = 0; var result = 0L
-            while (true) {
-                val byte = b[pos++].toInt() and 0xFF
-                result = result or ((byte and 0x7F).toLong() shl shift)
-                if (byte < 0x80) return result
-                shift += 7
-            }
-        }
-        val n = varint().toInt()
-        var last = 0L
-        val ids = LongArray(n) { last += varint(); last }
-        val runs = LongArray(n) { varint() }
-        val lengths = LongArray(n) { varint() }
-        val offsets = LongArray(n)
-        for (i in 0 until n) {
-            val v = varint()
-            offsets[i] = if (v == 0L && i > 0) offsets[i - 1] + lengths[i - 1] else v - 1
-        }
-        return (0 until n).map { Entry(ids[it], runs[it], lengths[it], offsets[it]) }
-    }
-
-    private fun writeDirectory(entries: List<Entry>): ByteArray {
-        val out = ByteArrayOutputStream()
-        fun varint(value: Long) {
-            var v = value
-            while (v >= 0x80) { out.write(((v and 0x7F) or 0x80).toInt()); v = v ushr 7 }
-            out.write(v.toInt())
-        }
-        varint(entries.size.toLong())
-        var last = 0L
-        for (e in entries) { varint(e.id - last); last = e.id }
-        for (e in entries) varint(e.run)
-        for (e in entries) varint(e.length)
-        entries.forEachIndexed { i, e ->
-            val follows = i > 0 && e.offset == entries[i - 1].offset + entries[i - 1].length
-            varint(if (follows) 0 else e.offset + 1)
-        }
-        return out.toByteArray()
-    }
-
-    private fun gunzip(b: ByteArray) = GZIPInputStream(b.inputStream()).use { it.readBytes() }
-
-    private fun gzip(b: ByteArray): ByteArray =
-        ByteArrayOutputStream().also { o -> GZIPOutputStream(o).use { it.write(b) } }.toByteArray()
 }

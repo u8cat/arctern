@@ -12,23 +12,28 @@ import java.time.LocalDate
 import java.util.Locale
 
 /**
- * Exchange rates from Frankfurter (frankfurter.dev, open source): reference rates of over a hundred central banks and
- * other official sources, blended into one rate per day (mid-market: the midpoint where a source publishes buying and
- * selling rates; cash and bureau tables left out). Arctern downloads the monthly averages since 1999 for
- * [CURRENCIES], about 400 KB, so a price converts at the rate of its own month; prices in other currencies stay
- * unconverted. Downloaded only when the user allowed it ([Online]); the request is the same for everyone and sends
- * nothing about the user's flights. The file is kept, so conversion works offline with it.
+ * Monthly exchange rates, in units per USD. The app comes with Arctern's own monthly averages since 1999 for
+ * [CURRENCIES] ([BUNDLED], downloaded while building from the arctern-data repository), blended from free sources only
+ * (Federal Reserve Board, ECB, National Bank of Kazakhstan, Colombia's TRM, the U.S. Treasury's quarterly rates where
+ * none of those quotes a currency, official pegs), so a price converts at the rate of its own month, offline; prices
+ * in other currencies stay unconverted. When the user allows it ([Online]), Frankfurter's monthly averages
+ * (frankfurter.dev, open source: reference rates of over a hundred central banks and other official sources, blended
+ * into one mid-market rate per day) are downloaded for the same currencies; the request is the same for everyone and
+ * sends nothing about the user's flights. Whichever reaches the later month is used.
  */
 object ExchangeRates {
     private const val BASE = "USD"
     private const val FILE = "frankfurter-monthly.csv"
+
+    /** The rates the app comes with, in its assets. */
+    const val BUNDLED = "rates/monthly.csv"
     private const val PREFS = "exchange_rates"
     private const val MAX_AGE_MILLIS = 24 * 3_600_000L
 
     /** A month's rate may stand in for the next month's when that one is missing; older means not quoted then. */
     private const val MAX_GAP_DAYS = 62
 
-    /** The major currencies whose history is downloaded (and offered in the currency setting). */
+    /** The major currencies whose history the app has (and offered in the currency setting). */
     val CURRENCIES = listOf(
         "AED", "ARS", "AUD", "BDT", "BRL", "CAD", "CHF", "CLP", "CNY", "COP", "CZK", "DKK", "EGP", "EUR", "GBP", "HKD",
         "HUF", "IDR", "ILS", "INR", "ISK", "JPY", "KRW", "KWD", "KZT", "MAD", "MOP", "MXN", "MYR", "NGN", "NOK", "NZD",
@@ -73,17 +78,22 @@ object ExchangeRates {
     /** The rates loaded, if any. Compose state, so statistics update when new ones arrive. */
     var current by mutableStateOf<History?>(null)
 
-    /** Reads the kept file (if any). Blocking: call off the main thread. */
+    /**
+     * Reads the rates the app comes with and the ones downloaded since (if any), and uses whichever reaches the later
+     * month. Blocking: call off the main thread.
+     */
     fun load(context: Context) {
         if (current != null) return
+        val bundled = runCatching { context.assets.open(BUNDLED).bufferedReader().use { parse(it.readText()) } }.getOrNull()
         val file = File(context.filesDir, FILE)
-        if (file.exists()) current = runCatching { parse(file.readText()) }.getOrNull()
+        val downloaded = if (file.exists()) runCatching { parse(file.readText()) }.getOrNull() else null
+        current = listOfNotNull(bundled, downloaded).maxByOrNull { it.lastDate }
     }
 
     fun stale(context: Context, now: Long): Boolean =
         current == null || now - context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong("fetchedAt", 0L) > MAX_AGE_MILLIS
 
-    /** Parses Frankfurter's CSV: "date,base,quote,rate", one row per date and currency. */
+    /** Parses Frankfurter's CSV, which the bundled file follows too: "date,base,quote,rate", one row per date and currency. */
     fun parse(csv: String): History? {
         val lines = csv.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
         if (lines.size < 2 || lines[0].replace(" ", "") != "date,base,quote,rate") return null
@@ -124,7 +134,7 @@ object ExchangeRates {
         val history = parse(csv) ?: return false
         File(context.filesDir, FILE).writeText(csv)
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putLong("fetchedAt", now) }
-        current = history
+        if (current.let { it == null || !history.lastDate.isBefore(it.lastDate) }) current = history
         return true
     }
 }

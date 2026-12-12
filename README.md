@@ -62,7 +62,7 @@ cd android-app
 adb install app/build/outputs/apk/debug/arctern-*-debug.apk
 ```
 
-The first build downloads the map's world map (from Protomaps), label fonts (from protomaps/basemaps-assets) and stars (from the HYG database), about 21 MB, kept until `./gradlew clean`. The debug build installs as **Arctern Debug**, next to a release build and with its own data. How the app works inside (data model, statistics, data checks, file formats, network requests) is specified in [docs/technical.md](docs/technical.md).
+The first build downloads the map's world map (from Protomaps), label fonts (from protomaps/basemaps-assets), stars (from the HYG database) and exchange rates, all from [arctern-data](https://github.com/u8cat/arctern-data), about 9 MB, kept until `./gradlew clean`. The debug build installs as **Arctern Debug**, next to a release build and with its own data. How the app works inside (data model, statistics, data checks, file formats, network requests) is specified in [docs/technical.md](docs/technical.md).
 
 ## Privacy
 
@@ -70,13 +70,13 @@ The first build downloads the map's world map (from Protomaps), label fonts (fro
 - **Works offline** — everything, the globe and map included, works without a network. Three online services are optional and off until you turn them on, on the welcome screen or in Settings → Online services:
   - map detail from OpenFreeMap (tiles.openfreemap.org), which sees the map area you view;
   - runway and gate lookups, which send the points where an attached track takes off, lands, stops, starts and ends (only those within 6 km of an airport) to an OpenStreetMap Overpass server (overpass-api.de, or maps.vk.com when it is busy);
-  - exchange rates: one download of monthly rates from Frankfurter (api.frankfurter.dev), the same for everyone, sending nothing about your flights.
+  - exchange rates: the app comes with monthly rates up to its release; this downloads the months since from Frankfurter (api.frankfurter.dev), the same for everyone, sending nothing about your flights.
 - **Your data** — export it any time as CSV, JSON or a full backup, and delete it from the app whenever you like.
 
 ## Data sources
 
 - Emission factors: UK Department for Energy Security and Net Zero, greenhouse gas conversion factors 2026; contains public sector information licensed under the [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/).
-- Exchange rates (optional, online): [Frankfurter](https://frankfurter.dev) (open source).
+- Exchange rates: Arctern's monthly averages of free official rates, among them the European Central Bank's, the National Bank of Kazakhstan's and Colombia's TRM (Superintendencia Financiera de Colombia, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)), made in [arctern-data](https://github.com/u8cat/arctern-data) and bundled with the app under CC BY-SA 4.0; updated online from [Frankfurter](https://frankfurter.dev) (open source) if you turn it on.
 
 ## License
 

@@ -28,8 +28,8 @@ object Online {
         ),
         EXCHANGE_RATES(
             "rates", "Exchange rates",
-            "Shows what your flights cost in one currency, with exchange rates from Frankfurter (frankfurter.dev). " +
-                "Nothing about your flights is sent.",
+            "Adds the latest months' exchange rates from Frankfurter (frankfurter.dev) to the ones the app comes with, " +
+                "for prices paid since. Nothing about your flights is sent.",
         ),
     }
 

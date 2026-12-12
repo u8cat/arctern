@@ -58,7 +58,7 @@ class StarsTest {
     @Test
     fun theBuiltStarFile_startsWithSirius() {
         val built = File("build/generated/assets/fetchStars/map/stars.bin")
-        if (!built.isFile) return // made by the build's fetchStars
+        if (!built.isFile) return // downloaded by the build's fetchStars
         val c = StarCatalogue.read(built.readBytes())
         assertTrue(c.size in 8000..10000)
         assertEquals(-1.44f, c.magnitude[0], 0.05f)

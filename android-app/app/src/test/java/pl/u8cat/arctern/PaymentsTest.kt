@@ -233,6 +233,22 @@ class PaymentsTest {
     }
 
     @Test
+    fun theBundledRates_reachBackTo1999_forTheMainCurrencies() {
+        // Downloaded while building (fetchExchangeRates): checked once they are there.
+        val file = File("build/generated/assets/fetchExchangeRates/rates/monthly.csv")
+        if (!file.isFile) return
+        val history = ExchangeRates.parse(file.readText())!!
+        assertEquals(LocalDate.of(1999, 1, 1), history.firstDate)
+        assertTrue(history.lastDate.isAfter(LocalDate.of(2026, 1, 1)))
+        val last = history.lastDate.toEpochDay()
+        for (code in listOf("EUR", "GBP", "JPY", "CNY", "HKD", "AUD", "CAD", "CHF", "SGD", "KRW", "INR")) {
+            assertTrue(code, (history.rate(code, last) ?: 0.0) > 0)
+        }
+        // Every rate in the file is units per USD.
+        assertEquals(1.0, history.rate("USD", last)!!, 0.0)
+    }
+
+    @Test
     fun anAircraftsBuildDate_isAPartialDate() {
         assertEquals("2007", Aircraft.parseBuilt("2007"))
         assertEquals("2007-11", Aircraft.parseBuilt("2007-11"))
