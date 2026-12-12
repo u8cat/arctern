@@ -503,9 +503,10 @@ fun FlightFormScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(pad)
+                // Above the keyboard, so the field being typed in scrolls into view.
+                .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 20.dp)
-                .imePadding(),
+                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // Always open: the flight and its times.
