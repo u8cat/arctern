@@ -212,9 +212,6 @@ object Format {
     fun code(iata: String, icao: String): String =
         if (iata.isNotEmpty()) iata else if (icao.isNotEmpty()) icao else "?"
 
-    /** A flight's price as "CNY 1,234.00": the currency code, then the amount with that currency's decimals. */
-    fun price(f: Flight): String = f.price?.let { money(it, f.priceCurrency) }.orEmpty()
-
     /**
      * "CNY 1,234.50": [amount] with the currency's usual number of decimals ("JPY 1,235"; [decimals] to override).
      * With [sign], a currency that has a well-known sign shows it instead of its code ("¥1,234.50", "$12.40"), for

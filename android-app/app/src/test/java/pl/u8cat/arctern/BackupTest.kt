@@ -1,6 +1,8 @@
 package pl.u8cat.arctern
 
 import pl.u8cat.arctern.data.Flight
+import pl.u8cat.arctern.data.Payee
+import pl.u8cat.arctern.data.Payment
 import pl.u8cat.arctern.util.Backup
 import pl.u8cat.arctern.util.Tracks
 import kotlinx.coroutines.runBlocking
@@ -37,11 +39,15 @@ class BackupTest {
         actualDepUtc = 1_709_478_060_000L, actualArrUtc = 1_709_534_280_000L, takeoffUtc = 1_709_479_020_000L,
         landingUtc = 1_709_533_260_000L, actualDepLocal = 601, actualArrLocal = 878, takeoffLocal = 617, landingLocal = 861,
         depTerminal = "Terminal 1", depGate = "Z25", depRunway = "25C", arrTerminal = "T1", arrGate = "7",
-        arrRunway = "04L", baggageBelt = "12", bookingReference = "ABC123", price = 1234.5, priceCurrency = "CNY", purchaseDate = 1_708_300_800_000L,
+        arrRunway = "04L", baggageBelt = "12", bookingReference = "ABC123",
         cancelled = true, divertedTo = "BOS",
         operatingAirlineCode = "UA", operatingAirlineName = "United Airlines", operatingFlightNumber = "UA9001",
         trackDistance = 11500.123, scheduledEstimated = true, arrLocalDate = 1_709_510_400_000L, grouped = true,
-        dataSource = "Airline e-mail; boarding pass", depLocalDate = 1_709_337_600_000L,
+        dataSource = "Airline e-mail; boarding pass", depLocalDate = 1_709_337_600_000L, aircraftId = 7,
+        payments = listOf(
+            Payment(1234.5, "CNY", method = 3, adjustment = -0.01, payee = Payee.TICKET_AIRLINE, date = 1_708_300_800_000L),
+            Payment(-20.0, "CNY", item = Payment.Item.SEAT),
+        ),
     )
 
     private val gpx = """<?xml version="1.0"?><gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg>""" +

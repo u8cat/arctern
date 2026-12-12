@@ -104,6 +104,7 @@ import pl.u8cat.arctern.util.Connections
 import pl.u8cat.arctern.util.DistanceUnit
 import pl.u8cat.arctern.util.Emissions
 import pl.u8cat.arctern.util.Format
+import pl.u8cat.arctern.util.Payments
 import pl.u8cat.arctern.util.TimeMode
 import pl.u8cat.arctern.util.Units
 import java.util.Locale
@@ -137,6 +138,12 @@ internal fun FlightDetailScreen(
     var iconSheet by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var showSource by remember { mutableStateOf(false) }
+    // The aircraft's page, from the aircraft tile.
+    var aircraftPage by remember { mutableStateOf(false) }
+    if (aircraftPage && flight.registration.isNotBlank()) {
+        AircraftScreen(flight.registration, onBack = { aircraftPage = false })
+        return
+    }
     if (showSource) DataSourceDialog(flight.dataSource, onDismiss = { showSource = false })
     if (iconSheet) AirlineIconSheet(CardSettings.shown(flight), onDismiss = { iconSheet = false })
     Scaffold(
@@ -186,7 +193,7 @@ internal fun FlightDetailScreen(
             TimelineCard(flight, now, taxi)
             TripLink(flight, trip, onOpenFlight)
             RouteMapCard(flight, ref, trackPreview)
-            Tiles(flight, trip)
+            Tiles(flight, trip, onAircraft = { aircraftPage = true })
             val displacement = remember(flight, ref) {
                 ref?.let { Enricher.displacementKm(flight, it) } ?: flight.distance.takeIf { flight.trackDistance == null && it > 0 }
             }
@@ -501,11 +508,11 @@ private fun TripArrow(icon: ImageVector, enabled: Boolean) {
 
 // ------------------------------------------------------------------------------------------------------------- tiles
 
-private class Tile(val icon: ImageVector, val label: String, val value: String, val sub: String, val copy: Boolean = false)
+private class Tile(val icon: ImageVector, val label: String, val value: String, val sub: String, val copy: Boolean = false, val onClick: (() -> Unit)? = null)
 
 /** Seat, aircraft, booking and price, two by two; a tile only where there is something to show. */
 @Composable
-private fun Tiles(f: Flight, trip: List<Flight>) {
+private fun Tiles(f: Flight, trip: List<Flight>, onAircraft: () -> Unit) {
     val tiles = buildList {
         if (f.seatNumber.isNotBlank() || f.cabinClass.isNotBlank() || f.seatType.isNotBlank()) {
             val value = f.seatNumber.ifBlank { f.cabinClass.ifBlank { f.seatType } }
@@ -514,17 +521,19 @@ private fun Tiles(f: Flight, trip: List<Flight>) {
         }
         val aircraft = f.aircraftName.ifBlank { f.aircraftType }
         if (aircraft.isNotBlank() || f.registration.isNotBlank()) {
-            add(Tile(Icons.Filled.Flight, "Aircraft", aircraft.ifBlank { f.registration }, if (aircraft.isBlank()) "" else f.registration))
+            // With a registration, a tap opens the aircraft's page.
+            add(Tile(Icons.Filled.Flight, "Aircraft", aircraft.ifBlank { f.registration }, if (aircraft.isBlank()) "" else f.registration,
+                onClick = onAircraft.takeIf { f.registration.isNotBlank() }))
         }
         if (f.bookingReference.isNotBlank()) add(Tile(Icons.Outlined.ConfirmationNumber, "Booking", f.bookingReference, f.flightReason, copy = true))
         else if (f.flightReason.isNotBlank()) add(Tile(Icons.Outlined.ConfirmationNumber, "Reason", f.flightReason, ""))
-        if (f.price != null) {
-            val ahead = f.purchaseDate?.let { Math.floorDiv(f.flightDate - it, 86_400_000L) }?.takeIf { it >= 0 }
+        if (f.payments.isNotEmpty()) {
+            val ahead = Payments.boughtOn(f.payments)?.let { Math.floorDiv(f.flightDate - it, 86_400_000L) }?.takeIf { it >= 0 }
             val sub = listOfNotNull(
                 "for the trip".takeIf { trip.size > 1 },
                 ahead?.let { if (it == 0L) "bought the same day" else "bought $it day${if (it == 1L) "" else "s"} ahead" },
             ).joinToString(" · ")
-            add(Tile(Icons.Outlined.Payments, "Price", Format.price(f), sub))
+            add(Tile(Icons.Outlined.Payments, "Price", Payments.price(f), sub))
         }
     }
     tiles.chunked(2).forEach { pair ->
@@ -539,7 +548,8 @@ private fun Tiles(f: Flight, trip: List<Flight>) {
 private fun TileCard(tile: Tile, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
     val clipboard = LocalClipboardManager.current
-    PanelCard(modifier, contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp)) {
+    val tappable = tile.onClick?.let { Modifier.clickable(onClickLabel = "Open the ${tile.label.lowercase()}", onClick = it) } ?: Modifier
+    PanelCard(modifier.then(tappable), contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Icon(tile.icon, contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(15.dp))
             Text(tile.label, style = TextStyle(fontSize = 12.sp), color = colors.onSurfaceVariant)

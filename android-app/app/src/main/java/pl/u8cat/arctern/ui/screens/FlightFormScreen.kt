@@ -80,6 +80,9 @@ import pl.u8cat.arctern.data.Enricher
 import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.FlightTimes
 import pl.u8cat.arctern.data.ReferenceData
+import pl.u8cat.arctern.data.Payment
+import pl.u8cat.arctern.data.PaymentBook
+import pl.u8cat.arctern.util.Payments
 import pl.u8cat.arctern.ui.ScreenTopBar
 import pl.u8cat.arctern.util.Csv
 import java.time.ZoneId
@@ -94,7 +97,7 @@ import java.util.UUID
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AutoCompleteField(
+internal fun AutoCompleteField(
     label: String,
     value: String,
     onChange: (String) -> Unit,
@@ -247,6 +250,8 @@ fun FlightFormScreen(
     hasWarnings: Boolean = false, // the flight shows ⚠️, which the user may confirm away
     usedCurrencies: List<String> = emptyList(), // the logbook's, most used first: first in the currency list
     tripFirst: Flight? = null, // the first flight of the trip this one continues: its booking and price are the trip's
+    book: PaymentBook = Payments.book, // the payment methods and payees
+    actions: PaymentActions? = null, // makes new ones from the payments editor
 ) {
     val today = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
 
@@ -286,9 +291,14 @@ fun FlightFormScreen(
     var arrRunway by remember { mutableStateOf(editing?.arrRunway ?: "") }
     var baggageBelt by remember { mutableStateOf(editing?.baggageBelt ?: "") }
     var booking by remember { mutableStateOf(editing?.bookingReference ?: "") }
-    var price by remember { mutableStateOf(editing?.price?.let { Format.plainAmount(it) } ?: "") }
-    var priceCurrency by remember { mutableStateOf(editing?.priceCurrency.orEmpty().ifEmpty { Units.currency }) } // else the setting's
-    var purchaseDate by remember { mutableStateOf(editing?.purchaseDate) }
+    // How it was paid: one payment in the plain Price, Currency and Paid on fields, or every payment in full
+    // ("Advanced"), which a flight opens with when its payments say more than one amount, currency and date can.
+    val simplePayment = editing?.payments?.singleOrNull()?.takeIf { !it.hasDetails }
+    var advanced by remember { mutableStateOf(editing?.payments.orEmpty().let { it.size > 1 || it.any { p -> p.hasDetails } }) }
+    var drafts by remember { mutableStateOf(if (advanced) editing?.payments.orEmpty().map(PaymentDraft::of) else emptyList()) }
+    var price by remember { mutableStateOf(simplePayment?.let { Format.plainAmount(it.amount) } ?: "") }
+    var priceCurrency by remember { mutableStateOf(simplePayment?.currency.orEmpty().ifEmpty { Units.currency }) } // else the setting's
+    var priceDate by remember { mutableStateOf(simplePayment?.date) }
     var cancelled by remember { mutableStateOf(editing?.cancelled ?: false) }
     // Continues the trip of the flight before it; split and merged in My Flights, set by the rule for a new flight.
     val grouped = editing?.grouped ?: false
@@ -356,7 +366,9 @@ fun FlightFormScreen(
         val airlineCode = Csv.extractCode(airline, 2) // airline IATA can be 2 chars (LH, AC, W6)
         val aircraftCode = Csv.extractCode(aircraft, 2)
         if (depCode.isBlank() || arrCode.isBlank()) return
-        val paid = Format.parsePrice(price) // the amount, and a currency code if one was typed with it
+        val paid = parseAmount(price) // the amount, and a currency code if one was typed with it
+        val payments = if (advanced) drafts.mapNotNull { it.toPayment(book) }
+        else paid?.let { listOf(Payment(it.first, currencyCode().ifEmpty { it.second }, date = priceDate)) }.orEmpty()
         // Each time with its date: in UTC an instant now; in local time a local date and time, which the enricher
         // converts with the airport's time zone.
         val clocks = times.map { parseClock(it) } // minutes after midnight, in FlightTimes.Kind order
@@ -409,9 +421,7 @@ fun FlightFormScreen(
             arrRunway = arrRunway.trim().uppercase(Locale.ROOT),
             baggageBelt = baggageBelt.trim(),
             bookingReference = booking.trim().uppercase(Locale.ROOT),
-            price = paid?.first,
-            priceCurrency = if (paid == null) "" else currencyCode().ifEmpty { paid.second },
-            purchaseDate = purchaseDate,
+            payments = payments,
             cancelled = cancelled,
             divertedTo = Csv.extractCode(divertedTo).ifEmpty { divertedTo.trim().uppercase(Locale.ROOT) },
             operatingAirlineCode = operatingCode,
@@ -448,8 +458,8 @@ fun FlightFormScreen(
 
     pickingDate?.let { target ->
         DateDialog(
-            initial = if (target == DateTarget.FLIGHT) shownFlightDate else purchaseDate ?: shownFlightDate,
-            onPicked = { if (target == DateTarget.FLIGHT) setFlightDate(it) else purchaseDate = it },
+            initial = if (target == DateTarget.FLIGHT) shownFlightDate else priceDate ?: shownFlightDate,
+            onPicked = { if (target == DateTarget.FLIGHT) setFlightDate(it) else priceDate = it },
             onDismiss = { pickingDate = null },
         )
     }
@@ -471,7 +481,8 @@ fun FlightFormScreen(
         )
     }
 
-    val canSave = Csv.extractCode(dep).isNotBlank() && Csv.extractCode(arr).isNotBlank()
+    val canSave = Csv.extractCode(dep).isNotBlank() && Csv.extractCode(arr).isNotBlank() &&
+        (!advanced || drafts.none { adjustmentError(it.adjustment) }) // no cashback over 100 %
     Scaffold(
         topBar = {
             ScreenTopBar(
@@ -569,14 +580,24 @@ fun FlightFormScreen(
             }
             // A flight that continues a trip has no booking or price of its own: the trip's are on its first flight,
             // shown here in grey. One that has its own shows them in grey too, with a button to clear them.
-            val ownPayment = booking.isNotBlank() || price.isNotBlank() || purchaseDate != null
+            val ownPayment = booking.isNotBlank() || price.isNotBlank() || drafts.isNotEmpty()
             val tripPayment = tripFirst?.takeIf { grouped && !ownPayment }
             val shownBooking = tripPayment?.bookingReference ?: booking
-            val shownPrice = tripPayment?.let { t -> t.price?.let { Format.plainAmount(it) }.orEmpty() } ?: price
-            val shownCurrency = tripPayment?.priceCurrency ?: priceCurrency
-            val shownPurchase = if (tripPayment != null) tripPayment.purchaseDate else purchaseDate
-            val priceText = if (tripPayment != null) tripPayment.price?.let { Format.money(it, tripPayment.priceCurrency) }
-            else Format.parsePrice(price)?.let { (amount, currency) -> Format.money(amount, currencyCode().ifBlank { currency }) }
+            // When it was bought: the earliest payment date.
+            val shownPurchase = when {
+                tripPayment != null -> Payments.boughtOn(tripPayment.payments)
+                advanced -> drafts.mapNotNull { it.date }.minOrNull()
+                else -> priceDate?.takeIf { price.isNotBlank() }
+            }
+            // What the payments come to, in the first one's currency (or in parts), as the details will show it.
+            val draftTotal = if (advanced) {
+                Payments.price(Flight(id = "", flightDate = shownFlightDate, payments = drafts.mapNotNull { it.toPayment(book) }), book)
+            } else null
+            val priceText = when {
+                tripPayment != null -> Payments.price(tripPayment, book)
+                draftTotal != null -> draftTotal
+                else -> parseAmount(price)?.let { (amount, currency) -> Format.money(amount, currencyCode().ifBlank { currency }) }
+            }
             FoldedSection(
                 "Booking and price",
                 summaryOf(shownBooking, priceText.orEmpty(), shownPurchase?.let { "bought " + Format.date(it) }.orEmpty()),
@@ -595,32 +616,69 @@ fun FlightFormScreen(
                             TextButton(onClick = {
                                 booking = ""
                                 price = ""
-                                purchaseDate = null
+                                drafts = emptyList()
+                                advanced = false
+                                priceDate = null
                             }) { Text("Clear") }
                         }
                     }
                 }
                 SmallField("Booking reference", shownBooking, { booking = it }, Modifier.fillMaxWidth(), enabled = !grouped)
-                // Picked from the list like an airline or airport (by code or name); only the code stays in the field.
-                AutoCompleteField(
-                    "Currency", shownCurrency, { priceCurrency = it.substringBefore(" · ") }, currencyOpts, Modifier.fillMaxWidth(),
-                    enabled = !grouped, isError = priceCurrency.isNotBlank() && currencyCode().isEmpty(),
-                )
-                OutlinedTextField(
-                    value = shownPrice,
-                    onValueChange = { price = it },
-                    label = { Text("Price") },
-                    singleLine = true,
-                    enabled = !grouped,
-                    isError = price.isNotBlank() && Format.parsePrice(price) == null,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                PickerField(
-                    "Bought on", shownPurchase?.let { Format.dateWithWeekday(it) }.orEmpty(),
-                    onClick = { pickingDate = DateTarget.PURCHASE }, Modifier.fillMaxWidth(), enabled = !grouped,
-                    onClear = purchaseDate?.takeIf { !grouped }?.let { { purchaseDate = null } },
-                )
+                if (grouped) {
+                    // The trip's price (or this flight's own, to clear): shown, not edited here.
+                    OutlinedTextField(
+                        value = priceText.orEmpty(), onValueChange = {}, label = { Text("Price") }, singleLine = true, enabled = false,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else if (!advanced) {
+                    // Picked from the list like an airline or airport (by code or name); only the code stays in the field.
+                    AutoCompleteField(
+                        "Currency", priceCurrency, { priceCurrency = it.substringBefore(" · ") }, currencyOpts, Modifier.fillMaxWidth(),
+                        isError = priceCurrency.isNotBlank() && currencyCode().isEmpty(),
+                    )
+                    OutlinedTextField(
+                        value = price,
+                        onValueChange = { price = it },
+                        label = { Text("Price") },
+                        singleLine = true,
+                        isError = price.isNotBlank() && parseAmount(price) == null,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    PickerField(
+                        "Paid on", priceDate?.let { Format.dateWithWeekday(it) }.orEmpty(),
+                        onClick = { pickingDate = DateTarget.PAYMENT }, Modifier.fillMaxWidth(),
+                        onClear = priceDate?.let { { priceDate = null } },
+                    )
+                    TextButton(onClick = {
+                        drafts = listOfNotNull(parseAmount(price)?.let { PaymentDraft(price.trim(), currencyCode().ifEmpty { it.second }, date = priceDate) })
+                        advanced = true
+                    }) { Text("Advanced: payment methods, payees, several payments") }
+                } else {
+                    // The airlines the built-in payees stand for, as typed in this form; no operating one when it is
+                    // the ticketing airline (a code counts as the airline it names), so it isn't offered twice.
+                    fun airlineName(text: String) = text.substringAfter(" · ").substringBefore(" (").trim()
+                    fun named(text: String) = Csv.extractCode(text, 2).let { code -> ref?.airlineOn(code, flightDate) ?: ref?.airline(code) }?.name ?: airlineName(text)
+                    val operating = operatingAirline.takeIf { it.isNotBlank() && !named(it).equals(named(airline), ignoreCase = true) }
+                    PaymentsEditor(
+                        drafts, { drafts = it }, book, airlineName(airline), operating?.let(::airlineName).orEmpty(), currencyOpts,
+                        currencyCode().ifEmpty { Units.currency }, actions ?: PaymentActions({ _, _ -> }, { _, _ -> }),
+                    )
+                    val plain = drafts.size <= 1 && drafts.none { d ->
+                        d.method != null || d.payee != null || d.adjustment.isNotBlank() || d.item != Payment.Item.TICKET
+                    }
+                    if (plain) {
+                        TextButton(onClick = {
+                            drafts.firstOrNull()?.let { d -> price = d.amount; priceCurrency = d.currency.ifEmpty { priceCurrency }; priceDate = d.date }
+                            if (drafts.isEmpty()) { price = ""; priceDate = null }
+                            drafts = emptyList()
+                            advanced = false
+                        }) { Text("Back to a single price") }
+                    }
+                    if (draftTotal?.isNotEmpty() == true) {
+                        Text("In all: $draftTotal", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                    }
+                }
             }
             FoldedSection(
                 "Codeshare, cancellation, diversion",
@@ -703,7 +761,7 @@ private fun CheckRow(label: String, checked: Boolean, onChange: (Boolean) -> Uni
 }
 
 @Composable
-private fun SmallField(label: String, value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+internal fun SmallField(label: String, value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     OutlinedTextField(value = value, onValueChange = onChange, label = { Text(label) }, singleLine = true, enabled = enabled, modifier = modifier)
 }
 
@@ -726,7 +784,7 @@ private fun TerminalField(value: String, onChange: (String) -> Unit) {
 
 private const val DAY_MS = 86_400_000L
 
-private enum class DateTarget { FLIGHT, PURCHASE }
+private enum class DateTarget { FLIGHT, PAYMENT } // the flight date, or the single price's payment date
 
 /** The times as the form's slots name them, and as the time picker's title does. */
 private val timeLabels = mapOf(
@@ -818,7 +876,7 @@ private fun FoldedSection(title: String, summary: String, open: Boolean, onToggl
 
 /** A date, shown like a text field; a tap opens the date picker. [onClear], when given, empties it. */
 @Composable
-private fun PickerField(
+internal fun PickerField(
     label: String,
     value: String,
     onClick: () -> Unit,
@@ -937,7 +995,7 @@ private fun TimeDialog(
 /** Picks a date ([initial] and the result as UTC-midnight millis, as flight dates are kept). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DateDialog(initial: Long, onPicked: (Long) -> Unit, onDismiss: () -> Unit) {
+internal fun DateDialog(initial: Long, onPicked: (Long) -> Unit, onDismiss: () -> Unit) {
     val state = rememberDatePickerState(initialSelectedDateMillis = initial)
     DatePickerDialog(
         onDismissRequest = onDismiss,
@@ -949,7 +1007,7 @@ private fun DateDialog(initial: Long, onPicked: (Long) -> Unit, onDismiss: () ->
 /** One of [options] as buttons; a tap on the chosen one clears it. A value from elsewhere shows as an option too. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ChipChoice(label: String, value: String, options: List<String>, onChange: (String) -> Unit) {
+internal fun ChipChoice(label: String, value: String, options: List<String>, onChange: (String) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

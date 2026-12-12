@@ -1,5 +1,6 @@
 package pl.u8cat.arctern
 
+import pl.u8cat.arctern.data.Payment
 import pl.u8cat.arctern.data.Enricher
 import pl.u8cat.arctern.data.Airport
 import pl.u8cat.arctern.data.Flight
@@ -234,9 +235,9 @@ class StatisticsTest {
     fun spending_isPerTrip_convertedAtThePurchaseOrFlightDate() {
         // Bought in February (1 USD = 7.0 CNY); flown in March (7.2).
         val out = flight("a", "LHR", "FRA", "2025-03-04T08:00:00Z", "2025-03-04T09:30:00Z", 600.0)
-            .copy(price = 100.0, priceCurrency = "USD", purchaseDate = Format.parseIso("2025-02-28"))
+            .copy(payments = listOf(Payment(100.0, "USD", date = Format.parseIso("2025-02-28"))))
         val on = flight("b", "FRA", "SIN", "2025-03-04T11:00:00Z", "2025-03-05T04:00:00Z", 10_000.0).copy(grouped = true)
-        val home = flight("c", "SIN", "LHR", "2025-03-09T15:00:00Z", "2025-03-10T05:00:00Z", 10_900.0).copy(price = 760.0, priceCurrency = "CNY")
+        val home = flight("c", "SIN", "LHR", "2025-03-09T15:00:00Z", "2025-03-10T05:00:00Z", 10_900.0).copy(payments = listOf(Payment(760.0, "CNY")))
         val spend = Money.spend(listOf(out, on, home), "CNY", rates)!!
         assertEquals(2, spend.trips)
         assertEquals(mapOf("CNY" to 760.0, "USD" to 100.0), spend.byCurrency)
@@ -244,7 +245,7 @@ class StatisticsTest {
         assertEquals(730.0, spend.perTrip!!, 1e-9)
         assertEquals(1460.0 / 21_500.0, spend.perKm!!, 1e-12) // the connection's distance counts with its trip
         assertTrue(spend.converted)
-        val atFlightDate = Money.spend(listOf(out.copy(purchaseDate = null)), "CNY", rates)!!
+        val atFlightDate = Money.spend(listOf(out.copy(payments = listOf(Payment(100.0, "USD")))), "CNY", rates)!!
         assertEquals(720.0, atFlightDate.total!!, 1e-9)
         val noRates = Money.spend(listOf(out, home), "CNY", null)!!
         assertEquals(setOf("USD"), noRates.unconverted)

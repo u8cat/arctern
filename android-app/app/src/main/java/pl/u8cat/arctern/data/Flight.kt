@@ -1,10 +1,17 @@
 package pl.u8cat.arctern.data
 
 import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Ignore
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
-@Entity(tableName = "flights")
-data class Flight(
+@Entity(
+    tableName = "flights",
+    foreignKeys = [ForeignKey(entity = Aircraft::class, parentColumns = ["id"], childColumns = ["aircraftId"], onDelete = ForeignKey.SET_NULL)],
+    indices = [Index("aircraftId")],
+)
+data class Flight @Ignore constructor(
     @PrimaryKey val id: String,
     // The flight's date as flight trackers show it: the local date of the scheduled departure, as epoch millis of that
     // date's UTC midnight. The same in local and UTC time mode, so statistics by date don't move with the setting;
@@ -68,9 +75,6 @@ data class Flight(
     val arrRunway: String = "",
     val baggageBelt: String = "",
     val bookingReference: String = "",
-    val price: Double? = null,            // what this flight cost, in [priceCurrency]
-    val priceCurrency: String = "",       // ISO 4217 code, e.g. "CNY"
-    val purchaseDate: Long? = null,       // when it was bought (DB v2), as UTC-midnight millis like flightDate; prices convert at that date's rate
     val cancelled: Boolean = false,       // not flown: kept in the list, left out of statistics, map and checks
     val divertedTo: String = "",          // code of the airport it landed at instead
     val operatingAirlineCode: String = "", // codeshare: the carrier that flew it…
@@ -91,4 +95,82 @@ data class Flight(
     // when it isn't the flight date: the flight date is an anchor the user and the airline give, and each time has its
     // own date around it. UTC-midnight millis like flightDate; null: on the flight date.
     val depLocalDate: Long? = null,
-)
+    // DB v4: the aircraft flown ([Aircraft]), linked by the registration when saved (FlightRepository).
+    val aircraftId: Long? = null,
+    // DB v4: how the price was paid, in order (table `prices`, read and written with the flight by FlightRepository); a
+    // trip's payments are on its first flight. Replaces the single price and currency of earlier versions.
+    @Ignore val payments: List<Payment> = emptyList(),
+) {
+    /**
+     * For Room, which reads the columns: every property but [payments], which FlightRepository fills in from the
+     * `prices` table. (Room can't use the primary constructor, as [payments] is no column.)
+     */
+    constructor(
+        id: String,
+        flightDate: Long,
+        flightNumber: String,
+        airlineIata: String,
+        airlineIcao: String,
+        airlineName: String,
+        departureIata: String,
+        departureIcao: String,
+        departureName: String,
+        departureCity: String,
+        departureCountry: String,
+        arrivalIata: String,
+        arrivalIcao: String,
+        arrivalName: String,
+        arrivalCity: String,
+        arrivalCountry: String,
+        aircraftType: String,
+        aircraftName: String,
+        registration: String,
+        seatNumber: String,
+        cabinClass: String,
+        seatType: String,
+        flightReason: String,
+        notes: String,
+        depHour: Int,
+        depMinute: Int,
+        arrHour: Int,
+        arrMinute: Int,
+        depUtc: Long?,
+        arrUtc: Long?,
+        depUtcOffset: Int?,
+        arrUtcOffset: Int?,
+        durationMinutes: Int,
+        distance: Double,
+        confirmed: Boolean,
+        actualDepUtc: Long?,
+        actualArrUtc: Long?,
+        takeoffUtc: Long?,
+        landingUtc: Long?,
+        actualDepLocal: Long?,
+        actualArrLocal: Long?,
+        takeoffLocal: Long?,
+        landingLocal: Long?,
+        depTerminal: String,
+        depGate: String,
+        depRunway: String,
+        arrTerminal: String,
+        arrGate: String,
+        arrRunway: String,
+        baggageBelt: String,
+        bookingReference: String,
+        cancelled: Boolean,
+        divertedTo: String,
+        operatingAirlineCode: String,
+        operatingAirlineName: String,
+        operatingFlightNumber: String,
+        trackDistance: Double?,
+        scheduledEstimated: Boolean,
+        arrLocalDate: Long?,
+        grouped: Boolean,
+        dataSource: String,
+        depLocalDate: Long?,
+        aircraftId: Long?,
+    ) : this(
+        id, flightDate, flightNumber, airlineIata, airlineIcao, airlineName, departureIata, departureIcao, departureName, departureCity, departureCountry, arrivalIata, arrivalIcao, arrivalName, arrivalCity, arrivalCountry, aircraftType, aircraftName, registration, seatNumber, cabinClass, seatType, flightReason, notes, depHour, depMinute, arrHour, arrMinute, depUtc, arrUtc, depUtcOffset, arrUtcOffset, durationMinutes, distance, confirmed, actualDepUtc, actualArrUtc, takeoffUtc, landingUtc, actualDepLocal, actualArrLocal, takeoffLocal, landingLocal, depTerminal, depGate, depRunway, arrTerminal, arrGate, arrRunway, baggageBelt, bookingReference, cancelled, divertedTo, operatingAirlineCode, operatingAirlineName, operatingFlightNumber, trackDistance, scheduledEstimated, arrLocalDate, grouped, dataSource, depLocalDate, aircraftId,
+        emptyList(),
+    )
+}

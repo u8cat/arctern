@@ -1,5 +1,6 @@
 package pl.u8cat.arctern
 
+import pl.u8cat.arctern.data.Payment
 import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.ui.screens.tripSummary
 import pl.u8cat.arctern.util.CardSettings
@@ -28,7 +29,7 @@ class FlightCardSettingsTest {
         operatingAirlineCode = "ZK", operatingAirlineName = "Other Airways", operatingFlightNumber = "ZK9001",
         departureIata = "FRA", arrivalIata = "JFK",
         depUtc = Instant.parse("2025-03-14T09:05:00Z").toEpochMilli(), arrUtc = Instant.parse("2025-03-14T17:25:00Z").toEpochMilli(),
-        durationMinutes = 500, price = 1084.2, priceCurrency = "EUR", bookingReference = "ABC123",
+        durationMinutes = 500, payments = listOf(Payment(1084.2, "EUR")), bookingReference = "ABC123",
     )
 
     @After

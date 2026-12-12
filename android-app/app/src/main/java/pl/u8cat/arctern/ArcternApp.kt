@@ -1,14 +1,21 @@
 package pl.u8cat.arctern
 
 import android.app.Application
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import pl.u8cat.arctern.data.EditHistory
+import pl.u8cat.arctern.data.FlightRepository
 import pl.u8cat.arctern.data.ImportQueue
 import pl.u8cat.arctern.ui.Appearance
 import pl.u8cat.arctern.util.AirlineIcons
 import pl.u8cat.arctern.util.AirlineNames
 import pl.u8cat.arctern.util.CardSettings
+import pl.u8cat.arctern.util.ExchangeRates
 import pl.u8cat.arctern.util.OldMapCache
 import pl.u8cat.arctern.util.Online
+import pl.u8cat.arctern.util.Payments
 import pl.u8cat.arctern.util.Units
 
 class ArcternApp : Application() {
@@ -20,10 +27,16 @@ class ArcternApp : Application() {
         CardSettings.load(this)
         EditHistory.start(java.io.File(cacheDir, "edit-history.json")) // edits of the last 30 minutes, back after a restart
         ImportQueue.start(java.io.File(filesDir, "import-conflicts.json")) // import conflicts still to settle
+        // The payment methods and payees that prices name, wherever they are shown.
+        CoroutineScope(SupervisorJob() + Dispatchers.Main).launch {
+            FlightRepository.get(this@ArcternApp).paymentBook.collect { Payments.book = it }
+        }
         Thread {
-            // The icons and short airline names appear as soon as they are read.
+            // The icons and short airline names appear as soon as they are read; the kept exchange rates add up
+            // prices paid in several currencies.
             AirlineIcons.load(this)
             AirlineNames.load(this)
+            ExchangeRates.load(this)
             OldMapCache.removeOnce(this) // the old 2D map's tiles, after the update to 0.1.3
         }.start()
     }

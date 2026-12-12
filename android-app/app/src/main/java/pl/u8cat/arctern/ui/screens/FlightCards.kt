@@ -58,6 +58,7 @@ import pl.u8cat.arctern.util.CardSettings
 import pl.u8cat.arctern.util.Connections
 import pl.u8cat.arctern.util.FlightMerge
 import pl.u8cat.arctern.util.Format
+import pl.u8cat.arctern.util.Payments
 import pl.u8cat.arctern.util.Groups
 import pl.u8cat.arctern.util.TimeMode
 import pl.u8cat.arctern.util.TimeStats
@@ -96,7 +97,7 @@ internal fun tripSummary(
     }
     val parts = listOfNotNull(
         time?.let { "Trip $it" },
-        Format.price(trip.first()).takeIf { price && it.isNotEmpty() },
+        Payments.price(trip.first()).takeIf { price && it.isNotEmpty() },
         trip.first().bookingReference.trim().takeIf { confirmation && it.isNotEmpty() },
     )
     return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")

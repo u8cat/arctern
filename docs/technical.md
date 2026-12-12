@@ -2,7 +2,7 @@
 
 How Arctern works inside: what it stores and where, how every statistic is worked out, what each data check looks for, the file formats it reads and writes, and what it sends over the network. It is written for whoever maintains the app; the README covers what the app does for its users.
 
-It describes version 0.1.4 (version code 104, database version 3). Source paths are relative to `android-app/app/src/main/java/pl/u8cat/arctern/` unless they start with `android-app/` or a top-level folder.
+It describes version 0.1.4 (version code 104, database version 4). Source paths are relative to `android-app/app/src/main/java/pl/u8cat/arctern/` unless they start with `android-app/` or a top-level folder.
 
 > **Keeping it current.** When a change alters anything described here (the database, a statistic's rule, a data check, a file format, what is sent online, a threshold), update the matching section in the same commit. This document is the specification: where the code disagrees with it, the code has a bug.
 
@@ -18,13 +18,13 @@ It describes version 0.1.4 (version code 104, database version 3). Source paths 
 
 ### Database
 
-- `arctern.db` (`data/AppDatabase.kt`), version 3, no destructive fallback. Inserts replace rows by id.
-- `data/FlightRepository.kt` keeps `tracks` (no foreign key) and the track files consistent with `flights`: deleting a flight removes its track and files; `clear()` and `replaceAll()` wipe all of them, drop a pending connection pass ([Migrations](#migrations)) and empty the [conflict queue](#import-merging-and-conflicts).
+- `arctern.db` (`data/AppDatabase.kt`), version 4, no destructive fallback, foreign keys on (Room turns them on when the database opens). Flights are written by id with an upsert or an update (`FlightDao.save`), never `INSERT OR REPLACE`: SQLite replaces by deleting, which would delete a flight's payments with it.
+- `data/FlightRepository.kt` reads each flight with its payments in one query (`FlightWithPrices`, a Room `@Relation`) and saves them together in one transaction, linking the flight to the aircraft of its registration ([`aircraft`](#aircraft-table)). It keeps `tracks` (no foreign key) and the track files consistent with `flights`: deleting a flight removes its track and files; `clear()` and `replaceAll()` wipe all of them, drop a pending connection pass ([Migrations](#migrations)) and empty the [conflict queue](#import-merging-and-conflicts).
 - Encodings: a **date** is epoch millis of 00:00 UTC on that calendar date; an **instant** is epoch millis, UTC; a **wall value** is a local date-time without zone, stored as if UTC; a **clock** is hour and minute in two `Int` columns (`-1` = none); an **offset** is minutes east of UTC.
 
 ### `flights` table
 
-`data/Flight.kt`, 65 columns. Strings default to `""` (never null), booleans to `false`, nullable types to null.
+`data/Flight.kt`, 64 columns, and `payments` ([`prices`](#prices-table)), which is no column. Strings default to `""` (never null), booleans to `false`, nullable types to null. Room builds flights with a secondary constructor that takes every column; the primary one, which `copy` and equality use, also takes the payments.
 
 | Columns (type) | Meaning |
 |---|---|
@@ -44,12 +44,28 @@ It describes version 0.1.4 (version code 104, database version 3). Source paths 
 | `depUtcOffset`, `arrUtcOffset` (Int?) | The airport's offset at that side's anchor time; null = zone unknown. |
 | `scheduledEstimated` | The scheduled times are estimates. |
 | `depTerminal`, `depGate`, `depRunway`, `arrTerminal`, `arrGate`, `arrRunway`, `baggageBelt` | Free text. |
-| `bookingReference`, `price` (Double?), `priceCurrency`, `purchaseDate` (Long?) | Booking; amount; ISO 4217 code; purchase date (sets the conversion rate). |
+| `bookingReference` | Booking. (When it was bought is its payments' earliest date, [`Payments.boughtOn`](#totals); a `purchaseDate` column until 0.1.4.) |
+| `aircraftId` (Long?) | The [aircraft](#aircraft-table) of `registration`, set when the flight is saved; foreign key, set to null when the aircraft goes. |
 | `grouped` | Continues the trip of the flight before it ([Trips](#trips-and-connections)). |
 | `durationMinutes` (Int, 0) | Gate to gate; 0 = unknown ([Duration](#duration)). |
 | `distance` (Double, 0.0); `trackDistance` (Double?) | km: `trackDistance` (the attached track's length in the air, to the metre), else the airport geodesic, else the stored or imported value. |
 | `cancelled`; `confirmed` | Not flown (out of statistics and the map, still checked); the user confirmed the data, silencing ⚠️ warnings. |
 | `notes`, `dataSource` | The user's notes; where the data came from. |
+
+### `prices` table
+
+How a flight's price was paid (`data/Payments.kt`), one row per transaction: `flightId` (foreign key, cascade delete) and `seq` (1, 2, … in the order given) are the key; `amount` (REAL; negative = money back, such as a refund), `currency` (ISO 4217; empty for points), `method` (foreign key to `payment_methods`, null = not known), `adjustment` (REAL, the method's fee + or cashback − as a fraction, at least −1, cashback of 100 %: the payment costs `amount × (1 + adjustment)`), `payee` (foreign key to `payees`), `item` (`Ticket`, `Taxes & fees`, `Seat`, `Baggage`, `Upgrade`, `Change fee`, `Other`), `date` (null = not known). In memory they are `Flight.payments` (`Payment`). A trip's payments sit on its first flight. Saving a flight replaces its rows; ids of methods or payees that no longer exist become null.
+
+### `payment_methods` and `payees` tables
+
+- `payment_methods`: `id`, `name` (the user's own label), `type` (`Debit card`, `Credit card`, `Bank account`, `Mobile wallet`, `Cash`, `Points`, `Voucher`), `defaultAdjustment` (a new payment with it starts with it; payments keep their own after it changes; at least −1). A `Points` method is a points or miles program, which its name names ("Flying Blue"): `unit` (how its amounts read: "miles"; empty read as "points"), `pointValue` (REAL, what one point is worth; null = not valued) and `pointCurrency`; other methods leave them empty.
+- `payees`: `id`, `name`, `type` (`OTA`, `Travel agent`: airlines are only the built-in payees). Ids 1 and 2 are built in, made with the table and kept by every clear or restore: `[Ticket airline]` and `[Operating airline]` (types `Ticket airline`, `Operating airline`), shown as each flight's airline name, the operating one falling back to the ticketing one.
+
+Names are compared trimmed and case-insensitively, methods and payees together with their type. Settings won't delete one in use; it can be merged into another, which takes over its uses. Merges and deletions are not steps of the [edit history](#edit-history-undo-and-redo).
+
+### `aircraft` table
+
+`data/Aircraft.kt`: `id`, `registration` (trimmed, upper-cased; indexed, not unique), `model` ("Airbus A320-214"), `typeCode` (ICAO), `serialNumber` (text: "1234"), `built` (a partial date: `2007`, `2007-11` or `2007-11-15`), `modeS` (hex), `airline`, `airlineCode`, `operator`, `operatorCode`, `country`, `photo` (a file name, below) and `photoCredit`: as the user looked them up, not as on each flight's date. Saving a flight links it to the first aircraft with its registration, made with the registration alone when there is none; each flight keeps the registration it flew under. An aircraft that no flight links to and that holds nothing but its registration is deleted after each save, delete or clear.
 
 ### `tracks` table
 
@@ -58,6 +74,7 @@ It describes version 0.1.4 (version code 104, database version 3). Source paths 
 ### Files outside the database
 
 - **Original track files:** `filesDir/tracks/<hex SHA-256 of the UTF-8 flightId>`, as attached.
+- **Aircraft photos:** `filesDir/aircraft-photos/<aircraftId>-<millis>.jpg`, a new name for each new photo (the old file is deleted); at most 2048 pixels on the longer side, JPEG quality 90 (on Android 9 and later turned upright by `ImageDecoder`).
 - **Track previews:** `noBackupFilesDir/track-previews/<same hash>`, `{"v":2,"points":n,"maxAltitude":m|null,"profile":[…],"path":[lat,lon,…]}`, the profile being up to 240 integer buckets, each its slice's highest altitude in metres, and the path the track cut to at most 500 points by Ramer–Douglas–Peucker (longitude scaled by the cosine of the middle latitude; the tolerance starts at 1e-5° and doubles until few enough remain), 5 decimals, longitudes in −180…180. A missing preview, or one with another `v`, is rebuilt. Never exported.
 
 ### Migrations
@@ -66,6 +83,7 @@ It describes version 0.1.4 (version code 104, database version 3). Source paths 
 - **v1**, inherited from Flybook, had 28 columns with local-clock times: `id`, `flightDate`, `flightNumber`, the three airline columns, the ten departure and arrival code/name/city/country columns, `aircraftType`, `aircraftName`, `registration`, `seatNumber`, `cabinClass`, `notes`, the four clock columns, `durationMinutes`, `distance`.
 - **1 → 2 (0.1.1)** adds every other column except `dataSource` and `depLocalDate` (strings `TEXT NOT NULL DEFAULT ''`, booleans `INTEGER NOT NULL DEFAULT 0`, others nullable) and creates `tracks`. The connection rule needs UTC times, so the migration only sets `connectionsPending` in the `data-updates` preferences; the start-up pass `judgeConnections` runs `Groups.applyRule` over the whole logbook once the times are converted, then removes the key. Clearing or replacing the logbook removes a pending key, so the rule never overrides a restored or imported logbook's trips.
 - **2 → 3 (0.1.2)** adds `dataSource TEXT NOT NULL DEFAULT ''` and `depLocalDate INTEGER`.
+- **3 → 4 (0.1.4)** creates `payment_methods`, `payees` (with the two built-in payees) and `aircraft`; one aircraft per distinct `UPPER(TRIM(registration))`; `flights` built anew without `price`, `priceCurrency` and `purchaseDate` (Android 8's SQLite can't drop columns), with `aircraftId` and its index; and one `prices` row per flight with a price: `seq` 1, that amount and currency, item `Ticket`, adjustment 0, no method or payee, dated the flight's `purchaseDate`. A purchase date without a price is not kept. The statements are Room's own for the v4 schema, so the result matches a new database exactly (checked by replaying the migration in SQLite and comparing tables, columns, foreign keys and indices). Foreign keys are off during migrations.
 
 `Enricher.withoutNullCodes` clears codes stored as the text "null".
 
@@ -259,7 +277,7 @@ Flight 1 gets only "1st flight", but its values count as seen.
 
 ### Spending
 
-`Money.spend` over the flights in view: trips are rebuilt from them; a trip counts if any flight has a price, and all its prices add up. Totals are shown per upper-cased currency ("?" when none) and converted into `Units.currency` at the rate of `purchaseDate`, else `flightDate`; a trip with a price that can't be converted is left out of the converted figures. `perTrip` divides by the converted trips, `perKm` by the distance of all their flights, priced or not.
+`Money.spend` over the flights in view: trips are rebuilt from them; a trip counts if any flight has payments, and all of them add up, each at what it cost (`amount × (1 + adjustment)`). Money is shown per upper-cased currency ("?" when none) and points per points method (`Payments.pointsLabel`: "Flying Blue miles", or "Avios" when the name has the unit); points count as money at their method's value. Each payment is converted into `Units.currency` at the rate of its `date`, else of the flight's earliest payment date, else of `flightDate`; a trip with a payment that can't be converted (no rate, or points without a value, named apart) is left out of the converted figures. `perTrip` divides by the converted trips, `perKm` by the distance of all their flights, priced or not.
 
 **Rates** (`util/ExchangeRates.kt`): Frankfurter monthly averages since 1999-01-01, base USD, 49 currencies. `rate(code, day)`: USD = 1; the day is capped at the last month + 31 days; the month's rate, else earlier months within `MAX_GAP_DAYS = 62`; else null. `convert = amount / rate(from) × rate(to)`. The CSV (`date,base,quote,rate`) is stale after 24 h.
 
@@ -299,14 +317,15 @@ Tapping a figure lists its flights, matched by the same keys as the figure (airp
 | `SAME_AIRPORT` | WARNING | Not cancelled or diverted; both ends are the same airport. |
 | `CANCELLED_FLOWN` | WARNING | Cancelled with an actual time (UTC or waiting) or a track. |
 | `CANCELLED_DIVERTED` | ERROR | Cancelled (not flown) and diverted (landed elsewhere). |
-| `PURCHASE_AFTER` | ERROR over `PURCHASE_AFTER_DAYS` (2) days after; else WARNING | `purchaseDate > flightDate`; up to 2 days is possible when the buyer's and the departure's time zones are far apart (up to 26 h). |
+| `PAID_AFTER` | ERROR over `PAID_AFTER_DAYS` (2) days after; else WARNING | A payment (positive: money back may come any time) dated after the flight date, for a trip's payments its last flight's date (`flightIssues(f, tripLast)`); up to 2 days is possible when the payer's and the departure's time zones are far apart (up to 26 h). |
+| `CASHBACK_OVER` | ERROR | A payment's adjustment below −1: cashback over 100 %. |
 | `SEAT_TYPE` | WARNING | Seat matches `\d+A` but `seatType` is Middle or Aisle. |
 | `FLIGHT_SPEED` | ERROR ≥ `FLIGHT_ERROR_KMH` (2000); WARNING ≥ `FLIGHT_WARNING_KMH` (1000) | `distance > 0`; distance over the effective minutes (∞ when ≤ 0). |
 | `FLIGHT_SLOW` | WARNING | `distance ≥ SLOW_MIN_KM` (300) and `speed` < `SLOW_KMH` (200). |
 | `OVERLAP` | ERROR | Pair gap < 0. |
 | `TOO_FAST` | ERROR | Pair at different airports: gap 0, or km / gap hours > `IMPOSSIBLE_KMH` (200). |
 | `TOO_SHORT` | WARNING | Pair at one airport: gap < `MIN_CONNECTION_MINUTES` (30); at two: gap < `CHECK_IN_MINUTES` (60) + round(km / `GROUND_KMH` (40) × 60). |
-| `TRIP_PAYMENT` | ERROR with a price; WARNING with only a booking reference | A non-cancelled `grouped` flight with its own price or booking reference (purchase date not checked). |
+| `TRIP_PAYMENT` | ERROR with payments; WARNING with only a booking reference | A non-cancelled `grouped` flight with payments or a booking reference of its own. |
 | `TRIP_BREAK` | ERROR | A non-cancelled `grouped` flight with no flight before it, or whose previous flight lands elsewhere. |
 
 ### How flights are paired
@@ -350,7 +369,37 @@ Splitting a trip sets `grouped = false` on the later flight (one history step). 
 
 ### Trip-level booking and price
 
-In the form, a grouped flight's booking, price and purchase date are disabled, showing the first flight's values in grey, or its own with a Clear button. The trip's values are never copied onto a connection flight.
+In the form, a grouped flight's booking and price are disabled, showing the first flight's values in grey (its price as the [total](#totals)), or its own with a Clear button, which clears its payments too. The trip's values are never copied onto a connection flight.
+
+## Prices and payments
+
+`util/Money.kt`, `util/Payments.kt`; the tables are in [Data model](#prices-table).
+
+### Totals
+
+`Money.total(flight)`: each payment's cost (`amount × (1 + adjustment)`); a payment with a `Points` method is in that method's points, worth `points × pointValue` in `pointCurrency`. Each converts into the currency of the first payment (the first with money, when that one is points without a value) at the rate of its `date`, else of the earliest payment date (`Payments.boughtOn`, when the flight was bought), else of `flightDate` ([rates](#spending)). When one can't (no rate, or points without a value), the total is shown in parts instead, per currency and per points method in the order they first come: "CNY 899.00 + EUR 35.00", "20,000 Avios + GBP 30.00" (points without decimals). The kept rates are loaded at start-up. The total is what flight details ("Price" tile) and cards (Settings → Flight card) show, and the CSV's Price.
+
+### The form
+
+"Booking and price" shows Currency, Price and Paid on, which edit a single payment (a negative amount is money back); the summary adds "bought" and the earliest payment date. "Advanced: payment methods, payees, several payments" turns them into a list of payments, each with: For (the item), Amount and Currency (for a `Points` method the amount is points, shown with its unit), Paid with (the methods, and "New payment method…"), Fee (+) or cashback (−) in % (a number keyboard, digits, signs and a decimal point or comma only, with a gray "%" drawn after the number; filled with the method's usual one when the method is chosen; cashback over 100 % is marked and keeps the form from saving), Paid to (the payees, the built-in ones with the airline they stand for as typed in the form, `[Operating airline]` only when another airline operates the flight, a code counting as the airline it names; and "New payee…") and Paid on (empty: not known). "Add a payment" adds one in the last currency. A flight opens with the list when it has more than one payment, or one with a method, payee, adjustment or another item; "Back to a single price" returns when the list could be one. The section's summary and "In all" give the [total](#totals). Payments whose amount can't be read are left out when saving.
+
+### Settings → Payments
+
+The payment methods (with their type, for `Points` what 100 points are worth, "100 miles = USD 1.00", or "miles, no value set", and the usual fee or cashback) and the user's payees (the built-in ones are noted). Each row opens a dialog: a method's name (never a card number; for `Points`, the program's), type, usual fee or cashback (typed as in a payment; no cashback over 100 %) and, for `Points`, the unit and what 100 of its points are worth in a currency (stored per point; empty: not valued); a payee's name and type (`OTA` or `Travel agent`). A name already taken by one of the same kind (and type) is refused. Removing one nothing uses deletes it; one in use asks which to move its uses to, and merges. The top level shows how many methods and payees there are.
+
+### The payment breakdown
+
+The CSV's Payment Breakdown and the JSON export's `paymentBreakdown` (`Payments.breakdown`, read by `parseBreakdown`): payments separated by `;`, each
+
+```
+<item> <amount> [<currency> | <unit>] [by "<method>" (<type>[, <±n>%])] [(<±n>%)] [to "<payee>" (<type>) | to [Ticket airline] | to [Operating airline]] [on <yyyy-MM-dd>]
+```
+
+for example `Ticket 412 EUR by "Mastercard" (credit card, +3%) to "Trip.com" (OTA) on 2026-03-02; Seat 35 EUR by "Visa" (credit card, -1%) to [Ticket airline]; Upgrade 25000 miles by "Flying Blue" (points)`. Names are quoted, a quote inside doubled, and so is a unit of more than one word; `;` inside quotes is kept. Amounts are plain decimals (negative for money back); method types are lower-cased, payee types too except `OTA`; the adjustment goes with the method, or alone in parentheses when there is none. Reading: the words before the first number are the item (an unknown one is `Other`, none `Ticket`); the word after the amount is a currency code (three letters) or, for a `Points` method, its unit; a method's unknown type is `Credit card` (`Points` after a unit that isn't a currency code); a payee of type `airline` is `[Ticket airline]`, one of no known type `OTA`; points without a method ("20000 Avios") get a `Points` method named after their unit.
+
+### Aircraft page
+
+From the details' Aircraft tile, when the flight has a registration: the aircraft with that registration ([`aircraft`](#aircraft-table)): its photo (add, replace or remove; the credit shown as "© …"), its fields (Built: `2007`, `2007-11` or `2007-11-15`, with the age, a year alone counting from 1 July and a month from its 1st), Save, and the flights linked to it.
 
 ## Import merging and conflicts
 
@@ -368,7 +417,7 @@ Two flights match with the same departure and arrival airports (`sameAirport`), 
 - Scheduled departure: `depUtc`, else `"local {depLocalDate ?: flightDate} {h}:{m}"`, plus "estimated" if set; copies `flightDate`, clock, local date, UTC and offset together. Scheduled arrival likewise.
 - Actual departure, takeoff, landing, actual arrival: UTC, else `"local {millis}"`, copied together.
 - Codes: flight number, registration, belt, seat, booking, airline IATA/ICAO, operating code and number, aircraft type, gates, runways, `divertedTo`. Names: airline, operating airline, aircraft, seat type, class, reason. Terminals.
-- Price with currency (copied together); purchase date; "cancelled"; notes and data source (trimmed); duration, only when `minutesBetween` is null.
+- Payments, all together (amounts, currencies, methods, payees, adjustments, items and dates; an import's refer to the user's methods and payees by then), copied together; "cancelled"; notes and data source (trimmed); duration, only when `minutesBetween` is null.
 - Not compared: airports, distance, `id`, `confirmed`, `grouped`, `trackDistance`, derived names. Flags can't conflict; a gap fill turns them on.
 
 ### The user's choices
@@ -409,18 +458,18 @@ Recorded: adding, editing and deleting flights, attaching or removing a track, m
 
 ### Export
 
-`util/Csv.kt` writes every flight, as UTF-8 with `\n` and no BOM, under this fixed 37-column header:
+`util/Csv.kt` writes every flight, as UTF-8 with `\n` and no BOM, under this fixed 38-column header:
 
 ```
 Flight Date,Flight Number,Airline,From,To,Aircraft,Seat,Class,Notes,Distance,Registration,
 Scheduled Dep Time (UTC),Scheduled Arr Time (UTC),Seat Type,Flight Reason,
 Actual Dep Time (UTC),Actual Arr Time (UTC),Takeoff Time (UTC),Landing Time (UTC),
 Dep Terminal,Dep Gate,Dep Runway,Arr Terminal,Arr Gate,Arr Runway,Baggage Belt,
-Booking Reference,Price,Price Currency,Purchase Date,Cancelled,Diverted To,Operating Airline,Operating Flight Number,
+Booking Reference,Price,Price Currency,Payment Breakdown,Purchase Date,Cancelled,Diverted To,Operating Airline,Operating Flight Number,
 Scheduled Times Estimated,Connection Flight,Data Source
 ```
 
-Dates are `yyyy-MM-dd`. Airline is `Name (IATA/ICAO)` when the ICAO code has 3 characters, else the name, else IATA. From/To: IATA, else ICAO, else `?`. Aircraft: name, else type. Distance: whole km. Times: `yyyy-MM-dd HH:mm` UTC, or a waiting local time as `yyyy-MM-dd HH:mm local`. Price: plain decimal (`1234.5`). Flags: `yes` or empty. Operating Airline: code, else name. Fields with `,`, `"`, CR or LF are quoted, quotes doubled.
+Dates are `yyyy-MM-dd`. Airline is `Name (IATA/ICAO)` when the ICAO code has 3 characters, else the name, else IATA. From/To: IATA, else ICAO, else `?`. Aircraft: name, else type. Distance: whole km. Times: `yyyy-MM-dd HH:mm` UTC, or a waiting local time as `yyyy-MM-dd HH:mm local`. Price and Price Currency: the payments' [total](#totals), as a plain decimal rounded to the currency's usual decimals without trailing zeros (`925.97`, `899`), both empty when it can't be worked out. Payment Breakdown: each payment ([format](#the-payment-breakdown)). Purchase Date: the earliest payment date. Flags: `yes` or empty. Operating Airline: code, else name. Fields with `,`, `"`, CR or LF are quoted, quotes doubled.
 
 ### Import formats
 
@@ -430,7 +479,7 @@ Aliases are case-insensitive. Every export header name is one; these are also ac
 - date: date, departure date, flight date (utc), departure date (utc); flight number: number, flight, flight no, flight no.; from: origin, departure; to: destination, arrival; aircraft: aircraft type, type; registration: reg; seat: seat number; class: cabin class, flight class; reason: reason; notes: note; duration: duration, flight time, duration (min).
 - scheduled departure: dep time, departure time, departure_time, time out, scheduled dep time, gate departure (scheduled); in UTC: dep time (utc), departure time (utc). The scheduled arrival has the counterparts (arr time, arrival time, arrival_time, time in, …).
 - actual departure: actual dep time, actual departure, gate departure (actual); actual arrival likewise; takeoff: takeoff time, takeoff, take off (actual); landing: landing time, landing, landing (actual).
-- departure/arrival terminal, gate, runway; baggage claim; booking code, pnr; ticket price, fare, cost; currency; purchased, booking date, booked on, date booked; canceled; operated by; times estimated, estimated; connecting flight, connection, grouped; data sources.
+- departure/arrival terminal, gate, runway; baggage claim; booking code, pnr; ticket price, fare, cost; currency; payments (for Payment Breakdown); purchased, booking date, booked on, date booked; canceled; operated by; times estimated, estimated; connecting flight, connection, grouped; data sources.
 - arrival date, arr date, arrival_date, arrival date (utc): the date of undated arrival clocks.
 
 ### How each cell is parsed
@@ -441,6 +490,7 @@ Rows with fewer than 2 cells, an unparseable date or no airport code are skipped
 - **Airline:** `^(.*?)\s*\(([0-9A-Z]{0,2})/([A-Z]{3})\)$` gives name, IATA (may be empty) and ICAO; else a code plus the name before it. Placeholders `(/)` and `()` are empty. **Aircraft:** the code is the type, the text before it the name.
 - **Duration:** `H:MM`, `H:MM:SS`, `2h 30m` or minutes.
 - **Price:** the currency is the first standalone 3-letter token (`RMB` → CNY), else `€` or `£`; a Currency column wins. The amount is the first number; with `.` and `,`, the later is decimal; a lone `,` is decimal unless exactly 3 digits follow; a lone `.` is decimal.
+- **Payments:** a Payment Breakdown cell gives the payments ([format](#the-payment-breakdown)) and the Price is ignored; otherwise a price makes one `Ticket` payment in its currency, paid on the purchase date. The methods and payees a file names are numbered per file (`Csv.read` returns them with the flights, `Csv.Imported`) and matched to the user's when imported (`FlightRepository.adopt`: by type and name; made when the user has none).
 - **Booleans:** `yes`, `y`, `true`, `1`, `x`, `cancelled`, `canceled`.
 - **Times:** a date and time with a UTC offset (`Z`, `+02:00`, `+0200` or `+02`) is an exact instant, offset applied; a malformed offset makes the cell unreadable. One ending in ` local` is a local time on its own date. Otherwise, and for bare `HH:mm[:ss]` clocks, the time is UTC in a `(UTC)` column, else UTC or local as the user chose (defaulting to UTC when any header is a UTC alias). Bare clocks are placed by the [placement rules](#resolve).
 
@@ -448,33 +498,34 @@ A Replace import replaces every flight and deletes all tracks.
 
 ### JSON export
 
-`Csv.toJson`: an array of flight objects, which **cannot be imported**. Keys: `id`, `flightDate`, `flightNumber`, `airlineIata`, `airlineName`, `departureIata`, `arrivalIata`, `aircraftType`, `seatNumber`, `cabinClass`, `seatType`, `flightReason`, `notes`, `distance`, `depTimeUtc`, `arrTimeUtc`, `depTimeLocal`, `arrTimeLocal`, `actualDepTimeUtc`, `actualArrTimeUtc`, `takeoffTimeUtc`, `landingTimeUtc`, terminals, gates, runways, `baggageBelt`, `bookingReference`, `divertedTo`, `operatingAirline`, `operatingFlightNumber`, `price`, `priceCurrency`, `purchaseDate`, `cancelled`, `scheduledTimesEstimated`, `connectionFlight`. UTC times are ISO instants or null; `…Local` holds waiting scheduled times as `yyyy-MM-dd HH:mm`. Escaping follows RFC 8259. Exports are named `arctern-export-<date>.csv`/`.json` and `arctern-backup-<date>.zip`.
+`Csv.toJson`: an array of flight objects, which **cannot be imported**. Keys: `id`, `flightDate`, `flightNumber`, `airlineIata`, `airlineName`, `departureIata`, `arrivalIata`, `aircraftType`, `seatNumber`, `cabinClass`, `seatType`, `flightReason`, `notes`, `distance`, `depTimeUtc`, `arrTimeUtc`, `depTimeLocal`, `arrTimeLocal`, `actualDepTimeUtc`, `actualArrTimeUtc`, `takeoffTimeUtc`, `landingTimeUtc`, terminals, gates, runways, `baggageBelt`, `bookingReference`, `divertedTo`, `operatingAirline`, `operatingFlightNumber`, `price` and `priceCurrency` (the [total](#totals), or null and empty), `paymentBreakdown`, `purchaseDate` (the earliest payment date), `cancelled`, `scheduledTimesEstimated`, `connectionFlight`. UTC times are ISO instants or null; `…Local` holds waiting scheduled times as `yyyy-MM-dd HH:mm`. Escaping follows RFC 8259. Exports are named `arctern-export-<date>.csv`/`.json` and `arctern-backup-<date>.zip`.
 
 ## Full backup (ZIP)
 
 ### Layout
 
-`util/Backup.kt`: a deflated ZIP with `arctern.json` (manifest), `flights.csv` (for spreadsheets, never read back), `tracks/<n>-<name>` and `airline-icons/<KEY>.<png|json|svg>`.
+`util/Backup.kt`: a deflated ZIP with `arctern.json` (manifest), `flights.csv` (for spreadsheets, never read back), `tracks/<n>-<name>`, `airline-icons/<KEY>.<png|json|svg>` and `aircraft-photos/<aircraftId>.jpg`.
 
 ### Manifest fields
 
 - `format`: `"arctern-backup"`, or `"arctern-airline-icons"` for an icon pack; `version`: 1; `app`: version name; `exported`: ISO UTC.
-- `flights`: every `Flight` property by Kotlin name, times as epoch millis, nulls omitted. Missing fields take defaults; `id` and `flightDate` are required.
+- `flights`: every `Flight` property by Kotlin name, times as epoch millis, nulls omitted. Missing fields take defaults; `id` and `flightDate` are required. `payments`: `[{amount, currency, method, adjustment, payee, item, date}]` (ids as in this backup; omitted when none); a flight from before 0.1.4 with `price` (and `priceCurrency`) gets that one `Ticket` payment, and its `purchaseDate` becomes the date of its payments without one.
+- `paymentMethods` `[{id, name, type, defaultAdjustment, unit, pointValue, pointCurrency}]` (the last three for `Points`; a test build of 0.1.4 kept them apart, in a `points` list `[{id, name, unit, value, valueCurrency}]` that methods named by `points`, read into those methods), `payees` (the user's, not the built-in ones; one of type `Airline`, from that test build, is read as `[Ticket airline]`) `[{id, name, type}]` and `aircraft` `[{id, registration, model, typeCode, serialNumber, built, modeS, airline, airlineCode, operator, operatorCode, country, photoCredit, photoFile}]` (since 0.1.4; `photoFile` is the photo's entry, when it has one).
 - `tracks`: `[{flightId, name, file}]`, for flights in the backup: the original file, or a regenerated GPX 1.1 without altitudes or times. Entry names keep the base name, replace `:*?"<>|` and control characters with `_`, are cut to 100 characters and fall back to `track.gpx`.
 - `airlineIcons`: `[{airline, file}]`.
 - `settings` (since 0.1.2): groups `appearance`, `units`, `card` and `online` with the preference keys above, and `map` with `view` and `markerColor` (`#RRGGBB`). Missing or unknown values keep the current setting; an older backup's `style` and `lineColor` are ignored.
 
 ### Opening and validation
 
-A file starting with `PK\x03\x04` is a ZIP; it is staged in `cacheDir/import-backup.zip` during the restore. Decompressed sizes are capped at `MAX_ENTRY_BYTES = 256 MiB` (manifest, each track) and `MAX_ICON_BYTES = 1 MiB` (each icon). Rejected: unreadable ZIP, missing manifest or unknown format, manifest not JSON, `version` > 1 (newer app) or < 1, an icon pack without icons, an oversized entry. Tracks of flights not in the backup and missing files are skipped.
+A file starting with `PK\x03\x04` is a ZIP; it is staged in `cacheDir/import-backup.zip` during the restore. Decompressed sizes are capped at `MAX_ENTRY_BYTES = 256 MiB` (manifest, each track) `MAX_ICON_BYTES = 1 MiB` (each icon) and `MAX_PHOTO_BYTES = 16 MiB` (each aircraft photo; a larger one is skipped). Rejected: unreadable ZIP, missing manifest or unknown format, manifest not JSON, `version` > 1 (newer app) or < 1, an icon pack without icons, an oversized entry. Tracks of flights not in the backup and missing files are skipped.
 
 ### Restore
 
 Icons come first; then, for a backup, the edit history is cleared.
 
-**Replace all** (also the welcome screen's restore): the backup's icons, if any, replace all the user's icons; flights are stored with their ids (the connection rule runs unless every flight has a `grouped` key), all existing tracks are deleted and `resolvePendingTimes` runs; the conflict queue is cleared; settings are applied; each track with at least 2 points is saved and re-measured.
+**Replace all** (also the welcome screen's restore): the backup's icons, if any, replace all the user's icons; flights are stored with their ids (the connection rule runs unless every flight has a `grouped` key) in one transaction with the backup's payment methods, payees and aircraft, which replace the user's with their ids (a backup from before 0.1.4 has none: the user's are kept, and its prices are matched to them as on Add), then the aircraft photos; all existing tracks and photos are deleted and `resolvePendingTimes` runs; the conflict queue is cleared; settings are applied; each track with at least 2 points is saved and re-measured.
 
-**Add:** icons only for airlines without one; flights through [`importNow`](#import-merging-and-conflicts); settings are not applied.
+**Add:** icons only for airlines without one; flights through [`importNow`](#import-merging-and-conflicts), their payments matched to the user's methods and payees first (`FlightRepository.adopt`); each aircraft fills in what the user's with its registration lacks (one is made when there is none), its photo only where the user's has none; settings are not applied.
 
 ### Icon packs
 

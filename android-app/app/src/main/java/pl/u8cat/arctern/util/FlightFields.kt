@@ -12,7 +12,7 @@ object FlightFields {
     enum class Key {
         DEPARTURE, ACTUAL_DEPARTURE, TAKEOFF, LANDING, ARRIVAL, ACTUAL_ARRIVAL, FLIGHT_NUMBER, AIRLINE, OPERATED_BY,
         AIRCRAFT, REGISTRATION, DEPARTURE_INFO, ARRIVAL_INFO, BAGGAGE_BELT, SEAT, SEAT_TYPE, CLASS, REASON, BOOKING,
-        PRICE, PURCHASE_DATE, STATUS, NOTES, DATA_SOURCE, DURATION,
+        PRICE, STATUS, NOTES, DATA_SOURCE, DURATION,
     }
 
     /** A value that is compared and copied as a unit; [read] gives its comparable form, "" when empty. */
@@ -92,13 +92,11 @@ object FlightFields {
         Field(Key.CLASS, "Class", listOf(text(Flight::cabinClass, { copy(cabinClass = it) }))),
         Field(Key.REASON, "Reason", listOf(text(Flight::flightReason, { copy(flightReason = it) }))),
         Field(Key.BOOKING, "Booking reference", listOf(text(Flight::bookingReference, { copy(bookingReference = it) }, ::code))),
-        // The amount and its currency go together: one without the other means little.
-        Field(Key.PRICE, "Price", listOf(Part({ f -> f.price?.let { "${Format.plainAmount(it)} ${f.priceCurrency}" }.orEmpty() }) { to, from ->
-            to.copy(price = from.price, priceCurrency = from.priceCurrency)
-        })),
-        Field(Key.PURCHASE_DATE, "Purchase date", listOf(Part({ f -> f.purchaseDate?.let { Format.iso(it) }.orEmpty() }) { to, from ->
-            to.copy(purchaseDate = from.purchaseDate)
-        })),
+        // How it was paid goes together: amounts, currencies, methods, payees, items and dates (as ids: the imported
+        // payments refer to the user's methods and payees by now).
+        Field(Key.PRICE, "Price", listOf(Part({ f -> f.payments.joinToString("; ") { p ->
+            "${Format.plainAmount(p.amount)} ${p.currency} ${p.method} ${p.adjustment} ${p.payee} ${p.item} ${p.date}"
+        } }) { to, from -> to.copy(payments = from.payments) })),
         Field(Key.STATUS, "Status", listOf(
             Part({ if (it.cancelled) "cancelled" else "" }, { to, from -> to.copy(cancelled = from.cancelled) }),
             text(Flight::divertedTo, { copy(divertedTo = it) }, ::code),

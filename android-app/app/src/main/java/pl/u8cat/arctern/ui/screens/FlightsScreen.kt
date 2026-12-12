@@ -290,8 +290,9 @@ fun FlightsScreen(
             editing = editing,
             hasWarnings = issues[editing?.id].orEmpty().any { it.level == Connections.Level.WARNING },
             tripFirst = editing?.let { e -> trips.firstOrNull { trip -> trip.any { it.id == e.id } }?.first()?.takeIf { it.id != e.id } },
+            actions = remember(vm) { PaymentActions.of(vm) },
             usedCurrencies = remember(flights) {
-                flights.map { it.priceCurrency }.filter { it.isNotBlank() }.groupingBy { it }.eachCount()
+                flights.flatMap { f -> f.payments.map { it.currency } }.filter { it.isNotBlank() }.groupingBy { it }.eachCount()
                     .entries.sortedByDescending { it.value }.map { it.key }
             },
             onSave = { f ->
@@ -706,7 +707,13 @@ internal fun issueText(i: Connections.Issue): String {
         Connections.Kind.CANCELLED_DIVERTED -> "Marked both cancelled and diverted."
         Connections.Kind.DIVERTED_HOME -> "Diverted to its own destination, ${i.to}."
         Connections.Kind.SAME_AIRPORT -> "Leaves from and lands at the same airport, ${i.from}."
-        Connections.Kind.PURCHASE_AFTER -> "Bought after its flight date."
+        Connections.Kind.PAID_AFTER -> {
+            val days = (i.gapMinutes / (24 * 60)).toInt().coerceAtLeast(1)
+            val date = Format.parseIso(i.to)?.let { Format.date(it) } ?: i.to
+            val after = if (i.other != null) "the trip's last flight (${flightLabel(i.other)})" else "the flight date"
+            "${i.from} paid on $date, $days day${if (days == 1) "" else "s"} after $after."
+        }
+        Connections.Kind.CASHBACK_OVER -> "${i.from} paid with an adjustment of ${i.to}: cashback can't be over 100%."
         Connections.Kind.SEAT_TYPE -> "Seat ${i.from} is a window seat on almost every aircraft, not ${if (i.to == "aisle") "an" else "a"} ${i.to} seat."
         Connections.Kind.TRIP_BREAK ->
             if (i.other == null) "Marked as a connection flight, but there is no flight before it."

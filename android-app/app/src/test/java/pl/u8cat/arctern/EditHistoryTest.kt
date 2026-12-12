@@ -1,5 +1,6 @@
 package pl.u8cat.arctern
 
+import pl.u8cat.arctern.data.Payment
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -94,7 +95,7 @@ class EditHistoryTest {
     @Test
     fun theCacheFile_keepsFlightsAndTracksExactly() {
         val flight = Flight(id = "x", flightDate = 1_709_424_000_000L, flightNumber = "XQ123", departureIata = "LHR",
-            arrivalIata = "SIN", notes = "line one\nline \"two\"", price = 1234.5, priceCurrency = "GBP", grouped = true)
+            arrivalIata = "SIN", notes = "line one\nline \"two\"", payments = listOf(Payment(1234.5, "GBP")), grouped = true)
         val points = listOf(Tracks.Point(51.47, -0.45, time = 1_709_478_300_000L), Tracks.Point(1.36, 103.99, time = 1_709_536_800_000L))
         val kept = EditHistory.Track.Kept(FlightTrack("x", "XQ123.gpx", Tracks.encode(points)), "<gpx/>", TrackPreview.of(points))
         val change = EditHistory.Change(

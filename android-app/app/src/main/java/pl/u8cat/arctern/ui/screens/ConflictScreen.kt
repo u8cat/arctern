@@ -40,6 +40,7 @@ import pl.u8cat.arctern.ui.ScreenTopBar
 import pl.u8cat.arctern.util.FlightFields
 import pl.u8cat.arctern.util.FlightMerge
 import pl.u8cat.arctern.util.Format
+import pl.u8cat.arctern.util.Payments
 
 /** "Mar 10, 2024 · XQ123 LHR → SIN", with the flight date. */
 internal fun flightLabel(f: Flight): String {
@@ -83,8 +84,7 @@ internal fun fieldValue(key: FlightFields.Key, f: Flight): String {
         FlightFields.Key.ARRIVAL_INFO -> info("Terminal" to f.arrTerminal, "Gate" to f.arrGate, "Runway" to f.arrRunway)
         FlightFields.Key.BAGGAGE_BELT -> f.baggageBelt
         FlightFields.Key.BOOKING -> f.bookingReference
-        FlightFields.Key.PRICE -> Format.price(f)
-        FlightFields.Key.PURCHASE_DATE -> f.purchaseDate?.let { Format.date(it) }.orEmpty()
+        FlightFields.Key.PRICE -> Payments.price(f)
         FlightFields.Key.STATUS -> statusText(f)
     }
     return value.ifBlank { "—" }

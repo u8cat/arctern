@@ -191,14 +191,14 @@ fun WelcomeScreen(vm: ArcternViewModel = viewModel(), onDone: (StartWith, String
         scope.launch {
             val parsed = withContext(Dispatchers.IO) {
                 runCatching {
-                    Csv.parseFlights(context.assets.open("sample-flights.csv").bufferedReader(Charsets.UTF_8).use { it.readText() })
-                }.getOrDefault(emptyList())
+                    Csv.read(context.assets.open("sample-flights.csv").bufferedReader(Charsets.UTF_8).use { it.readText() })
+                }.getOrDefault(Csv.Imported(emptyList()))
             }
-            if (parsed.isNotEmpty()) vm.replaceAllFlights(parsed)
+            if (parsed.flights.isNotEmpty()) vm.replaceAllFlights(parsed)
             finish(
                 StartWith.DASHBOARD,
-                if (parsed.isEmpty()) "Couldn't load the sample flights."
-                else "Loaded ${parsed.size} sample flights. Delete them any time in Settings → Backup & Restore.",
+                if (parsed.flights.isEmpty()) "Couldn't load the sample flights."
+                else "Loaded ${parsed.flights.size} sample flights. Delete them any time in Settings → Backup & Restore.",
             )
         }
     }

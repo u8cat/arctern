@@ -78,6 +78,7 @@ import pl.u8cat.arctern.data.TaxiTimes
 import pl.u8cat.arctern.ui.YearChip
 import pl.u8cat.arctern.util.ExchangeRates
 import pl.u8cat.arctern.util.Money
+import pl.u8cat.arctern.util.Payments
 import pl.u8cat.arctern.util.Online
 import pl.u8cat.arctern.util.Records
 import pl.u8cat.arctern.util.TimeStats
@@ -273,6 +274,9 @@ private fun SpendingPanel(spend: Money.Spend) {
             SectionHeader("Spending")
             // Each row names its currency, so the amounts show its sign ("¥1,000.00") and its usual decimals.
             for ((code, sum) in spend.byCurrency) InfoRow(if (code == "?") "No currency given" else code, Format.money(sum, if (code == "?") "" else code, sign = true))
+            for ((label, points) in spend.byPoints) {
+                InfoRow(label, java.text.NumberFormat.getNumberInstance(Format.numberLocale).apply { maximumFractionDigits = 0 }.format(points))
+            }
             if (spend.total != null) {
                 val unit = Units.distance
                 InfoRow("Total in ${spend.target}", Format.money(spend.total, spend.target, sign = true))
@@ -281,7 +285,11 @@ private fun SpendingPanel(spend: Money.Spend) {
             }
             FinePrint(buildString {
                 append("${spend.trips} trip${if (spend.trips == 1) "" else "s"} with a price.")
-                if (spend.converted) append(" Other currencies are converted at the exchange rate of when the ticket was bought, or of the flight date.")
+                append(" Each payment counts with its fee or cashback.")
+                // if (spend.converted) {
+                //     append(" Other currencies are converted at the exchange rate of the day each payment was made (for one without a date, the trip's earliest payment date, else its flight date); points at the value set for them.")
+                // }
+                if (spend.unvalued.isNotEmpty()) append(" ${spend.unvalued.joinToString()} ${if (spend.unvalued.size == 1) "has" else "have"} no value: set one in Settings → Payments.")
                 if (spend.unconverted.isNotEmpty()) {
                     append(" No exchange rate for ${spend.unconverted.joinToString()}.")
                     if (!Online.isOn(Online.Service.EXCHANGE_RATES)) append(" Turn on Exchange rates in Settings → Online services.")
@@ -383,7 +391,7 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
     val reasons = remember(flights) { Stats.reasons(flights) }
     val scopes = remember(flights, ref) { Stats.scopes(flights, ref) }
     val continents = remember(flights, ref) { Stats.continents(flights, ref) }
-    val spend = remember(flights, Units.currency, ExchangeRates.current) { Money.spend(flights, Units.currency, ExchangeRates.current) }
+    val spend = remember(flights, Units.currency, ExchangeRates.current, Payments.book) { Money.spend(flights, Units.currency, ExchangeRates.current, Payments.book) }
 
     var detail by remember { mutableStateOf<Pair<String, List<Flight>>?>(null) }
     var flightDetail by remember { mutableStateOf<Flight?>(null) }

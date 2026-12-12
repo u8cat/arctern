@@ -2,6 +2,7 @@ package pl.u8cat.arctern
 
 import pl.u8cat.arctern.data.Airport
 import pl.u8cat.arctern.data.Flight
+import pl.u8cat.arctern.data.Payment
 import pl.u8cat.arctern.data.ReferenceData
 import pl.u8cat.arctern.util.Connections
 import pl.u8cat.arctern.util.Connections.Kind
@@ -157,7 +158,7 @@ class ConnectionsTest {
     }
 
     @Test
-    fun statusAirportsPurchaseAndSeat_areWarnings() {
+    fun statusAirportsPaymentsAndSeat_areChecked() {
         val f = flight("x", "ORD", "EWR", "2025-01-01T10:00:00Z", "2025-01-01T12:00:00Z", 1100.0)
         assertEquals(listOf(Level.WARNING to Kind.CANCELLED_FLOWN), kinds(f.copy(cancelled = true, takeoffUtc = utc("2025-01-01T10:20:00Z"))))
         assertEquals(listOf(Level.WARNING to Kind.CANCELLED_FLOWN), kinds(f.copy(cancelled = true, trackDistance = 1100.0)))
@@ -166,11 +167,21 @@ class ConnectionsTest {
         assertEquals(listOf(Level.ERROR to Kind.DIVERTED_HOME), kinds(f.copy(divertedTo = "ewr")))
         assertEquals(emptyList<Any>(), kinds(f.copy(divertedTo = "BOS")))
         assertEquals(listOf(Level.WARNING to Kind.SAME_AIRPORT), kinds(f.copy(arrivalIata = "ORD")))
-        // Bought a day or two after the flight date: possible across time zones far apart; later, impossible.
-        assertEquals(listOf(Level.WARNING to Kind.PURCHASE_AFTER), kinds(f.copy(purchaseDate = 86_400_000L)))
-        assertEquals(listOf(Level.WARNING to Kind.PURCHASE_AFTER), kinds(f.copy(purchaseDate = 2 * 86_400_000L)))
-        assertEquals(listOf(Level.ERROR to Kind.PURCHASE_AFTER), kinds(f.copy(purchaseDate = 3 * 86_400_000L)))
-        assertEquals(emptyList<Any>(), kinds(f.copy(purchaseDate = 0L))) // bought on the day
+        // Paid a day or two after the flight date: possible across time zones far apart; later, impossible. Money back
+        // may come any time.
+        fun paid(days: Int, amount: Double = 100.0) = f.copy(payments = listOf(Payment(amount, "USD", date = f.flightDate + days * 86_400_000L)))
+        assertEquals(listOf(Level.WARNING to Kind.PAID_AFTER), kinds(paid(1)))
+        assertEquals(listOf(Level.WARNING to Kind.PAID_AFTER), kinds(paid(2)))
+        assertEquals(listOf(Level.ERROR to Kind.PAID_AFTER), kinds(paid(3)))
+        assertEquals(emptyList<Any>(), kinds(paid(0))) // paid on the day
+        assertEquals(emptyList<Any>(), kinds(paid(30, -100.0))) // a refund, a month later
+        // A trip's payments may be for its last flight: a bag paid on the way back.
+        val back = f.copy(id = "back", flightDate = f.flightDate + 7 * 86_400_000L)
+        assertEquals(emptyList<Any>(), Connections.flightIssues(paid(7), tripLast = back).map { it.level to it.kind })
+        assertEquals(back, Connections.flightIssues(paid(10), tripLast = back).single().other)
+        // Cashback of 100 % at most.
+        assertEquals(emptyList<Any>(), kinds(f.copy(payments = listOf(Payment(100.0, "USD", adjustment = -1.0)))))
+        assertEquals(listOf(Level.ERROR to Kind.CASHBACK_OVER), kinds(f.copy(payments = listOf(Payment(100.0, "USD", adjustment = -1.2)))))
         assertEquals(listOf(Level.WARNING to Kind.SEAT_TYPE), kinds(f.copy(seatNumber = "32a", seatType = "Aisle")))
         assertEquals(emptyList<Any>(), kinds(f.copy(seatNumber = "32A", seatType = "Window")))
         assertEquals(emptyList<Any>(), kinds(f.copy(seatNumber = "32C", seatType = "Aisle")))

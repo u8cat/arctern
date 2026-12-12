@@ -8,10 +8,16 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [Flight::class, FlightTrack::class], version = 3, exportSchema = false)
+@Database(
+    entities = [Flight::class, FlightTrack::class, PriceRow::class, PaymentMethod::class, Payee::class, Aircraft::class],
+    version = 4,
+    exportSchema = false,
+)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun flightDao(): FlightDao
     abstract fun trackDao(): TrackDao
+    abstract fun paymentDao(): PaymentDao
+    abstract fun aircraftDao(): AircraftDao
 
     companion object {
         @Volatile
@@ -76,6 +82,45 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v4 (app 0.1.4): how prices are paid (`prices`, `payment_methods`, points programs among them, `payees` with the
+         * two built-in ones) and the aircraft flown (`aircraft`, linked by `flights.aircraftId`). Each flight's price
+         * becomes one Ticket payment, dated the flight's purchase date; each registration (trimmed, upper-cased) one
+         * aircraft. `flights` loses `price`, `priceCurrency` and `purchaseDate` (a purchase date without a price goes
+         * with them: when a flight was bought is now its payments' earliest date), which SQLite on Android 8 can't drop,
+         * so it is built anew (foreign keys are off during migrations). The statements are Room's own for this schema.
+         */
+        internal val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `payment_methods` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `type` TEXT NOT NULL, `defaultAdjustment` REAL NOT NULL, `unit` TEXT NOT NULL, `pointValue` REAL, `pointCurrency` TEXT NOT NULL)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `payees` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `type` TEXT NOT NULL)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `aircraft` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `registration` TEXT NOT NULL, `model` TEXT NOT NULL, `typeCode` TEXT NOT NULL, `serialNumber` TEXT NOT NULL, `built` TEXT NOT NULL, `modeS` TEXT NOT NULL, `airline` TEXT NOT NULL, `airlineCode` TEXT NOT NULL, `operator` TEXT NOT NULL, `operatorCode` TEXT NOT NULL, `country` TEXT NOT NULL, `photo` TEXT NOT NULL, `photoCredit` TEXT NOT NULL)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_aircraft_registration` ON `aircraft` (`registration`)")
+                Payee.INSERT_BUILT_IN.forEach(db::execSQL)
+                db.execSQL(
+                    "INSERT INTO aircraft (registration, model, typeCode, serialNumber, built, modeS, airline, airlineCode, " +
+                        "operator, operatorCode, country, photo, photoCredit) SELECT DISTINCT UPPER(TRIM(registration)), " +
+                        "'', '', '', '', '', '', '', '', '', '', '', '' FROM flights WHERE TRIM(registration) <> ''"
+                )
+                db.execSQL("CREATE TABLE IF NOT EXISTS `flights_new` (`id` TEXT NOT NULL, `flightDate` INTEGER NOT NULL, `flightNumber` TEXT NOT NULL, `airlineIata` TEXT NOT NULL, `airlineIcao` TEXT NOT NULL, `airlineName` TEXT NOT NULL, `departureIata` TEXT NOT NULL, `departureIcao` TEXT NOT NULL, `departureName` TEXT NOT NULL, `departureCity` TEXT NOT NULL, `departureCountry` TEXT NOT NULL, `arrivalIata` TEXT NOT NULL, `arrivalIcao` TEXT NOT NULL, `arrivalName` TEXT NOT NULL, `arrivalCity` TEXT NOT NULL, `arrivalCountry` TEXT NOT NULL, `aircraftType` TEXT NOT NULL, `aircraftName` TEXT NOT NULL, `registration` TEXT NOT NULL, `seatNumber` TEXT NOT NULL, `cabinClass` TEXT NOT NULL, `seatType` TEXT NOT NULL, `flightReason` TEXT NOT NULL, `notes` TEXT NOT NULL, `depHour` INTEGER NOT NULL, `depMinute` INTEGER NOT NULL, `arrHour` INTEGER NOT NULL, `arrMinute` INTEGER NOT NULL, `depUtc` INTEGER, `arrUtc` INTEGER, `depUtcOffset` INTEGER, `arrUtcOffset` INTEGER, `durationMinutes` INTEGER NOT NULL, `distance` REAL NOT NULL, `confirmed` INTEGER NOT NULL, `actualDepUtc` INTEGER, `actualArrUtc` INTEGER, `takeoffUtc` INTEGER, `landingUtc` INTEGER, `actualDepLocal` INTEGER, `actualArrLocal` INTEGER, `takeoffLocal` INTEGER, `landingLocal` INTEGER, `depTerminal` TEXT NOT NULL, `depGate` TEXT NOT NULL, `depRunway` TEXT NOT NULL, `arrTerminal` TEXT NOT NULL, `arrGate` TEXT NOT NULL, `arrRunway` TEXT NOT NULL, `baggageBelt` TEXT NOT NULL, `bookingReference` TEXT NOT NULL, `cancelled` INTEGER NOT NULL, `divertedTo` TEXT NOT NULL, `operatingAirlineCode` TEXT NOT NULL, `operatingAirlineName` TEXT NOT NULL, `operatingFlightNumber` TEXT NOT NULL, `trackDistance` REAL, `scheduledEstimated` INTEGER NOT NULL, `arrLocalDate` INTEGER, `grouped` INTEGER NOT NULL, `dataSource` TEXT NOT NULL, `depLocalDate` INTEGER, `aircraftId` INTEGER, PRIMARY KEY(`id`), FOREIGN KEY(`aircraftId`) REFERENCES `aircraft`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL )")
+                val columns = "`id`, `flightDate`, `flightNumber`, `airlineIata`, `airlineIcao`, `airlineName`, `departureIata`, `departureIcao`, `departureName`, `departureCity`, `departureCountry`, `arrivalIata`, `arrivalIcao`, `arrivalName`, `arrivalCity`, `arrivalCountry`, `aircraftType`, `aircraftName`, `registration`, `seatNumber`, `cabinClass`, `seatType`, `flightReason`, `notes`, `depHour`, `depMinute`, `arrHour`, `arrMinute`, `depUtc`, `arrUtc`, `depUtcOffset`, `arrUtcOffset`, `durationMinutes`, `distance`, `confirmed`, `actualDepUtc`, `actualArrUtc`, `takeoffUtc`, `landingUtc`, `actualDepLocal`, `actualArrLocal`, `takeoffLocal`, `landingLocal`, `depTerminal`, `depGate`, `depRunway`, `arrTerminal`, `arrGate`, `arrRunway`, `baggageBelt`, `bookingReference`, `cancelled`, `divertedTo`, `operatingAirlineCode`, `operatingAirlineName`, `operatingFlightNumber`, `trackDistance`, `scheduledEstimated`, `arrLocalDate`, `grouped`, `dataSource`, `depLocalDate`"
+                db.execSQL(
+                    "INSERT INTO flights_new ($columns, `aircraftId`) SELECT $columns, " +
+                        "(SELECT a.id FROM aircraft a WHERE a.registration = UPPER(TRIM(flights.registration))) FROM flights"
+                )
+                db.execSQL("CREATE TABLE IF NOT EXISTS `prices` (`flightId` TEXT NOT NULL, `seq` INTEGER NOT NULL, `amount` REAL NOT NULL, `currency` TEXT NOT NULL, `method` INTEGER, `adjustment` REAL NOT NULL, `payee` INTEGER, `item` TEXT NOT NULL, `date` INTEGER, PRIMARY KEY(`flightId`, `seq`), FOREIGN KEY(`flightId`) REFERENCES `flights`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , FOREIGN KEY(`method`) REFERENCES `payment_methods`(`id`) ON UPDATE NO ACTION ON DELETE NO ACTION , FOREIGN KEY(`payee`) REFERENCES `payees`(`id`) ON UPDATE NO ACTION ON DELETE NO ACTION )")
+                db.execSQL(
+                    "INSERT INTO prices (flightId, seq, amount, currency, method, adjustment, payee, item, date) " +
+                        "SELECT id, 1, price, priceCurrency, NULL, 0.0, NULL, '${Payment.Item.TICKET}', purchaseDate FROM flights WHERE price IS NOT NULL"
+                )
+                db.execSQL("DROP TABLE flights")
+                db.execSQL("ALTER TABLE flights_new RENAME TO flights")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_flights_aircraftId` ON `flights` (`aircraftId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_prices_method` ON `prices` (`method`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_prices_payee` ON `prices` (`payee`)")
+            }
+        }
+
         fun get(context: Context): AppDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -83,7 +128,12 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "arctern.db"
                 )
-                    .addMigrations(migration1To2(context.applicationContext), MIGRATION_2_3)
+                    .addMigrations(migration1To2(context.applicationContext), MIGRATION_2_3, MIGRATION_3_4)
+                    .addCallback(object : Callback() {
+                        override fun onCreate(db: SupportSQLiteDatabase) {
+                            Payee.INSERT_BUILT_IN.forEach(db::execSQL)
+                        }
+                    })
                     .build()
                     .also { instance = it }
             }

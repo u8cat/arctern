@@ -8,6 +8,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.AirplaneTicket
+import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Palette
@@ -154,6 +155,7 @@ private enum class SettingsPage(val title: String, val icon: ImageVector) {
     APPEARANCE("Appearance", Icons.Outlined.Palette),
     UNITS("Format & Units", Icons.Outlined.Straighten),
     CARD("Flight card", Icons.Outlined.AirplaneTicket),
+    PAYMENTS("Payments", Icons.Outlined.Payments),
     ONLINE("Online services", Icons.Outlined.Cloud),
     BACKUP("Backup & Restore", Icons.Outlined.Backup),
     ABOUT("About", Icons.Outlined.Info),
@@ -189,6 +191,7 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val flights by vm.flights.collectAsStateWithLifecycle()
+    val paymentBook by vm.paymentBook.collectAsStateWithLifecycle()
     val conflicts by vm.importConflicts.collectAsStateWithLifecycle()
     val restoreProgress by vm.restoreProgress.collectAsStateWithLifecycle()
     var resolvingConflict by rememberSaveable { mutableStateOf(false) }
@@ -213,7 +216,7 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                 is Picked.Archive -> pendingBackup = picked.pending
                 is Picked.Failed -> message = picked.reason
                 is Picked.Text -> {
-                    val count = withContext(Dispatchers.Default) { Csv.parseFlights(picked.text).size }
+                    val count = withContext(Dispatchers.Default) { Csv.read(picked.text).flights.size }
                     if (count > 0) pendingImport = PendingImport(picked.text, count, utc = Csv.declaresUtc(picked.text))
                     else message = "No valid flights found in file"
                 }
@@ -366,6 +369,10 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                                         "Price".takeIf { CardSettings.showPrice },
                                         "Confirmation".takeIf { CardSettings.showConfirmation },
                                     ).joinToString(" · ")
+                                    SettingsPage.PAYMENTS -> listOfNotNull(
+                                        paymentBook.methods.size.takeIf { it > 0 }?.let { "$it method${if (it == 1) "" else "s"}" },
+                                        paymentBook.payees.count { !it.builtIn }.takeIf { it > 0 }?.let { "$it payee${if (it == 1) "" else "s"}" },
+                                    ).joinToString(" · ")
                                     SettingsPage.ONLINE -> if (Online.allOff) "Off" else "${Online.Service.entries.count(Online::isOn)} on"
                                     SettingsPage.BACKUP -> "${flights.size} flight${if (flights.size == 1) "" else "s"}"
                                     SettingsPage.ABOUT -> "v$versionName"
@@ -432,7 +439,7 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                             }
                             CurrencyRow(
                                 selected = Units.currency,
-                                used = remember(flights) { flights.map { it.priceCurrency }.filter { it.length == 3 }.toSet() },
+                                used = remember(flights) { flights.flatMap { f -> f.payments.map { it.currency } }.filter { it.length == 3 }.toSet() },
                             ) {
                                 Units.currency = it
                                 Units.save(context)
@@ -480,6 +487,14 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                             )
                         }
                     }
+                }
+
+                SettingsPage.PAYMENTS -> {
+                    val used = remember(flights) {
+                        flights.flatMap { f -> f.payments.map { it.currency } }.filter { it.isNotBlank() }.groupingBy { it }.eachCount()
+                            .entries.sortedByDescending { it.value }.map { it.key }
+                    }
+                    PaymentSettings(vm, paymentBook, remember(used) { currencySuggestions(used) })
                 }
 
                 SettingsPage.ONLINE -> {
@@ -682,7 +697,7 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
         fun startImport(replace: Boolean) {
             pendingImport = null
             scope.launch {
-                val flights = withContext(Dispatchers.Default) { Csv.parseFlights(pending.text, pending.utc) }
+                val flights = withContext(Dispatchers.Default) { Csv.read(pending.text, pending.utc) }
                 val report = vm.importFlights(flights, replace, connectionsKnown = Csv.declaresConnections(pending.text))
                 message = buildString {
                     if (replace) {
@@ -842,11 +857,11 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                     confirmSample = false
                     scope.launch {
                         val parsed = withContext(Dispatchers.IO) {
-                            Csv.parseFlights(context.assets.open("sample-flights.csv").bufferedReader(Charsets.UTF_8).use { it.readText() })
+                            Csv.read(context.assets.open("sample-flights.csv").bufferedReader(Charsets.UTF_8).use { it.readText() })
                         }
-                        if (parsed.isNotEmpty()) {
+                        if (parsed.flights.isNotEmpty()) {
                             vm.replaceAllFlights(parsed)
-                            message = "Loaded ${parsed.size} sample flights"
+                            message = "Loaded ${parsed.flights.size} sample flights"
                         } else {
                             message = "Failed to load sample data"
                         }

@@ -1,5 +1,6 @@
 package pl.u8cat.arctern
 
+import pl.u8cat.arctern.data.Payment
 import pl.u8cat.arctern.data.Airport
 import pl.u8cat.arctern.data.Enricher
 import pl.u8cat.arctern.data.Flight
@@ -121,7 +122,7 @@ class FlightRecordTest {
         val f = Enricher.enrich(lateNight().copy(
             depTerminal = "2E", depGate = "K41", depRunway = "26R", arrTerminal = "1", arrGate = "B22", arrRunway = "22L",
             baggageBelt = "5", bookingReference = "ABC123", divertedTo = "EWR", operatingAirlineCode = "DL",
-            operatingFlightNumber = "DL8513", price = 4321.05, priceCurrency = "CNY", purchaseDate = day("2026-05-20"),
+            operatingFlightNumber = "DL8513", payments = listOf(Payment(4321.05, "CNY", date = day("2026-05-20"))),
         ), ref)
         val back = Enricher.enrich(Csv.parseFlights(Csv.serialize(listOf(f))).single(), ref)
         for (kind in FlightTimes.Kind.entries) assertEquals(kind.name, FlightTimes.utc(f, kind), FlightTimes.utc(back, kind))
@@ -130,9 +131,7 @@ class FlightRecordTest {
             listOf(back.depTerminal, back.depGate, back.depRunway, back.arrTerminal, back.arrGate, back.arrRunway,
                 back.baggageBelt, back.bookingReference, back.divertedTo, back.operatingAirlineCode, back.operatingFlightNumber),
         )
-        assertEquals(4321.05, back.price!!, 0.0)
-        assertEquals("CNY", back.priceCurrency)
-        assertEquals(day("2026-05-20"), back.purchaseDate)
+        assertEquals(listOf(Payment(4321.05, "CNY", date = day("2026-05-20"))), back.payments)
         // The data source, kept apart from the notes; multi-line text survives the quoting.
         val sourced = f.copy(notes = "Window seat", dataSource = "Airline e-mail\nFlightera: \"takeoff 01:12\", landing 05:40")
         val sourcedBack = Csv.parseFlights(Csv.serialize(listOf(sourced))).single()
@@ -147,24 +146,20 @@ class FlightRecordTest {
         val csv = "Date,From,To,Fare,Currency\n2026-07-01,CDG,JFK,\"1,234.50\",usd\n2026-07-02,JFK,CDG,1234 EUR,\n" +
             "2026-07-03,CDG,JFK,,\n"
         val (a, b, none) = Csv.parseFlights(csv)
-        assertEquals(1234.5, a.price!!, 0.0)
-        assertEquals("USD", a.priceCurrency)
-        assertEquals(1234.0, b.price!!, 0.0)
-        assertEquals("EUR", b.priceCurrency)
-        assertNull(none.price)
-        assertEquals("", none.priceCurrency)
+        assertEquals(listOf(Payment(1234.5, "USD")), a.payments)
+        assertEquals(listOf(Payment(1234.0, "EUR")), b.payments)
+        assertTrue(none.payments.isEmpty())
     }
 
     @Test
     fun prices_mergeAsAmountAndCurrencyTogether() {
         val f = lateNight()
-        val priced = f.copy(price = 899.0, priceCurrency = "CNY")
+        val priced = f.copy(payments = listOf(Payment(899.0, "CNY")))
         val price = FlightFields.all.single { it.key == FlightFields.Key.PRICE }
-        assertTrue(price in FlightFields.conflicting(priced, f.copy(price = 899.0, priceCurrency = "USD")))
+        assertTrue(price in FlightFields.conflicting(priced, f.copy(payments = listOf(Payment(899.0, "USD")))))
         assertTrue(price !in FlightFields.conflicting(priced, f))
         val filled = FlightFields.fillGaps(f, priced)
-        assertEquals(899.0, filled.price!!, 0.0)
-        assertEquals("CNY", filled.priceCurrency)
+        assertEquals(listOf(Payment(899.0, "CNY")), filled.payments)
     }
 
     @Test

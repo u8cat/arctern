@@ -1,5 +1,8 @@
 package pl.u8cat.arctern
 
+import pl.u8cat.arctern.util.Payments
+import pl.u8cat.arctern.data.Payment
+import pl.u8cat.arctern.data.PaymentBook
 import pl.u8cat.arctern.util.Format
 import pl.u8cat.arctern.util.Units
 import pl.u8cat.arctern.util.NumberStyle
@@ -66,12 +69,12 @@ class FormatTest {
     fun prices_showTheCurrencyAndItsUsualDecimals() {
         Locale.setDefault(Locale.US)
         val f = pl.u8cat.arctern.data.Flight(id = "x", flightDate = dec5, departureIata = "LHR", arrivalIata = "SIN")
-        assertEquals("", Format.price(f))
-        assertEquals("CNY 1,234.50", Format.price(f.copy(price = 1234.5, priceCurrency = "CNY")))
-        assertEquals("JPY 12,000", Format.price(f.copy(price = 12000.0, priceCurrency = "JPY")))
-        assertEquals("1,234.50", Format.price(f.copy(price = 1234.5)))
+        assertEquals("", Payments.price(f, PaymentBook(), null))
+        assertEquals("CNY 1,234.50", Payments.price(f.copy(payments = listOf(Payment(1234.5, "CNY"))), PaymentBook(), null))
+        assertEquals("JPY 12,000", Payments.price(f.copy(payments = listOf(Payment(12000.0, "JPY"))), PaymentBook(), null))
+        assertEquals("1,234.50", Payments.price(f.copy(payments = listOf(Payment(1234.5))), PaymentBook(), null))
         Units.numbers = NumberStyle.POINT_COMMA // numbers follow Settings → Format & Units
-        assertEquals("EUR 1.234,50", Format.price(f.copy(price = 1234.5, priceCurrency = "EUR")))
+        assertEquals("EUR 1.234,50", Payments.price(f.copy(payments = listOf(Payment(1234.5, "EUR"))), PaymentBook(), null))
         Units.numbers = NumberStyle.COMMA_POINT
     }
 

@@ -1,5 +1,6 @@
 package pl.u8cat.arctern
 
+import pl.u8cat.arctern.data.Payment
 import pl.u8cat.arctern.data.Airport
 import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.ReferenceData
@@ -100,7 +101,7 @@ class GroupsTest {
         val fra = Airport("FRA", "EDDF", "Frankfurt", "Frankfurt", "Germany", 50.03, 8.56, "Europe/Berlin")
         val sin = Airport("SIN", "WSSS", "Changi", "Singapore", "Singapore", 1.36, 103.99, "Asia/Singapore")
         val ref = ReferenceData(listOf(lhr, fra, sin).associateBy { it.iata }, emptyMap(), emptyMap())
-        val paid = Connections.check(listOf(first, second.copy(grouped = true, price = 500.0, priceCurrency = "EUR")), ref)
+        val paid = Connections.check(listOf(first, second.copy(grouped = true, payments = listOf(Payment(500.0, "EUR")))), ref)
         assertEquals(listOf(Connections.Kind.TRIP_PAYMENT), paid["b"].orEmpty().map { it.kind })
         assertEquals(Connections.Level.ERROR, Connections.marker(second.copy(confirmed = true), paid["b"])) // can't be confirmed away
         val booked = Connections.check(listOf(first, second.copy(grouped = true, bookingReference = "ABC123")), ref)

@@ -20,12 +20,13 @@ import kotlin.math.roundToInt
  *   one leaves (or there is none), or when a connected flight has its own price; a warning when it has its own booking
  *   reference. Both belong to the trip's first flight;
  * - each flight on its own ([flightIssues]): errors for times out of order (gate out, takeoff, landing, gate in;
- *   planned departure and arrival), a flight both cancelled and diverted, a diversion to its own destination and a
- *   purchase over [PURCHASE_AFTER_DAYS] days after the flight date; warnings for a taxi over [MAX_TAXI_OUT_MINUTES] or
- *   [MAX_TAXI_IN_MINUTES], leaving [EARLY_MINUTES] early or [LATE_MINUTES] late, taking over [LONG_FLIGHT_MINUTES] or,
- *   over [SLOW_MIN_KM], averaging below [SLOW_KMH] in the air, a cancelled flight with actual times or a track,
- *   departure and arrival at one airport, a purchase up to [PURCHASE_AFTER_DAYS] days after the flight date (time
- *   zones far apart can make it real), and an A seat that isn't a window seat.
+ *   planned departure and arrival), a flight both cancelled and diverted, a diversion to its own destination, a
+ *   payment over [PAID_AFTER_DAYS] days after the flight date (for a trip's payments, its last flight's) and cashback
+ *   over 100 %; warnings for a taxi over [MAX_TAXI_OUT_MINUTES] or [MAX_TAXI_IN_MINUTES], leaving [EARLY_MINUTES] early
+ *   or [LATE_MINUTES] late, taking over [LONG_FLIGHT_MINUTES] or, over [SLOW_MIN_KM], averaging below [SLOW_KMH] in the
+ *   air, a cancelled flight with actual times or a track, departure and arrival at one airport, a payment up to
+ *   [PAID_AFTER_DAYS] days after the flight date (time zones far apart can make it real), and an A seat that isn't a
+ *   window seat. Money back (a negative payment) can come at any time.
  */
 object Connections {
     const val IMPOSSIBLE_KMH = 200.0
@@ -41,10 +42,10 @@ object Connections {
     const val LONG_FLIGHT_MINUTES = 20 * 60
 
     /**
-     * A purchase date can be this many days after the flight date when the buyer's time zone is far ahead of the
+     * A payment can be dated this many days after the flight date when the payer's time zone is far ahead of the
      * departure airport's (UTC+14 and UTC−12 are 26 hours apart); later than that, it can't be.
      */
-    const val PURCHASE_AFTER_DAYS = 2
+    const val PAID_AFTER_DAYS = 2
     const val SLOW_KMH = 200.0
     const val SLOW_MIN_KM = 300.0
 
@@ -52,13 +53,16 @@ object Connections {
     enum class Kind {
         FLIGHT_SPEED, OVERLAP, TOO_FAST, TOO_SHORT, TRIP_PAYMENT, TRIP_BREAK,
         TIME_ORDER, TAXI, OFF_SCHEDULE, FLIGHT_LONG, FLIGHT_SLOW,
-        CANCELLED_FLOWN, CANCELLED_DIVERTED, DIVERTED_HOME, SAME_AIRPORT, PURCHASE_AFTER, SEAT_TYPE,
+        CANCELLED_FLOWN, CANCELLED_DIVERTED, DIVERTED_HOME, SAME_AIRPORT, PAID_AFTER, CASHBACK_OVER, SEAT_TYPE,
     }
 
     /**
      * One problem. For a connection, [other] is the flight before or after it, [from] is where the earlier flight
      * lands and [to] where the later one leaves, and [neededMinutes] the realistic connection time (for
-     * [Kind.TOO_SHORT]). For [Kind.FLIGHT_SPEED], [other] is null and [gapMinutes] is the flight's own duration.
+     * [Kind.TOO_SHORT]). For [Kind.FLIGHT_SPEED], [other] is null and [gapMinutes] is the flight's own duration. For
+     * [Kind.PAID_AFTER], [from] is what was paid for, [to] the payment's date (yyyy-MM-dd), [gapMinutes] how long after
+     * the flight date, and [other] the trip's last flight when that is another; for [Kind.CASHBACK_OVER], [from] is
+     * what was paid for and [to] the adjustment ("-120%").
      */
     data class Issue(
         val level: Level,
@@ -87,7 +91,12 @@ object Connections {
     fun check(flights: List<Flight>, ref: ReferenceData): Map<String, List<Issue>> {
         val timed = flights.filter { !it.cancelled && dep(it) != null && arr(it) != null }.sortedBy { dep(it) }
         val out = mutableMapOf<String, MutableList<Issue>>()
-        for (f in flights) flightIssues(f).takeIf { it.isNotEmpty() }?.let { out.getOrPut(f.id) { mutableListOf() } += it }
+        // A trip's payments, on its first flight, may be for any of its flights: the last one's date bounds them.
+        val tripLast = HashMap<String, Flight>()
+        for (trip in Groups.trips(flights)) {
+            trip.maxBy { it.flightDate }.takeIf { it.id != trip.first().id }?.let { tripLast[trip.first().id] = it }
+        }
+        for (f in flights) flightIssues(f, tripLast[f.id]).takeIf { it.isNotEmpty() }?.let { out.getOrPut(f.id) { mutableListOf() } += it }
         for (f in timed) {
             // Times out of order already say why a flight would arrive before it leaves.
             if (out[f.id].orEmpty().any { it.kind == Kind.TIME_ORDER }) continue
@@ -121,8 +130,8 @@ object Connections {
             val to = Format.code(f.departureIata, f.departureIcao)
             val gap = prev?.let { p -> arr(p)?.let { a -> dep(f)?.let { d -> (d - a) / 60_000 } } } ?: 0L
             // A price of its own would count the trip's twice: an error. A booking reference alone may be right.
-            if (f.price != null || f.bookingReference.isNotBlank()) {
-                val level = if (f.price != null) Level.ERROR else Level.WARNING
+            if (f.payments.isNotEmpty() || f.bookingReference.isNotBlank()) {
+                val level = if (f.payments.isNotEmpty()) Level.ERROR else Level.WARNING
                 out.getOrPut(f.id) { mutableListOf() } += Issue(level, Kind.TRIP_PAYMENT, prev, true, from, to, gap, 0.0, 0)
             }
             if (prev == null || !FlightMerge.sameAirport(prev.arrivalIata, prev.arrivalIcao, f.departureIata, f.departureIcao)) {
@@ -134,9 +143,10 @@ object Connections {
     /**
      * One flight's own problems, whatever the rest of the logbook. A [Kind.TIME_ORDER] issue has the two times' names
      * in [Issue.from] (the earlier one) and [Issue.to], and how much earlier the later one is in [Issue.gapMinutes];
-     * [Kind.TAXI] has "out" or "in" and the minutes; [Kind.OFF_SCHEDULE] the minutes late (early: negative).
+     * [Kind.TAXI] has "out" or "in" and the minutes; [Kind.OFF_SCHEDULE] the minutes late (early: negative). [tripLast]
+     * is the last flight of the trip [f] starts, when it has others: its payments may be for that one.
      */
-    fun flightIssues(f: Flight): List<Issue> {
+    fun flightIssues(f: Flight, tripLast: Flight? = null): List<Issue> {
         val out = mutableListOf<Issue>()
         fun add(level: Level, kind: Kind, from: String = "", to: String = "", minutes: Long = 0, km: Double = 0.0) {
             out += Issue(level, kind, null, false, from, to, minutes, km, 0)
@@ -194,9 +204,14 @@ object Connections {
                 add(Level.WARNING, Kind.SAME_AIRPORT, from = depCode)
             }
         }
-        val bought = f.purchaseDate
-        if (bought != null && bought > f.flightDate) {
-            add(if (bought > f.flightDate + PURCHASE_AFTER_DAYS * 86_400_000L) Level.ERROR else Level.WARNING, Kind.PURCHASE_AFTER)
+        val end = (tripLast ?: f).flightDate
+        for (p in f.payments) {
+            val paid = p.date
+            if (paid != null && paid > end && p.amount > 0) {
+                val level = if (paid > end + PAID_AFTER_DAYS * 86_400_000L) Level.ERROR else Level.WARNING
+                out += Issue(level, Kind.PAID_AFTER, tripLast, false, p.item, Format.iso(paid), (paid - end) / 60_000, 0.0, 0)
+            }
+            if (!Payments.adjustmentOk(p.adjustment)) add(Level.ERROR, Kind.CASHBACK_OVER, from = p.item, to = Payments.percent(p.adjustment))
         }
         val seat = f.seatNumber.trim().uppercase(java.util.Locale.ROOT)
         if (Regex("""\d+A""").matches(seat) && (f.seatType == "Middle" || f.seatType == "Aisle")) {

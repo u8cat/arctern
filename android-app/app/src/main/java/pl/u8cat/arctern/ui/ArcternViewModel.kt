@@ -8,6 +8,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import pl.u8cat.arctern.data.Aircraft
 import pl.u8cat.arctern.data.AppDatabase
 import pl.u8cat.arctern.data.EditHistory
 import pl.u8cat.arctern.data.Enricher
@@ -16,6 +17,9 @@ import pl.u8cat.arctern.data.FlightRepository
 import pl.u8cat.arctern.data.FlightTimes
 import pl.u8cat.arctern.data.FlightTrack
 import pl.u8cat.arctern.data.ImportQueue
+import pl.u8cat.arctern.data.Payee
+import pl.u8cat.arctern.data.PaymentBook
+import pl.u8cat.arctern.data.PaymentMethod
 import pl.u8cat.arctern.data.TrackPreview
 import pl.u8cat.arctern.data.ReferenceData
 import pl.u8cat.arctern.ui.screens.MapPrefs
@@ -23,6 +27,7 @@ import pl.u8cat.arctern.util.AirlineIcons
 import pl.u8cat.arctern.util.Backup
 import pl.u8cat.arctern.util.CardSettings
 import pl.u8cat.arctern.util.Connections
+import pl.u8cat.arctern.util.Csv
 import pl.u8cat.arctern.util.FlightFields
 import pl.u8cat.arctern.util.FlightMerge
 import pl.u8cat.arctern.util.ExchangeRates
@@ -121,6 +126,48 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
 
     private val _refData = MutableStateFlow<ReferenceData?>(null)
     val refData: StateFlow<ReferenceData?> = _refData
+
+    /** The user's payment methods (points programs among them) and payees. */
+    val paymentBook: StateFlow<PaymentBook> = repo.paymentBook
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), PaymentBook())
+
+    /** Every aircraft, by registration. */
+    val aircraft: StateFlow<List<Aircraft>> = repo.aircraft
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** Adds a payment method (id 0) or updates one; [onSaved] gets its id. */
+    fun saveMethod(m: PaymentMethod, onSaved: (Long) -> Unit = {}) {
+        viewModelScope.launch { onSaved(repo.saveMethod(m)) }
+    }
+
+    fun savePayee(p: Payee, onSaved: (Long) -> Unit = {}) {
+        viewModelScope.launch { onSaved(repo.savePayee(p)) }
+    }
+
+    /** How many payments use it. */
+    suspend fun methodUses(id: Long): Int = repo.methodUses(id)
+    suspend fun payeeUses(id: Long): Int = repo.payeeUses(id)
+
+    /** Deletes it if nothing uses it ([onDone] gets whether it went), else leaves it. */
+    fun deleteMethod(id: Long, onDone: (Boolean) -> Unit = {}) { viewModelScope.launch { onDone(repo.deleteMethod(id)) } }
+    fun deletePayee(id: Long, onDone: (Boolean) -> Unit = {}) { viewModelScope.launch { onDone(repo.deletePayee(id)) } }
+
+    /** Moves everything that uses [from] to [into], then deletes [from]. Not part of the edit history, like Settings. */
+    fun mergeMethod(from: Long, into: Long) { viewModelScope.launch { repo.mergeMethod(from, into) } }
+    fun mergePayee(from: Long, into: Long) { viewModelScope.launch { repo.mergePayee(from, into) } }
+
+    /** Saves what the user typed about an aircraft. */
+    fun updateAircraft(a: Aircraft) {
+        viewModelScope.launch { repo.updateAircraft(a) }
+    }
+
+    /** An aircraft photo's file. */
+    fun photoFile(name: String): File = repo.photoFile(name)
+
+    /** Sets an aircraft's photo (a JPEG already scaled down; null removes it). */
+    fun setAircraftPhoto(aircraftId: Long, jpeg: ByteArray?, credit: String? = null) {
+        viewModelScope.launch { repo.setPhoto(aircraftId, jpeg, credit) }
+    }
 
     init {
         viewModelScope.launch {
@@ -459,9 +506,11 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
      * disagree (see [FlightMerge]). Runs in the view model's scope, so the import completes even if the screen goes
      * away.
      */
-    suspend fun importFlights(parsed: List<Flight>, replace: Boolean, connectionsKnown: Boolean = false): ImportCheck.Report =
+    suspend fun importFlights(file: Csv.Imported, replace: Boolean, connectionsKnown: Boolean = false): ImportCheck.Report =
         viewModelScope.async {
             val ref = ensureRef()
+            // Their payments refer to the user's payment methods and payees from now on, made where the user has none.
+            val parsed = repo.adopt(file.flights, file.book)
             if (replace) {
                 importNow(parsed, replace = true, ref, connectionsKnown).first.also { EditHistory.clear() } // a new logbook
             } else {
@@ -518,6 +567,10 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         val info = if (Build.VERSION.SDK_INT >= 33) app.packageManager.getPackageInfo(app.packageName, PackageManager.PackageInfoFlags.of(0))
         else @Suppress("DEPRECATION") app.packageManager.getPackageInfo(app.packageName, 0)
         val flights = repo.getAll()
+        val book = repo.paymentBook()
+        val aircraft = repo.allAircraft().map { a ->
+            Backup.AircraftEntry(a, a.photo.takeIf { it.isNotEmpty() && repo.photoFile(it).exists() }?.let { name -> { repo.photoFile(name).readBytes() } })
+        }
         val tracks = repo.trackList().map { t ->
             // The original file when it was kept; tracks attached before that have only their positions.
             if (repo.hasTrackFile(t.flightId)) Backup.Track(t.flightId, t.name) { repo.trackFile(t.flightId).orEmpty() }
@@ -526,7 +579,7 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
             }
         }
         val icons = AirlineIcons.files(app).map { (key, file) -> Backup.Icon(key, file.name) { file.readBytes() } }
-        withContext(Dispatchers.IO) { Backup.write(out, flights, tracks, info.versionName.orEmpty(), icons = icons, settings = settings()) }
+        withContext(Dispatchers.IO) { Backup.write(out, flights, tracks, info.versionName.orEmpty(), icons = icons, settings = settings(), book = book, aircraft = aircraft) }
     }
 
     /** The settings a backup keeps: the theme, Format & Units, Flight card, Online services and the map's view, style and colours. */
@@ -579,7 +632,13 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         _restoreProgress.value = RestoreProgress(archive.flights.size, archive.tracks.size, settings = replace && archive.settings != null)
         if (replace) {
             val flights = if (archive.connectionsKnown) archive.flights else Groups.applyRule(archive.flights)
-            repo.replaceAll(flights)
+            // A backup from before 0.1.4 has prices but no payment methods or aircraft: those of the user's are kept.
+            if (archive.book.methods.isEmpty() && archive.book.payees.none { !it.builtIn } && archive.aircraft.isEmpty()) {
+                repo.replaceAll(repo.adopt(flights, archive.book))
+            } else {
+                repo.replaceLogbook(flights, archive.book, archive.aircraft)
+                for (a in archive.aircraft) if (a.photo.isNotEmpty()) withContext(Dispatchers.IO) { archive.photo(a) }?.let { repo.setPhoto(a.id, it, a.photoCredit) }
+            }
             resolvePendingTimes(ref) // codes, names and times brought up to date now, not at the next start
             restoreStep { copy(flightsDone = true) }
             archive.settings?.let {
@@ -598,8 +657,9 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         // The backup's ids may be in use already (restored before, or the flight edited since): those get new ones.
         val used = repo.getAll().map { it.id }.toSet()
         val newIds = archive.flights.associate { it.id to if (it.id in used) UUID.randomUUID().toString() else it.id }
-        val (report, plan) = importNow(archive.flights.map { it.copy(id = newIds.getValue(it.id)) }, replace = false, ref,
-            archive.connectionsKnown)
+        val adopted = repo.adopt(archive.flights.map { it.copy(id = newIds.getValue(it.id)) }, archive.book)
+        val (report, plan) = importNow(adopted, replace = false, ref, archive.connectionsKnown)
+        repo.addAircraft(archive.aircraft) { a -> withContext(Dispatchers.IO) { archive.photo(a) } }
         val conflicted = plan.conflicts.map { it.imported.id }.toSet()
         restoreStep { copy(flightsDone = true) }
         var restored = 0
@@ -705,9 +765,10 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
 
     private suspend fun saveResolved(flight: Flight) = repo.update(Enricher.enrich(flight, ensureRef()))
 
-    fun replaceAllFlights(flights: List<Flight>) {
+    fun replaceAllFlights(file: Csv.Imported) {
         viewModelScope.launch {
             val ref = ensureRef()
+            val flights = repo.adopt(file.flights, file.book)
             val enriched = withContext(Dispatchers.Default) {
                 Groups.applyRule(flights.map { Enricher.enrich(it, ref) })
             }

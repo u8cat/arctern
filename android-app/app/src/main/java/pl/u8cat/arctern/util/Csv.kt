@@ -2,6 +2,8 @@ package pl.u8cat.arctern.util
 
 import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.FlightTimes
+import pl.u8cat.arctern.data.Payment
+import pl.u8cat.arctern.data.PaymentBook
 import java.io.File
 import java.time.Instant
 import java.time.ZoneOffset
@@ -13,23 +15,29 @@ import java.util.UUID
  * Minimal RFC-4180-ish CSV reader/writer for import/export.
  */
 object Csv {
+    /** Flights read from a file, and the payment methods and payees their payments name (ids from 1). */
+    data class Imported(val flights: List<Flight>, val book: PaymentBook = PaymentBook())
 
     /**
      * The flight date (the local date of the scheduled departure, as flight trackers show it), and every time in UTC
      * with its UTC date ("2026-05-27 08:55"), so a re-import needs no time zones. A local time still waiting for its
-     * airport's time zone is written with its local date as "2026-05-27 10:55 local".
+     * airport's time zone is written with its local date as "2026-05-27 10:55 local". Price and Price Currency hold
+     * what the flight's payments cost in all, in the first payment's currency (empty when they can't be added up);
+     * "Payment breakdown" lists each payment ([Payments.breakdown]); "Purchase Date" is when it was bought, the earliest
+     * payment date ([Payments.boughtOn]).
      */
-    fun serialize(flights: List<Flight>): String {
+    fun serialize(flights: List<Flight>, book: PaymentBook = Payments.book, rates: ExchangeRates.History? = ExchangeRates.current): String {
         val sb = StringBuilder()
         sb.appendLine(
             "Flight Date,Flight Number,Airline,From,To,Aircraft,Seat,Class,Notes,Distance,Registration," +
                 "Scheduled Dep Time (UTC),Scheduled Arr Time (UTC),Seat Type,Flight Reason," +
                 "Actual Dep Time (UTC),Actual Arr Time (UTC),Takeoff Time (UTC),Landing Time (UTC)," +
                 "Dep Terminal,Dep Gate,Dep Runway,Arr Terminal,Arr Gate,Arr Runway,Baggage Belt," +
-                "Booking Reference,Price,Price Currency,Purchase Date,Cancelled,Diverted To,Operating Airline,Operating Flight Number," +
+                "Booking Reference,Price,Price Currency,Payment Breakdown,Purchase Date,Cancelled,Diverted To,Operating Airline,Operating Flight Number," +
                 "Scheduled Times Estimated,Connection Flight,Data Source"
         )
         for (f in flights) {
+            val total = Money.total(f, book, rates)?.takeIf { it.amount != null }
             val row = listOf(
                 Format.iso(f.flightDate),
                 f.flightNumber,
@@ -58,9 +66,10 @@ object Csv {
                 f.arrRunway,
                 f.baggageBelt,
                 f.bookingReference,
-                f.price?.let { Format.plainAmount(it) }.orEmpty(),
-                f.priceCurrency,
-                f.purchaseDate?.let { Format.iso(it) }.orEmpty(),
+                total?.let { plainMoney(it.amount!!, it.currency) }.orEmpty(),
+                total?.currency.orEmpty(),
+                Payments.breakdown(f.payments, book),
+                Payments.boughtOn(f.payments)?.let { Format.iso(it) }.orEmpty(),
                 if (f.cancelled) "yes" else "",
                 f.divertedTo,
                 f.operatingAirlineCode.ifEmpty { f.operatingAirlineName },
@@ -72,6 +81,12 @@ object Csv {
             sb.appendLine(row.joinToString(",") { field(it) })
         }
         return sb.toString()
+    }
+
+    /** [amount] rounded to [currency]'s usual decimals, without trailing zeros: "925.97", "899". */
+    private fun plainMoney(amount: Double, currency: String): String {
+        val digits = runCatching { java.util.Currency.getInstance(currency).defaultFractionDigits }.getOrNull()?.takeIf { it >= 0 } ?: 2
+        return java.math.BigDecimal.valueOf(amount).setScale(digits, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
     }
 
     private val UTC_DATE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.US).withZone(ZoneOffset.UTC)
@@ -132,7 +147,7 @@ object Csv {
         return rows
     }
 
-    fun toJson(flights: List<Flight>): String {
+    fun toJson(flights: List<Flight>, book: PaymentBook = Payments.book, rates: ExchangeRates.History? = ExchangeRates.current): String {
         val sb = StringBuilder()
         sb.append("[\n")
         flights.forEachIndexed { index, f ->
@@ -169,9 +184,11 @@ object Csv {
                 "operatingAirline" to f.operatingAirlineCode.ifEmpty { f.operatingAirlineName },
                 "operatingFlightNumber" to f.operatingFlightNumber,
             )) sb.append(",\"").append(key).append("\":\"").append(esc(value)).append("\"")
-            sb.append(",\"price\":").append(f.price?.let { Format.plainAmount(it) } ?: "null")
-            sb.append(",\"priceCurrency\":\"").append(esc(f.priceCurrency)).append("\"")
-            sb.append(",\"purchaseDate\":").append(jsonString(f.purchaseDate?.let { Format.iso(it) }))
+            val total = Money.total(f, book, rates)?.takeIf { it.amount != null }
+            sb.append(",\"price\":").append(total?.let { plainMoney(it.amount!!, it.currency) } ?: "null")
+            sb.append(",\"priceCurrency\":\"").append(esc(total?.currency.orEmpty())).append("\"")
+            sb.append(",\"paymentBreakdown\":\"").append(esc(Payments.breakdown(f.payments, book))).append("\"")
+            sb.append(",\"purchaseDate\":").append(jsonString(Payments.boughtOn(f.payments)?.let { Format.iso(it) }))
             sb.append(",\"cancelled\":").append(f.cancelled)
             sb.append(",\"scheduledTimesEstimated\":").append(f.scheduledEstimated)
             sb.append(",\"connectionFlight\":").append(f.grouped)
@@ -398,6 +415,8 @@ object Csv {
         "fare" to "price",
         "cost" to "price",
         "price currency" to "currency",
+        "payment breakdown" to "payments",
+        "payments" to "payments",
         "currency" to "currency",
         "purchase date" to "purchaseDate",
         "purchased" to "purchaseDate",
@@ -491,9 +510,17 @@ object Csv {
      * Parses CSV text into Flight objects. Header-aware (matches our export format
      * and the web app's export), falling back to positional columns when needed.
      */
-    fun parseFlights(text: String, timesAreUtc: Boolean = false): List<Flight> {
+    /**
+     * Only the flights of [read]: their payments' methods and payees are the file's own ids, so they must not be
+     * saved like this (importing goes through [read] and FlightRepository.adopt).
+     */
+    fun parseFlights(text: String, timesAreUtc: Boolean = false): List<Flight> = read(text, timesAreUtc).flights
+
+    /** The flights in a CSV file, with the payment methods and payees their payments name. */
+    fun read(text: String, timesAreUtc: Boolean = false): Imported {
         val rows = parse(text)
-        if (rows.isEmpty()) return emptyList()
+        if (rows.isEmpty()) return Imported(emptyList())
+        val fileBook = Payments.FileBook()
 
         var start = 0
         var colDate = 0
@@ -558,7 +585,7 @@ object Csv {
                 }
             }
             for (key in listOf("depTerminal", "depGate", "depRunway", "arrTerminal", "arrGate", "arrRunway", "baggageBelt",
-                "booking", "price", "currency", "purchaseDate", "cancelled", "divertedTo", "operatingAirline", "operatingFlightNumber",
+                "booking", "price", "currency", "payments", "purchaseDate", "cancelled", "divertedTo", "operatingAirline", "operatingFlightNumber",
                 "estimated", "arrDate", "connection", "dataSource")) {
                 extra[key] = col(key)
             }
@@ -623,6 +650,14 @@ object Csv {
             )
             val operatingRaw = missingIfPlaceholder(extraField("operatingAirline"))
             val price = Format.parsePrice(extraField("price"))
+            // How it was paid: the breakdown when the file has one (its Price is the total it makes, its Purchase Date
+            // the earliest of its dates), else the price, paid on the purchase date.
+            val breakdown = extraField("payments")
+            val payments = if (breakdown.isNotBlank()) Payments.parseBreakdown(breakdown, fileBook)
+            else price?.let {
+                listOf(Payment(it.first, extraField("currency").trim().uppercase(Locale.ROOT).ifEmpty { it.second },
+                    date = Format.parseIso(extraField("purchaseDate").trim().take(10))))
+            }.orEmpty()
             val operatingFr24 = FR24_AIRLINE.find(operatingRaw)
             val operatingCode = operatingFr24?.groupValues?.get(2)?.ifEmpty { operatingFr24.groupValues[3] } ?: extractCode(operatingRaw, 2)
             out += Flight(
@@ -672,9 +707,7 @@ object Csv {
                 arrRunway = extraField("arrRunway"),
                 baggageBelt = extraField("baggageBelt"),
                 bookingReference = extraField("booking"),
-                price = price?.first,
-                priceCurrency = extraField("currency").trim().uppercase(Locale.ROOT).ifEmpty { price?.second.orEmpty() },
-                purchaseDate = Format.parseIso(extraField("purchaseDate").trim().take(10)),
+                payments = payments,
                 cancelled = truthy(extraField("cancelled")),
                 divertedTo = extractCode(extraField("divertedTo")).ifEmpty { extraField("divertedTo") },
                 operatingAirlineCode = operatingCode,
@@ -687,6 +720,6 @@ object Csv {
                 dataSource = extraField("dataSource"),
             )
         }
-        return out
+        return Imported(out, fileBook.toBook())
     }
 }
