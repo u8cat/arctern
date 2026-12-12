@@ -10,20 +10,41 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
-import androidx.core.graphics.scale
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Flight
+import androidx.compose.material.icons.outlined.AddAPhoto
+import androidx.compose.material.icons.outlined.Badge
+import androidx.compose.material.icons.outlined.Business
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Leaderboard
+import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.Sensors
+import androidx.compose.material.icons.outlined.Tag
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -38,29 +59,38 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.graphics.scale
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import pl.u8cat.arctern.data.Aircraft
+import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.ui.ArcternViewModel
 import pl.u8cat.arctern.ui.PanelCard
 import pl.u8cat.arctern.ui.ScreenTopBar
 import pl.u8cat.arctern.util.Format
 import java.io.ByteArrayOutputStream
 import java.time.LocalDate
+import java.time.Month
 import java.time.Period
 import java.time.ZoneOffset
+import java.time.format.TextStyle
+import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -69,85 +99,185 @@ import kotlin.math.roundToInt
 private const val PHOTO_MAX_PX = 2048
 
 /**
- * An aircraft, by the [registration] a flight was flown under: its photo, what the user looked up about it (model,
- * type code, serial number, when it was built, Mode S, airline, operator, country), and the user's flights on it.
+ * An aircraft, by the [registration] a flight was flown under: its photo across the top (with its credit), what the
+ * user looked up about it as tiles (model, age, airline, operator, the country with its flag, serial number, Mode S),
+ * the flights flown on it in numbers, and every flight on it, newest first ([onFlight] opens one). The pencil opens
+ * the details' editor, [AircraftEditScreen].
  */
 @Composable
-internal fun AircraftScreen(registration: String, onBack: () -> Unit, vm: ArcternViewModel = viewModel()) {
-    BackHandler(onBack = onBack)
+internal fun AircraftScreen(registration: String, onBack: () -> Unit, onFlight: ((Flight) -> Unit)? = null, vm: ArcternViewModel = viewModel()) {
+    var editing by rememberSaveable { mutableStateOf(false) }
     val all by vm.aircraft.collectAsStateWithLifecycle()
     val flights by vm.flights.collectAsStateWithLifecycle()
+    val flown by vm.pastFlights.collectAsStateWithLifecycle()
     val key = Aircraft.key(registration)
     val aircraft = all.firstOrNull { it.registration == key }
+    if (editing && aircraft != null) {
+        AircraftEditScreen(aircraft, vm, onClose = { editing = false })
+        return
+    }
+    BackHandler(onBack = onBack)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        val id = aircraft?.id
+        if (uri != null && id != null) scope.launch {
+            val jpeg = withContext(Dispatchers.IO) { runCatching { preparePhoto(context, uri) }.getOrNull() }
+            if (jpeg != null) vm.setAircraftPhoto(id, jpeg)
+        }
+    }
+    val edit: (@Composable () -> Unit)? = if (aircraft == null) null else {
+        { IconButton(onClick = { editing = true }) { Icon(Icons.Outlined.Edit, contentDescription = "Edit the details") } }
+    }
     Scaffold(
         topBar = {
             ScreenTopBar(
                 title = key,
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
+                actions = edit,
             )
         },
         contentWindowInsets = WindowInsets(0),
     ) { pad ->
-        Column(
-            Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
+        Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState())) {
             if (aircraft == null) {
-                Text("This aircraft isn't saved yet: save the flight first.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    "This aircraft isn't saved yet: save the flight first.", color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(16.dp),
+                )
                 return@Column
             }
-            val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-                if (uri != null) scope.launch {
-                    val jpeg = withContext(Dispatchers.IO) { runCatching { preparePhoto(context, uri) }.getOrNull() }
-                    if (jpeg != null) vm.setAircraftPhoto(aircraft.id, jpeg)
-                }
-            }
-            PhotoCard(aircraft, vm, onPick = { picker.launch("image/*") }, onRemove = { vm.setAircraftPhoto(aircraft.id, null) })
-            DetailsCard(aircraft) { vm.updateAircraft(it) }
-            val mine = flights.filter { it.aircraftId == aircraft.id }.sortedBy { it.flightDate }
-            PanelCard {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Your flights on it", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    if (mine.isEmpty()) Text("None yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    mine.forEach { f ->
-                        val route = "${Format.code(f.departureIata, f.departureIcao)} → ${Format.code(f.arrivalIata, f.arrivalIcao)}"
-                        Text(listOf(Format.date(f.flightDate), f.flightNumber, route).filter { it.isNotBlank() }.joinToString(" · "))
-                    }
-                }
+            PhotoHero(aircraft, vm, onPick = { picker.launch("image/*") })
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                val facts = factTiles(aircraft)
+                if (facts.isEmpty()) NoDetailsCard(key, onAdd = { editing = true })
+                val taken = flown.filter { it.aircraftId == aircraft.id }.sortedBy { it.flightDate }
+                TileRows(facts + flightTiles(taken))
+                FlightsCard(flights.filter { it.aircraftId == aircraft.id }.sortedByDescending { it.flightDate }, onFlight)
             }
         }
     }
 }
 
+/** The photo across the page, its credit on it; without one, a place to add it. */
 @Composable
-private fun PhotoCard(a: Aircraft, vm: ArcternViewModel, onPick: () -> Unit, onRemove: () -> Unit) {
+private fun PhotoHero(a: Aircraft, vm: ArcternViewModel, onPick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    if (a.photo.isEmpty()) {
+        Box(Modifier.fillMaxWidth().height(180.dp).background(colors.surfaceVariant), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(Icons.Outlined.AddAPhoto, contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(32.dp))
+                TextButton(onClick = onPick) { Text("Add a photo") }
+            }
+        }
+        return
+    }
     val image by produceState<ImageBitmap?>(null, a.photo) {
-        value = if (a.photo.isEmpty()) null
-        else withContext(Dispatchers.IO) { runCatching { BitmapFactory.decodeFile(vm.photoFile(a.photo).path)?.asImageBitmap() }.getOrNull() }
+        value = withContext(Dispatchers.IO) { runCatching { BitmapFactory.decodeFile(vm.photoFile(a.photo).path)?.asImageBitmap() }.getOrNull() }
     }
+    Box(Modifier.fillMaxWidth().aspectRatio(16f / 10f).background(colors.surfaceVariant)) {
+        image?.let {
+            Image(it, contentDescription = "Photo of ${a.registration}", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        }
+        if (a.photoCredit.isNotBlank()) {
+            Text(
+                "© " + a.photoCredit.removePrefix("©").trim(), color = Color.White, fontSize = 12.sp,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp)
+                    .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+        }
+    }
+}
+
+/** What the user knows about [a], as tiles; none for what isn't known. */
+private fun factTiles(a: Aircraft): List<Tile> = buildList {
+    val model = a.model.ifBlank { a.typeCode }
+    if (model.isNotBlank()) add(Tile(Icons.Filled.Flight, "Model", model, if (a.model.isBlank()) "" else a.typeCode))
+    if (a.built.isNotBlank()) {
+        val old = age(a.built)?.removeSuffix(" old")
+        add(Tile(Icons.Outlined.CalendarMonth, "Age", old ?: builtText(a.built), if (old != null) "Built " + builtText(a.built) else "Built"))
+    }
+    val airline = a.airline.ifBlank { a.airlineCode }
+    if (airline.isNotBlank()) add(Tile(Icons.Outlined.Business, "Airline", airline, if (a.airline.isBlank()) "" else a.airlineCode))
+    val operator = a.operator.ifBlank { a.operatorCode }
+    if (operator.isNotBlank()) add(Tile(Icons.Outlined.Badge, "Operator", operator, if (a.operator.isBlank()) "" else a.operatorCode))
+    if (a.country.isNotBlank()) {
+        add(Tile(Icons.Outlined.Public, "Registered in", a.country, "", leading = {
+            CountryFlag(a.country, "", Modifier.padding(end = 8.dp), height = 15.dp)
+        }))
+    }
+    if (a.serialNumber.isNotBlank()) add(Tile(Icons.Outlined.Tag, "Serial number", a.serialNumber, "MSN", mono = true))
+    if (a.modeS.isNotBlank()) add(Tile(Icons.Outlined.Sensors, "Mode S", a.modeS, "ICAO address", mono = true))
+}
+
+/** The flights flown on it ([taken], oldest first) in numbers: how many and how far, and the last and first. */
+private fun flightTiles(taken: List<Flight>): List<Tile> {
+    if (taken.isEmpty()) return emptyList()
+    val count = "${taken.size} flight${if (taken.size == 1) "" else "s"}"
+    return listOf(
+        Tile(Icons.Outlined.Leaderboard, "Your flights", count, "${Format.distance(taken.sumOf { it.distance })} on it"),
+        Tile(Icons.Outlined.History, "Last flown", Format.date(taken.last().flightDate),
+            if (taken.size > 1) "First " + Format.date(taken.first().flightDate) else ""),
+    )
+}
+
+/** Before anything is known about it: what to add, and where to find it. */
+@Composable
+private fun NoDetailsCard(registration: String, onAdd: () -> Unit) {
     PanelCard {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            image?.let {
-                Image(
-                    it, contentDescription = "Photo of ${a.registration}", contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxWidth().aspectRatio(16f / 10f).clip(RoundedCornerShape(10.dp)),
-                )
-                if (a.photoCredit.isNotBlank()) {
-                    Text("© " + a.photoCredit.removePrefix("©").trim(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            Row {
-                TextButton(onClick = onPick) { Text(if (a.photo.isEmpty()) "Add a photo" else "Replace the photo") }
-                if (a.photo.isNotEmpty()) TextButton(onClick = onRemove) { Text("Remove") }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Nothing about $registration yet", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(
+                "Add its model, serial number, build date and airline. A flight tracker's page for $registration lists them.",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Button(onClick = onAdd, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Add details")
             }
         }
     }
 }
 
+/** Every flight on it, newest first: the date, then the route and flight number; [onFlight] opens one. */
 @Composable
-private fun DetailsCard(a: Aircraft, onSave: (Aircraft) -> Unit) {
+private fun FlightsCard(flights: List<Flight>, onFlight: ((Flight) -> Unit)?) {
+    val colors = MaterialTheme.colorScheme
+    PanelCard(contentPadding = PaddingValues(start = 8.dp, top = 16.dp, end = 8.dp, bottom = 8.dp)) {
+        Text(
+            "Your flights on it", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(start = 8.dp, bottom = 4.dp),
+        )
+        if (flights.isEmpty()) Text("None yet.", color = colors.onSurfaceVariant, modifier = Modifier.padding(8.dp))
+        flights.forEach { f ->
+            val route = "${Format.code(f.departureIata, f.departureIcao)} → ${Format.code(f.arrivalIata, f.arrivalIcao)}"
+            val open = onFlight?.let { Modifier.clickable(onClickLabel = "Open the flight") { it(f) } } ?: Modifier
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).then(open).padding(horizontal = 8.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(Format.date(f.flightDate), fontSize = 13.sp, color = colors.onSurfaceVariant, modifier = Modifier.width(88.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(route, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    if (f.flightNumber.isNotBlank()) Text(f.flightNumber, fontSize = 13.sp, color = colors.onSurfaceVariant)
+                }
+                if (onFlight != null) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = colors.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+/**
+ * The aircraft's details, full screen: its photo (picked here, kept only with Save) and credit; model, type code,
+ * serial number, when it was built (with the age) and Mode S; airline, operator and country. Save keeps them; the cross
+ * or back leaves everything as it was.
+ */
+@Composable
+private fun AircraftEditScreen(a: Aircraft, vm: ArcternViewModel, onClose: () -> Unit) {
+    BackHandler(onBack = onClose)
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var model by remember(a.id) { mutableStateOf(a.model) }
     var typeCode by remember(a.id) { mutableStateOf(a.typeCode) }
     var serial by remember(a.id) { mutableStateOf(a.serialNumber) }
@@ -159,41 +289,143 @@ private fun DetailsCard(a: Aircraft, onSave: (Aircraft) -> Unit) {
     var operatorCode by remember(a.id) { mutableStateOf(a.operatorCode) }
     var country by remember(a.id) { mutableStateOf(a.country) }
     var credit by remember(a.id) { mutableStateOf(a.photoCredit) }
+    // A photo picked here, or the one there was taken away; both kept only with Save.
+    var newPhoto by remember(a.id) { mutableStateOf<ByteArray?>(null) }
+    var photoRemoved by remember(a.id) { mutableStateOf(false) }
+    val hasPhoto = newPhoto != null || (a.photo.isNotEmpty() && !photoRemoved)
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) scope.launch {
+            withContext(Dispatchers.IO) { runCatching { preparePhoto(context, uri) }.getOrNull() }?.let { newPhoto = it; photoRemoved = false }
+        }
+    }
+    // The aircraft types, airlines and countries the app knows, to pick from ("A320 · Airbus A320"): a type picked
+    // fills the model and type code, an airline its name and code.
+    val ref by vm.refData.collectAsStateWithLifecycle()
+    val planeOpts = remember(ref) { ref?.let(::planeSuggestions).orEmpty() }
+    val airlineOpts = remember(ref) { ref?.let(::airlineSuggestions).orEmpty() }
+    val countryOpts = remember(ref) { ref?.countries.orEmpty() }
+    /** The code and name of a suggestion picked from [options]; null for text typed. */
+    fun picked(text: String, options: List<String>): Pair<String, String>? =
+        text.takeIf { " · " in it && it in options }?.let { it.substringBefore(" · ") to it.substringAfter(" · ") }
     val builtOk = built.isBlank() || Aircraft.parseBuilt(built) != null
     val edited = a.copy(
         model = model.trim(), typeCode = typeCode.trim().uppercase(), serialNumber = serial.trim(),
         built = if (built.isBlank()) "" else Aircraft.parseBuilt(built) ?: a.built, modeS = modeS.trim().uppercase(),
         airline = airline.trim(), airlineCode = airlineCode.trim().uppercase(), operator = operator.trim(),
-        operatorCode = operatorCode.trim().uppercase(), country = country.trim(), photoCredit = credit.trim(),
+        operatorCode = operatorCode.trim().uppercase(), country = country.trim(), photoCredit = if (hasPhoto) credit.trim() else "",
     )
-    PanelCard {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("About it", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Field("Model", model, { model = it }, "As named in full: Airbus A320-214", Modifier.fillMaxWidth())
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Field("Type code", typeCode, { typeCode = it }, "ICAO: A320", Modifier.weight(1f))
-                Field("Serial number (MSN)", serial, { serial = it }, null, Modifier.weight(1f))
+    val changed = edited != a || newPhoto != null || (photoRemoved && a.photo.isNotEmpty())
+    Scaffold(
+        topBar = {
+            ScreenTopBar(
+                title = "Edit ${a.registration}",
+                navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.Filled.Close, contentDescription = "Cancel") } },
+                actions = {
+                    Button(
+                        onClick = {
+                            vm.saveAircraft(edited, newPhoto, removePhoto = newPhoto == null && photoRemoved)
+                            onClose()
+                        },
+                        enabled = builtOk && changed, modifier = Modifier.padding(end = 8.dp),
+                    ) { Text("Save") }
+                },
+            )
+        },
+        contentWindowInsets = WindowInsets(0),
+    ) { pad ->
+        Column(
+            // Above the keyboard, so the field being typed in scrolls into view.
+            Modifier.fillMaxSize().padding(pad).imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            PanelCard {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        PhotoThumbnail(a, newPhoto, photoRemoved, vm)
+                        Column {
+                            TextButton(onClick = { picker.launch("image/*") }) { Text(if (hasPhoto) "Replace the photo" else "Add a photo") }
+                            if (hasPhoto) TextButton(onClick = { newPhoto = null; photoRemoved = true; credit = "" }) { Text("Remove") }
+                        }
+                    }
+                    if (hasPhoto) Field("Photo credit", credit, { credit = it }, "Who took the photo", Modifier.fillMaxWidth())
+                }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = built, onValueChange = { built = it }, label = { Text("Built") }, singleLine = true,
-                    isError = !builtOk, modifier = Modifier.weight(1f),
-                    supportingText = { Text(if (!builtOk) "2007, 2007-11 or 2007-11-15" else Aircraft.parseBuilt(built)?.let(::age) ?: "2007-11") },
-                )
-                Field("Mode S", modeS, { modeS = it }, "Hex: A1B2C3", Modifier.weight(1f))
+            PanelCard {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Aircraft", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    AutoCompleteField(
+                        "Model", model,
+                        { t -> picked(t, planeOpts)?.let { (code, name) -> model = name; typeCode = code } ?: run { model = t } },
+                        planeOpts, Modifier.fillMaxWidth(), supportingText = "As named in full: Airbus A320-214",
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AutoCompleteField(
+                            "Type code", typeCode,
+                            { t -> picked(t, planeOpts)?.let { (code, name) -> typeCode = code; if (model.isBlank()) model = name } ?: run { typeCode = t } },
+                            planeOpts, Modifier.weight(1f), supportingText = "ICAO: A320",
+                        )
+                        Field("Serial number", serial, { serial = it }, "MSN", Modifier.weight(1f))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = built, onValueChange = { built = it }, label = { Text("Built") }, singleLine = true,
+                            isError = !builtOk, modifier = Modifier.weight(1f),
+                            supportingText = { Text(if (!builtOk) "2007, 2007-11 or 2007-11-15" else Aircraft.parseBuilt(built)?.let(::age) ?: "2007-11") },
+                        )
+                        Field("Mode S", modeS, { modeS = it }, "Hex: A1B2C3", Modifier.weight(1f))
+                    }
+                }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Field("Airline", airline, { airline = it }, null, Modifier.weight(2f))
-                Field("Code", airlineCode, { airlineCode = it }, null, Modifier.weight(1f))
+            PanelCard {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Who flies it", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AutoCompleteField(
+                            "Airline", airline,
+                            { t -> picked(t, airlineOpts)?.let { (code, name) -> airline = name; airlineCode = code } ?: run { airline = t } },
+                            airlineOpts, Modifier.weight(2f),
+                        )
+                        Field("Code", airlineCode, { airlineCode = it }, null, Modifier.weight(1f))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AutoCompleteField(
+                            "Operator", operator,
+                            { t -> picked(t, airlineOpts)?.let { (code, name) -> operator = name; operatorCode = code } ?: run { operator = t } },
+                            airlineOpts, Modifier.weight(2f), supportingText = "When not the airline",
+                        )
+                        Field("Code", operatorCode, { operatorCode = it }, null, Modifier.weight(1f))
+                    }
+                    AutoCompleteField("Country of registration", country, { country = it }, countryOpts, Modifier.fillMaxWidth())
+                }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Field("Operator", operator, { operator = it }, "When not the airline", Modifier.weight(2f))
-                Field("Code", operatorCode, { operatorCode = it }, null, Modifier.weight(1f))
-            }
-            Field("Country of registration", country, { country = it }, null, Modifier.fillMaxWidth())
-            Field("Photo credit", credit, { credit = it }, "Who took the photo", Modifier.fillMaxWidth())
-            Button(onClick = { onSave(edited) }, enabled = builtOk && edited != a, modifier = Modifier.fillMaxWidth()) { Text("Save") }
+            Text(
+                "A flight tracker's page for ${a.registration} lists all of these.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
         }
+    }
+}
+
+/** The photo the editor would save: one just picked, else the aircraft's (unless removed), else an empty frame. */
+@Composable
+private fun PhotoThumbnail(a: Aircraft, picked: ByteArray?, removed: Boolean, vm: ArcternViewModel) {
+    val image by produceState<ImageBitmap?>(null, a.photo, picked, removed) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                when {
+                    picked != null -> BitmapFactory.decodeByteArray(picked, 0, picked.size)?.asImageBitmap()
+                    a.photo.isNotEmpty() && !removed -> BitmapFactory.decodeFile(vm.photoFile(a.photo).path)?.asImageBitmap()
+                    else -> null
+                }
+            }.getOrNull()
+        }
+    }
+    val frame = Modifier.width(112.dp).height(70.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
+    Box(frame, contentAlignment = Alignment.Center) {
+        val shown = image
+        if (shown != null) Image(shown, contentDescription = "Photo of ${a.registration}", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        else Icon(Icons.Outlined.AddAPhoto, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -203,6 +435,19 @@ private fun Field(label: String, value: String, onChange: (String) -> Unit, hint
         value = value, onValueChange = onChange, label = { Text(label) }, singleLine = true, modifier = modifier,
         supportingText = hint?.let { { Text(it) } },
     )
+}
+
+/** When an aircraft was built ([Aircraft.built]), in words: "2007", "November 2007", or the day as dates are shown. */
+internal fun builtText(built: String): String {
+    val parts = built.split('-').mapNotNull { it.toIntOrNull() }
+    return runCatching {
+        when (parts.size) {
+            1 -> "${parts[0]}"
+            2 -> Month.of(parts[1]).getDisplayName(TextStyle.FULL, Locale.ENGLISH) + " ${parts[0]}"
+            3 -> Format.date(LocalDate.of(parts[0], parts[1], parts[2]).toEpochDay() * 86_400_000L)
+            else -> built
+        }
+    }.getOrDefault(built)
 }
 
 /** How old an aircraft built on [built] ("2007", "2007-11", "2007-11-15") is today: "19 years old". */

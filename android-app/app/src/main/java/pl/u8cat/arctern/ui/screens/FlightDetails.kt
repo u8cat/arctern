@@ -141,7 +141,8 @@ internal fun FlightDetailScreen(
     // The aircraft's page, from the aircraft tile.
     var aircraftPage by remember { mutableStateOf(false) }
     if (aircraftPage && flight.registration.isNotBlank()) {
-        AircraftScreen(flight.registration, onBack = { aircraftPage = false })
+        AircraftScreen(flight.registration, onBack = { aircraftPage = false },
+            onFlight = onOpenFlight?.let { open -> { f: Flight -> aircraftPage = false; open(f) } })
         return
     }
     if (showSource) DataSourceDialog(flight.dataSource, onDismiss = { showSource = false })
@@ -508,7 +509,20 @@ private fun TripArrow(icon: ImageVector, enabled: Boolean) {
 
 // ------------------------------------------------------------------------------------------------------------- tiles
 
-private class Tile(val icon: ImageVector, val label: String, val value: String, val sub: String, val copy: Boolean = false, val onClick: (() -> Unit)? = null)
+/**
+ * A detail tile: [icon] and [label] over [value] (in a fixed-width face when [copy], with a copy button, or [mono]),
+ * [leading] drawn before the value with its own spacing (a flag), and [sub] under it; [onClick] opens something.
+ */
+internal class Tile(
+    val icon: ImageVector,
+    val label: String,
+    val value: String,
+    val sub: String,
+    val copy: Boolean = false,
+    val onClick: (() -> Unit)? = null,
+    val mono: Boolean = false,
+    val leading: (@Composable () -> Unit)? = null,
+)
 
 /** Seat, aircraft, booking and price, two by two; a tile only where there is something to show. */
 @Composable
@@ -536,6 +550,12 @@ private fun Tiles(f: Flight, trip: List<Flight>, onAircraft: () -> Unit) {
             add(Tile(Icons.Outlined.Payments, "Price", Payments.price(f), sub))
         }
     }
+    TileRows(tiles)
+}
+
+/** [tiles] two by two, each row as tall as its taller tile. */
+@Composable
+internal fun TileRows(tiles: List<Tile>) {
     tiles.chunked(2).forEach { pair ->
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             pair.forEach { TileCard(it, Modifier.weight(1f).fillMaxHeight()) }
@@ -556,9 +576,10 @@ private fun TileCard(tile: Tile, modifier: Modifier) {
         }
         Spacer(Modifier.height(4.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
+            tile.leading?.invoke()
             Text(
                 tile.value, Modifier.weight(1f, fill = false),
-                style = if (tile.copy) TextStyle(fontFamily = FontFamily.Monospace, fontSize = 18.sp, fontWeight = FontWeight.Medium, letterSpacing = 1.sp)
+                style = if (tile.copy || tile.mono) TextStyle(fontFamily = FontFamily.Monospace, fontSize = 18.sp, fontWeight = FontWeight.Medium, letterSpacing = 1.sp)
                 else TextStyle(fontSize = if (tile.label == "Seat") 22.sp else 17.sp, fontWeight = if (tile.label == "Seat") FontWeight.Bold else FontWeight.Medium),
             )
             if (tile.copy) {

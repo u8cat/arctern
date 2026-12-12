@@ -85,7 +85,7 @@ import pl.u8cat.arctern.util.TimeStats
 import pl.u8cat.arctern.util.Units
 
 @Composable
-private fun RankingRow(rank: Int, name: String, value: String, highlight: Boolean = false, onClick: (() -> Unit)? = null) {
+private fun RankingRow(rank: Int, name: String, value: String, highlight: Boolean = false, onClick: (() -> Unit)? = null, flag: Boolean = false) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -101,6 +101,7 @@ private fun RankingRow(rank: Int, name: String, value: String, highlight: Boolea
             fontWeight = FontWeight.Bold,
             color = if (highlight) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (flag) CountryFlag(name, "", Modifier.padding(end = 8.dp), height = 13.dp)
         Text(
             name,
             modifier = Modifier.weight(1f),
@@ -124,6 +125,7 @@ private fun RankingPanel(
     byDistance: Boolean = false,
     max: Int = 6,
     onItemClick: ((Stats.Ranked) -> Unit)? = null,
+    flags: Boolean = false, // the items are countries: each with its flag
 ) {
     if (items.isEmpty()) return
     var showAll by remember { mutableStateOf(false) }
@@ -140,7 +142,7 @@ private fun RankingPanel(
             Spacer(Modifier.height(2.dp))
             visible.forEachIndexed { i, it ->
                 RankingRow(i + 1, it.label, if (byDistance) Format.distance(it.distanceKm) else "${it.count}", highlight = i == 0,
-                    onClick = onItemClick?.let { click -> { click(it) } })
+                    onClick = onItemClick?.let { click -> { click(it) } }, flag = flags)
             }
         }
     }
@@ -395,6 +397,7 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
 
     var detail by remember { mutableStateOf<Pair<String, List<Flight>>?>(null) }
     var flightDetail by remember { mutableStateOf<Flight?>(null) }
+    var aircraftPage by remember { mutableStateOf<String?>(null) } // a registration's aircraft page
     val rankingListState = rememberLazyListState()
     val scrollState = rememberScrollState()
     // The year picker slides away while scrolling down and comes back on a little scroll up, as the tab bar does.
@@ -422,8 +425,12 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
     }
 
     // System back gesture behaves like the in-app back arrow.
-    BackHandler(enabled = flightDetail != null || detail != null) {
-        if (flightDetail != null) flightDetail = null else detail = null
+    BackHandler(enabled = flightDetail != null || aircraftPage != null || detail != null) {
+        when {
+            flightDetail != null -> flightDetail = null
+            aircraftPage != null -> aircraftPage = null
+            else -> detail = null
+        }
     }
 
     flightDetail?.let { f ->
@@ -439,6 +446,11 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
                 flightDetail = null
             },
         )
+        return
+    }
+
+    aircraftPage?.let { registration ->
+        AircraftScreen(registration, onBack = { aircraftPage = null }, onFlight = { flightDetail = it })
         return
     }
 
@@ -612,8 +624,8 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
             RankingPanel("Routes", ranked(routes), byDistance, onItemClick = { r -> detail = "Route · ${r.label}" to Stats.flightsForRoute(flights, r.label) })
             RankingPanel("Airlines", ranked(airlines), byDistance, onItemClick = { r -> detail = "Airline · ${r.label}" to Stats.flightsForAirline(flights, r.label) })
             RankingPanel("Airports", ranked(airports), byDistance, onItemClick = { r -> detail = "Airport · ${r.label}" to Stats.flightsForAirport(flights, r.label) })
-            RankingPanel("Registrations (Tails)", ranked(registrations), byDistance, onItemClick = { r -> detail = "Tail · ${r.label}" to Stats.flightsForRegistration(flights, r.label) })
-            RankingPanel("Countries", ranked(countries), byDistance, onItemClick = { r -> detail = "Country · ${r.label}" to Stats.flightsForCountry(flights, r.label) })
+            RankingPanel("Registrations (Tails)", ranked(registrations), byDistance, onItemClick = { r -> aircraftPage = r.label })
+            RankingPanel("Countries", ranked(countries), byDistance, onItemClick = { r -> detail = "Country · ${r.label}" to Stats.flightsForCountry(flights, r.label) }, flags = true)
         }
     }
 }

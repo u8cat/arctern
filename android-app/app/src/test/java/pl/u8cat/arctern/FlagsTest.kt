@@ -39,5 +39,8 @@ class FlagsTest {
         assertNull(codes.of("Netherlands Antilles"))
         assertEquals("DE", codes.of("Germany", "FRA"))
         assertEquals("CD", codes.of("Congo (Kinshasa)"))
+        // A country typed by hand, as an aircraft's is.
+        assertEquals("DE", codes.of(" germany "))
+        assertNull(codes.of("Germ"))
     }
 }

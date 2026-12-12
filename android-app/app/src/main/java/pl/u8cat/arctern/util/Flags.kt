@@ -15,9 +15,14 @@ object Flags {
 
     /** Flag codes by country name, and by IATA code for airports whose country as named no longer exists. */
     class Codes(private val countries: Map<String, String>, private val airports: Map<String, String>) {
-        /** The flag code of an airport in [country]: by its [iata] code where that is listed, else by the country. */
+        private val byLowerCase by lazy { countries.mapKeys { it.key.lowercase(Locale.ROOT) } }
+
+        /**
+         * The flag code of an airport in [country]: by its [iata] code where that is listed, else by the country's name
+         * (in any letter case, as a name typed by hand may be).
+         */
         fun of(country: String, iata: String = ""): String? =
-            airports[iata.trim().uppercase(Locale.ROOT)] ?: countries[country.trim()]
+            airports[iata.trim().uppercase(Locale.ROOT)] ?: countries[country.trim()] ?: byLowerCase[country.trim().lowercase(Locale.ROOT)]
     }
 
     /** The table in [json] (the asset's format: {"countries": {name: code}, "airports": {IATA: code}}). */

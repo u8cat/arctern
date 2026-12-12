@@ -156,9 +156,13 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
     fun mergeMethod(from: Long, into: Long) { viewModelScope.launch { repo.mergeMethod(from, into) } }
     fun mergePayee(from: Long, into: Long) { viewModelScope.launch { repo.mergePayee(from, into) } }
 
-    /** Saves what the user typed about an aircraft. */
-    fun updateAircraft(a: Aircraft) {
-        viewModelScope.launch { repo.updateAircraft(a) }
+    /** Saves what the user typed about an aircraft, and its new photo ([photo]) or its removal ([removePhoto]). */
+    fun saveAircraft(a: Aircraft, photo: ByteArray? = null, removePhoto: Boolean = false) {
+        viewModelScope.launch {
+            repo.updateAircraft(a)
+            // After the details, so they don't put the old photo back.
+            if (photo != null || removePhoto) repo.setPhoto(a.id, photo, a.photoCredit)
+        }
     }
 
     /** An aircraft photo's file. */

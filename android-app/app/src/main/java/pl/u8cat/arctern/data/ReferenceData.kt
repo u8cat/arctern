@@ -63,6 +63,9 @@ class ReferenceData(
     /** Continent code (AF, AN, AS, EU, NA, OC, SA) by country name as in airports.json. */
     private val continents: Map<String, String> = emptyMap(),
 ) {
+    /** Every country's name as airports.json gives it (the names flags are found by), in order. */
+    val countries: List<String> by lazy { continents.keys.sorted() }
+
     /**
      * The continent of [airport]: its country's, except that Russia east of the Urals (60° E) is Asia and the
      * European side of Istanbul (west of 29° E) is Europe. Null when the country is unknown.

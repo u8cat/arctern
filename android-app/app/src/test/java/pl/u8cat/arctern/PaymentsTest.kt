@@ -14,6 +14,7 @@ import pl.u8cat.arctern.data.Payment
 import pl.u8cat.arctern.data.PaymentBook
 import pl.u8cat.arctern.data.PaymentMethod
 import pl.u8cat.arctern.ui.screens.age
+import pl.u8cat.arctern.ui.screens.builtText
 import pl.u8cat.arctern.util.Backup
 import pl.u8cat.arctern.util.Csv
 import pl.u8cat.arctern.util.ExchangeRates
@@ -256,6 +257,9 @@ class PaymentsTest {
         assertNull(Aircraft.parseBuilt("2007-13"))
         assertNull(Aircraft.parseBuilt("Nov 2007"))
         assertEquals("19 years old", age("2007-11", LocalDate.of(2026, 12, 11)))
+        assertEquals("November 2007", builtText("2007-11"))
+        assertEquals("2007", builtText("2007"))
+        assertEquals("2007-13", builtText("2007-13")) // not a date: as written
         assertEquals("18 years old", age("2007-11", LocalDate.of(2026, 10, 1)))
         assertNull(age("2030", LocalDate.of(2026, 12, 11)))
         assertEquals(" N123AB", " n123ab ".let { " " + Aircraft.key(it) })

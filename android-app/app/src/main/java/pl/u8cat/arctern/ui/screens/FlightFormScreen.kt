@@ -105,6 +105,7 @@ internal fun AutoCompleteField(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     isError: Boolean = false,
+    supportingText: String? = null,
 ) {
     var expanded by remember { mutableStateOf(false) }
     ExposedDropdownMenuBox(
@@ -122,6 +123,7 @@ internal fun AutoCompleteField(
             singleLine = true,
             enabled = enabled,
             isError = isError,
+            supportingText = supportingText?.let { { Text(it) } },
             modifier = Modifier
                 .fillMaxWidth()
                 .menuAnchor(MenuAnchorType.PrimaryEditable)
@@ -200,14 +202,14 @@ private fun airportSuggestions(ref: ReferenceData): List<String> =
             }
         }
 
-private fun airlineSuggestions(ref: ReferenceData): List<String> =
+internal fun airlineSuggestions(ref: ReferenceData): List<String> =
     ref.airlines.values
         .map { a -> a to a.iata.ifEmpty { a.icao } }
         .filter { (_, code) -> code.isNotEmpty() }
         .distinctBy { (_, code) -> code }
         .map { (a, code) -> "$code · ${a.name}" }
 
-private fun planeSuggestions(ref: ReferenceData): List<String> =
+internal fun planeSuggestions(ref: ReferenceData): List<String> =
     ref.planes.values
         .map { p -> p to p.icao.ifEmpty { p.iata } }
         .filter { (_, code) -> code.isNotEmpty() }

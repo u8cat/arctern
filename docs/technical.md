@@ -285,7 +285,7 @@ Flight 1 gets only "1st flight", but its values count as seen.
 
 `Stats.rank`: each flight's distinct non-empty keys get +1 and + `distance`; sorted by count and distance (descending), then label, or by distance when chosen. Keys: aircraft name, else type; route "DEP → ARR" (directional, needs both codes); airline label; both airports; registration, trimmed and upper-cased; both countries.
 
-Tapping a figure lists its flights, matched by the same keys as the figure (airport identity, trimmed upper-cased registrations), so the counts agree.
+Tapping a figure lists its flights, matched by the same keys as the figure (airport identity, trimmed upper-cased registrations), so the counts agree; a registration opens its [aircraft page](#aircraft-page) instead, which lists them too.
 
 ### Display conventions
 
@@ -399,7 +399,13 @@ for example `Ticket 412 EUR by "Mastercard" (credit card, +3%) to "Trip.com" (OT
 
 ### Aircraft page
 
-From the details' Aircraft tile, when the flight has a registration: the aircraft with that registration ([`aircraft`](#aircraft-table)): its photo (add, replace or remove; the credit shown as "© …"), its fields (Built: `2007`, `2007-11` or `2007-11-15`, with the age, a year alone counting from 1 July and a month from its 1st), Save, and the flights linked to it.
+From the details' Aircraft tile, when the flight has a registration, and from a registration in Stats → Registrations: the aircraft with that registration ([`aircraft`](#aircraft-table)), read-only, with a pencil in the top bar to edit it.
+
+- **Photo** across the page at 16:10, cropped, its credit on it as "© …"; without one, a band with "Add a photo", which saves the picked photo at once.
+- **Tiles**, two by two as in flight details, each only when known: Model (with the type code; the type code alone when there is no model), Age (from Built, with "Built November 2007", a year alone or the day as dates are shown), Airline (with its code), Operator (with its code), Registered in (the country with its [flag](#reference-data), when there is one), Serial number ("MSN") and Mode S ("ICAO address"), the last two in a fixed-width face. Without any of them, a "Nothing about <registration> yet" card with Add details, which opens the editor. Then, when flights that have left (not cancelled) were on it: Your flights (how many and how far) and Last flown (with the first, when more than one).
+- **Your flights on it**: every flight linked to it, newest first, as date, route and flight number; one opens that flight (from Stats over the page, from flight details in its place).
+
+The editor, full screen: a cross (or back) leaves without saving; Save, in the top bar, keeps everything at once. The photo (add, replace or remove, kept only with Save, then saved after the details) and its credit; Aircraft: model, type code, serial number (MSN), Built (`2007`, `2007-11` or `2007-11-15`, with the age, a year alone counting from 1 July and a month from its 1st) and Mode S; Who flies it: airline and code, operator ("When not the airline") and code, country of registration. Model and type code offer the aircraft types of the reference data as the flight form does ("A320 · Airbus A320"): one picked in Model fills the model and the type code, one picked in Type code the type code, and the model when it is empty. Airline and operator offer its airlines (one picked fills the name and its IATA code, else ICAO), the country the countries of airports.json, whose flags the page finds; anything else can be typed.
 
 ## Import merging and conflicts
 
