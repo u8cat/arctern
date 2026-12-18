@@ -202,4 +202,25 @@ class ReferenceDataTest {
         assertEquals("" to "", a.iata to a.city)
         assertEquals(setOf("ZZZZ"), airports.keys)
     }
+
+    @Test
+    fun registrationsGiveTheirCountry() {
+        val marks = ReferenceData(emptyMap(), emptyMap(), emptyMap(),
+            registrationPrefixes = ReferenceData.parseRegistrationPrefixes(asset("registration-prefixes.json")))
+        // All made up.
+        for ((reg, country) in listOf(
+            "D-ABCD" to "Germany", "DABCD" to "Germany", "N123AB" to "United States", "JA123X" to "Japan",
+            "C-FXYZ" to "Canada", "CC-AXY" to "Chile", "XA-ABC" to "Mexico", "HB-JXY" to "Switzerland", "9VAXY" to "Singapore",
+            "B-1234" to "China", "b-99xz" to "China", "B1234" to "China", "B-HXA" to "Hong Kong", "B-12345" to "Taiwan",
+            "B12345" to "Taiwan", "VP-BXY" to "Bermuda", "3A-MXY" to "Monaco", "T7-XYZ" to "San Marino",
+        )) assertEquals(reg, country, marks.registrationCountry(reg))
+        for (reg in listOf("VP-XYZ", "", "N", "QQ-ABC")) assertEquals(reg, null, marks.registrationCountry(reg))
+    }
+
+    @Test
+    fun registrationCountriesAreOffered() {
+        val marks = ReferenceData(emptyMap(), emptyMap(), emptyMap(), continents = mapOf("Germany" to "EU"),
+            registrationPrefixes = mapOf("D" to "Germany", "Z6" to "Kosovo", "T7" to "San Marino"))
+        assertEquals(listOf("Germany", "Kosovo", "San Marino"), marks.countries)
+    }
 }

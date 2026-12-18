@@ -162,6 +162,12 @@ internal object Legal {
             link = "https://creativecommons.org/licenses/by/4.0/",
         ),
         Notice(
+            "Aircraft registration prefixes", "CC BY-SA 4.0", null,
+            "The country of each aircraft registration prefix, adapted from Wikipedia's \"List of aircraft registration " +
+                "prefixes\" (Wikipedia contributors). That table is shared under the same license.",
+            link = "https://creativecommons.org/licenses/by-sa/4.0/",
+        ),
+        Notice(
             "Exchange rates", "CC BY-SA 4.0", null,
             "The monthly exchange rates the app comes with include rates from the European Central Bank (ECB), the " +
                 "National Bank of Kazakhstan and, for the Colombian peso, the Superintendencia Financiera de Colombia " +

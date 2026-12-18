@@ -62,9 +62,33 @@ class ReferenceData(
     val taxiTimes: TaxiTimes = TaxiTimes(),
     /** Continent code (AF, AN, AS, EU, NA, OC, SA) by country name as in airports.json. */
     private val continents: Map<String, String> = emptyMap(),
+    /** Country by aircraft nationality mark ("D", "B-H", "B-#####"), named as in airports.json. */
+    private val registrationPrefixes: Map<String, String> = emptyMap(),
 ) {
-    /** Every country's name as airports.json gives it (the names flags are found by), in order. */
-    val countries: List<String> by lazy { continents.keys.sorted() }
+    /**
+     * Every country's name as airports.json gives it, and those aircraft are registered in (Kosovo, San Marino): the
+     * names flags are found by, in order.
+     */
+    val countries: List<String> by lazy { (continents.keys + registrationPrefixes.values).distinct().sorted() }
+
+    /**
+     * The country an aircraft is registered in, by the nationality mark its [registration] starts with: the longest
+     * that fits, a mark with a dash ("B-H" Hong Kong, "B-#####" Taiwan, # a digit) as it is, one without followed by a
+     * dash ("D-ABCD" Germany). Typed without a dash ("DABCD", "N123AB"), the longest mark that leaves something after it
+     * (a pattern may take all of it). Null when no mark fits.
+     */
+    fun registrationCountry(registration: String): String? {
+        val reg = Aircraft.key(registration)
+        fun fits(mark: String) = reg.length >= mark.length &&
+            mark.indices.all { i -> if (mark[i] == '#') reg[i].isDigit() else reg[i] == mark[i] }
+        return registrationPrefixes.entries.filter { (mark, _) ->
+            when {
+                '-' !in reg -> mark.replace("-", "").let { m -> fits(m) && (reg.length > m.length || '#' in m) }
+                '-' in mark -> fits(mark)
+                else -> fits("$mark-")
+            }
+        }.maxByOrNull { it.key.length }?.value
+    }
 
     /**
      * The continent of [airport]: its country's, except that Russia east of the Urals (60° E) is Asia and the
@@ -236,12 +260,19 @@ class ReferenceData(
             val planes = parsePlanes(readAsset(context, "planes.json"))
             val taxi = TaxiTimes.parse(readAsset(context, "taxi-times.json"))
             val continents = parseContinents(readAsset(context, "continents.json"))
-            return ReferenceData(airports, airlines, planes, airportHistory, airlineHistory, taxi, continents)
+            val prefixes = parseRegistrationPrefixes(readAsset(context, "registration-prefixes.json"))
+            return ReferenceData(airports, airlines, planes, airportHistory, airlineHistory, taxi, continents, prefixes)
         }
 
         /** continents.json: {"countries": {"France": "EU", …}}. */
         internal fun parseContinents(json: String): Map<String, String> {
             val o = JSONObject(json).optJSONObject("countries") ?: return emptyMap()
+            return o.keys().asSequence().associateWith { o.getString(it) }
+        }
+
+        /** registration-prefixes.json: {"prefixes": {"D": "Germany", "B-H": "Hong Kong", …}}. */
+        internal fun parseRegistrationPrefixes(json: String): Map<String, String> {
+            val o = JSONObject(json).optJSONObject("prefixes") ?: return emptyMap()
             return o.keys().asSequence().associateWith { o.getString(it) }
         }
 

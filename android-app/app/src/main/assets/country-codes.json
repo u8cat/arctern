@@ -1,5 +1,5 @@
 {
- "_about": "ISO 3166 code of each country name used in airports.json, for its flag (flags/<code>.svg, from flag-icons, MIT License). Codes from OurAirports countries.csv (public domain) and flag-icons' country list, names matched by hand where they differ. \"airports\": airports whose country as named no longer exists (the Netherlands Antilles, dissolved in 2010), by IATA code.",
+ "_about": "ISO 3166 code of each country name used in airports.json or registration-prefixes.json, for its flag (flags/<code>.svg, from flag-icons, MIT License). Codes from OurAirports countries.csv (public domain) and flag-icons' country list, names matched by hand where they differ. \"airports\": airports whose country as named no longer exists (the Netherlands Antilles, dissolved in 2010), by IATA code.",
  "countries": {
   "Afghanistan": "AF",
   "Albania": "AL",
@@ -115,6 +115,7 @@
   "Kazakhstan": "KZ",
   "Kenya": "KE",
   "Kiribati": "KI",
+  "Kosovo": "XK",
   "Kuwait": "KW",
   "Kyrgyzstan": "KG",
   "Laos": "LA",
@@ -186,6 +187,7 @@
   "Saint Pierre and Miquelon": "PM",
   "Saint Vincent and the Grenadines": "VC",
   "Samoa": "WS",
+  "San Marino": "SM",
   "Sao Tome and Principe": "ST",
   "Saudi Arabia": "SA",
   "Senegal": "SN",

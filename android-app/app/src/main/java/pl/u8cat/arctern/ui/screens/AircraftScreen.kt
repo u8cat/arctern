@@ -237,7 +237,7 @@ private fun OnlinePhoto(registration: String, photo: Planespotters.Photo, image:
 
 /** JetPhotos' search for [registration]: where to find more photos of it. */
 internal fun jetPhotosUrl(registration: String): String =
-    "https://www.jetphotos.com/photo/keyword/" + URLEncoder.encode(Aircraft.key(registration), "UTF-8")
+    "https://www.jetphotos.com/registration/" + URLEncoder.encode(Aircraft.key(registration), "UTF-8")
 
 /** A link to more photos of the aircraft on JetPhotos, opened only when tapped. */
 @Composable
@@ -413,8 +413,16 @@ private fun AircraftEditScreen(a: Aircraft, vm: ArcternViewModel, onClose: () ->
                     filled.forEach { it.set(it.found) }
                     differing = values.filter { it.current.isNotBlank() && !it.current.trim().equals(it.found, ignoreCase = true) }
                     differingSource = result.source
+                    // A source without the country (Flightera never gives it): the registration's nationality mark
+                    // gives it, for an empty field only.
+                    val markCountry = if (f.country.isBlank() && country.isBlank()) ref?.registrationCountry(a.registration) else null
+                    markCountry?.let { country = it }
+                    val parts = listOfNotNull(
+                        filled.takeIf { it.isNotEmpty() }?.let { it.joinToString { v -> v.label.lowercase() } + " from ${result.source}" },
+                        markCountry?.let { "the country from the registration" },
+                    )
                     lookupNote = when {
-                        filled.isNotEmpty() -> "Filled in " + filled.joinToString { it.label.lowercase() } + " from ${result.source}. Check them, then save."
+                        parts.isNotEmpty() -> "Filled in " + parts.joinToString(", and ") + ". Check them, then save."
                         differing.isEmpty() -> "Nothing new from ${result.source}."
                         else -> null
                     }

@@ -2,6 +2,7 @@ package pl.u8cat.arctern
 
 import pl.u8cat.arctern.util.Flags
 import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -15,7 +16,7 @@ class FlagsTest {
     private val codes = Flags.parse(File(assets, "country-codes.json").readText())
 
     @Test
-    fun everyAirport_hasAFlag() {
+    fun everyAirportAndRegistrationCountry_hasAFlag() {
         val airports = JSONArray(File(assets, "airports.json").readText())
         val used = HashSet<String>()
         for (i in 0 until airports.length()) {
@@ -27,7 +28,13 @@ class FlagsTest {
             assertTrue("$iata in $country", code != null && File(assets, "flags/${code.lowercase(Locale.ROOT)}.svg").exists())
             used += code!!.lowercase(Locale.ROOT)
         }
-        // Only flags that some airport shows are bundled.
+        // Only flags that some airport or aircraft registration shows are bundled.
+        val marks = JSONObject(File(assets, "registration-prefixes.json").readText()).getJSONObject("prefixes")
+        for (mark in marks.keys()) {
+            val code = codes.of(marks.getString(mark))
+            assertTrue(mark, code != null && File(assets, "flags/${code.lowercase(Locale.ROOT)}.svg").exists())
+            used += code!!.lowercase(Locale.ROOT)
+        }
         val files = File(assets, "flags").list()!!.filter { it.endsWith(".svg") }.map { it.removeSuffix(".svg") }.toSet()
         assertEquals(files, used)
     }

@@ -76,7 +76,7 @@ class OnlineServicesTest {
 
     @Test
     fun `JetPhotos is searched by the registration`() {
-        assertEquals("https://www.jetphotos.com/photo/keyword/N123AB", jetPhotosUrl(" n123ab "))
+        assertEquals("https://www.jetphotos.com/registration/N123AB", jetPhotosUrl(" n123ab "))
     }
 
     private val stored = Flight(
