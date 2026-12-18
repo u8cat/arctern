@@ -245,8 +245,10 @@ internal fun TotalsTiles(flights: List<Flight>, taxi: TaxiTimes) {
         if (air.estimatedFlights > 0 || air.withoutTime > 0) {
             FinePrint(
                 listOfNotNull(
-                    if (air.estimatedFlights > 0) "Time in the air is estimated for ${air.estimatedFlights} flights." else null,
-                    if (air.withoutTime > 0) "${air.withoutTime} flights without times are left out." else null,
+                    if (air.estimatedFlights > 0) "Time in the air is estimated for ${air.estimatedFlights} flight${if (air.estimatedFlights == 1) "" else "s"}." else null,
+                    if (air.withoutTime > 0) {
+                        if (air.withoutTime == 1) "1 flight without times is left out." else "${air.withoutTime} flights without times are left out."
+                    } else null,
                 ).joinToString(" ")
             )
         }
