@@ -2,7 +2,7 @@
 
 How Arctern works inside: what it stores and where, how every statistic is worked out, what each data check looks for, the file formats it reads and writes, and what it sends over the network. It is written for whoever maintains the app; the README covers what the app does for its users.
 
-It describes version 0.1.4 (version code 104, database version 4). Source paths are relative to `android-app/app/src/main/java/pl/u8cat/arctern/` unless they start with `android-app/` or a top-level folder.
+It describes version 0.1.5 (version code 105, database version 4). Source paths are relative to `android-app/app/src/main/java/pl/u8cat/arctern/` unless they start with `android-app/` or a top-level folder.
 
 > **Keeping it current.** When a change alters anything described here (the database, a statistic's rule, a data check, a file format, what is sent online, a threshold), update the matching section in the same commit. This document is the specification: where the code disagrees with it, the code has a bug.
 
@@ -93,7 +93,7 @@ Private SharedPreferences, loaded at app start; each group also serialises to JS
 - `unit_prefs` (`util/Units.kt`): `distance` `KM`/`MI`/`NM` (×1, 1/1.609344, 1/1.852); `speed` `KMH`/`MPH`/`KN`; `time` `LOCAL`/`UTC` (display only; storage is UTC); `currency` (ISO code, `""` = none); `dates` `MONTH_DAY_YEAR`, `DAY_MONTH_YEAR`, `ISO`, `DAY_SLASH`, `MONTH_SLASH`, `DAY_DOT`; `clock` `H24`/`H12`; `numbers` `COMMA_POINT`, `POINT_COMMA`, `SPACE_COMMA`, `APOSTROPHE_POINT`. Defaults come from the locale: miles and mph for US, GB, LR, MM; `UTC` only when automatic time zone is off and the zone is UTC; the locale's currency unless `XXX`.
 - `appearance_prefs`: `theme` `SYSTEM` (default), `LIGHT`, `DARK`.
 - `card_prefs` (`util/CardSettings.kt`): `price`, `confirmation` (false): show them on cards; `codeshare` `TICKET` (default) or `OPERATING`.
-- `online_prefs` (`util/Online.kt`): `tiles`, `osm`, `rates` (false); `chosen`.
+- `online_prefs` (`util/Online.kt`): `tiles`, `osm`, `rates`, `photos`, `adsbdb`, `flightera` (false); `chosen`; `flighteraKey`, the user's Flightera API key, trimmed, removed when blank.
 - `map_prefs`: `view` `globe` (default) or `map`; `marker_color` `0xFF22D3EE`. (`tile` and `line_color`, from before 0.1.3, are no longer read.)
 - `exchange_rates`: `fetchedAt`, millis of the last download. `data-updates`: `connectionsPending`, `tracksInTheAir`, `osmdroidRemoved`.
 
@@ -401,6 +401,10 @@ for example `Ticket 412 EUR by "Mastercard" (credit card, +3%) to "Trip.com" (OT
 
 Opened from a flight's Aircraft tile or a registration in Stats → Registrations, by the registration as compared everywhere (trimmed, upper-cased). Its numbers count the flights flown on it (left, not cancelled); its list has every flight linked to it. Age: Built `2007`, `2007-11` or `2007-11-15`, a year alone counting from 1 July and a month from its 1st. The editor keeps changes only with Save, a new or removed photo saved after the details so they can't bring the old photo back; a type or airline picked from its list fills its code too (an airline's IATA code, else ICAO). The country's flag is found by its name in any letter case.
 
+Without a photo of the user's own, and with `photos` on, the page shows Planespotters' photo for the registration: whole, at its own aspect ratio, the photographer named on it, a tap opening its page by the link given. Answers and images are kept in memory only, for at most a day (100 answers, 6 images); a failed request isn't kept. A link to `https://www.jetphotos.com/photo/keyword/<registration>` is always there.
+
+With `adsbdb` or `flightera` on, the editor can look the registration up: values found fill the empty fields, and those that differ from the user's (ignoring case) are offered to take or leave; nothing is kept until Save. From adsbdb, the model is the manufacturer and type (`A320 214` becomes `Airbus A320-214`, the maker left out when the type starts with it), the registered owner stands for the airline and its country for the country. From Flightera, the first flight stands for when it was built. A found airline code becomes the app's own (IATA, else ICAO) as today's airline with that code has it, whose name fills in when the source gave none.
+
 ## Import merging and conflicts
 
 `importNow` (CSV imports and backup Add) enriches the parsed flights, sorts them into merged, conflicting and added ones (`FlightMerge.plan`; with Replace, all are added), applies the [connection rule](#where-the-rule-is-applied), saves them and reports.
@@ -513,7 +517,7 @@ A Replace import replaces every flight and deletes all tracks.
 - `paymentMethods` `[{id, name, type, defaultAdjustment, unit, pointValue, pointCurrency}]` (the last three for `Points`; a test build of 0.1.4 kept them apart, in a `points` list `[{id, name, unit, value, valueCurrency}]` that methods named by `points`, read into those methods), `payees` (the user's, not the built-in ones; one of type `Airline`, from that test build, is read as `[Ticket airline]`) `[{id, name, type}]` and `aircraft` `[{id, registration, model, typeCode, serialNumber, built, modeS, airline, airlineCode, operator, operatorCode, country, photoCredit, photoFile}]` (since 0.1.4; `photoFile` is the photo's entry, when it has one).
 - `tracks`: `[{flightId, name, file}]`, for flights in the backup: the original file, or a regenerated GPX 1.1 without altitudes or times. Entry names keep the base name, replace `:*?"<>|` and control characters with `_`, are cut to 100 characters and fall back to `track.gpx`.
 - `airlineIcons`: `[{airline, file}]`.
-- `settings` (since 0.1.2): groups `appearance`, `units`, `card` and `online` with the preference keys above, and `map` with `view` and `markerColor` (`#RRGGBB`). Missing or unknown values keep the current setting; an older backup's `style` and `lineColor` are ignored.
+- `settings` (since 0.1.2): groups `appearance`, `units`, `card` and `online` with the preference keys above (`online` without `chosen`, and with `flighteraKey` only when there is a key), and `map` with `view` and `markerColor` (`#RRGGBB`). Missing or unknown values keep the current setting, a blank key too; an older backup's `style` and `lineColor` are ignored.
 
 ### Opening and validation
 
@@ -577,15 +581,24 @@ A runway is the nearest runway way (≥ 2 nodes, a `ref`) within 1.5 km whose ce
 
 ## Online services
 
-All network use is optional and controlled by `util/Online.kt`: the switches `tiles`, `osm` and `rates`, all off by default; the welcome screen sets all three (the chosen ones on, the rest off).
+All network use is optional and controlled by `util/Online.kt`: the switches `tiles`, `osm`, `rates`, `photos`, `adsbdb` and `flightera`, all off by default; the welcome screen sets all of them (the chosen ones on, the rest off) but offers no `flightera`, which needs the user's key. `adsbdb` and `flightera` both look aircraft up, so turning one on turns the other off. `photos`, `adsbdb` and `flightera` name themselves `Arctern (+https://github.com/u8cat/arctern)`, the contact Planespotters asks for; each is asked only when the user opens or asks for something, and a server that answers 429 is asked once more after its `Retry-After` (1–5 s).
 
 | Service | When and what | Hosts |
 |---|---|---|
 | `tiles` | Map detail from zoom 5 on the globe and maps ([Maps and globe](#maps-and-globe)); off, MapLibre is told it has no network (`MapLibre.setConnected(false)`) and requests nothing. Requests reveal the area viewed; MapLibre's User-Agent. | `tiles.openfreemap.org` |
 | `osm` | [Attaching a track](#attaching-a-track): POST `data=` `[out:json][timeout:25];(way["aeroway"="runway"](around:3000,LAT,LON); node["aeroway"~"^(gate\|parking_position\|holding_position)$"](around:250,…); way["aeroway"~"^(parking_position\|taxiway\|taxilane\|apron\|runway)$"](around:250,…);…);out geom;` for each point. Only coordinates are sent (6 decimals). User-Agent `Arctern (Android flight logbook)`; timeouts 15 s connect, 30 s read. Only the resulting fields are kept. | `overpass-api.de/api/interpreter`, then `maps.vk.com/osm/tools/overpass/api/interpreter`, each tried twice 3 s apart; 429, 502–504 or a network error retries, other errors move on |
+| `photos` | An aircraft page without the user's photo: GET `/pub/photos/reg/<registration>`, then the first photo's larger thumbnail from the address given ([Aircraft page](#aircraft-page)). | `api.planespotters.net`, images from the host its answer names |
+| `adsbdb` | Looking an aircraft up: GET `/v0/aircraft/<registration>`. | `api.adsbdb.com` |
+| `flightera` | With the user's key as `X-Api-Key`: looking an aircraft up, GET `/dapi/v1/aircraft/info?reg=`; updating a flight, GET `/dapi/v1/flight/info?flnr=&date=` with its flight number and `flightDate` ([Flightera updates](#flightera-updates)). Each answer costs the user a credit. | `www.flightera.net` |
 | `rates` | Stats with a currency set and stale rates: GET `/v2/rates.csv?from=1999-01-01&group=month&base=USD&quotes=<48 codes>`, the same for everyone; User-Agent as for `osm`; timeouts 15 s and 60 s. Saved only if it parses; used when it reaches a later month than the rates the app comes with. | `api.frankfurter.dev` |
 
 Outside these switches: a **Replace all** restore applies the backup's `online` settings (on the welcome screen, without asking), the consent coming from the user's earlier backup; Android's Auto Backup (`allowBackup="true"`, no rules) may copy app data except `cacheDir` and `noBackupFilesDir` per device settings; links and Share act only when tapped. There is no other HTTP client than MapLibre's.
+
+### Flightera updates
+
+A flight's update asks for its flight number (spaces removed) on its `flightDate`, the local departure date Flightera files flights under, and takes the leg between the flight's airports; without one, nothing is changed. Takeoff and landing are Flightera's measured times, else its actual times when not marked as estimates (they are runway times, and an actual arrival isn't used for a diverted or returned flight); gate times are left out when their quality is `rough`. A terminal given as `Name(T2)` is `T2`; a gate that is really a terminal (`T2`, `Terminal …`, or the terminal itself) is dropped. A time waiting for its zone and a known aircraft type are left alone. When Flightera answers under another number than the user's, the flight was a codeshare: Flightera's number and airline become the operating ones. Cancellation and diversion are only reported, never set.
+
+Then, as for a [track](#attaching-a-track): empty values are filled in and saved as one edit-history step, with `Flightera` added to the data source; values that differ (times by more than 3 minutes, text by the [import rules](#import-merging-and-conflicts)) are proposed for review. Flightera's errors are told in words: no key, a key refused (401, 403), credits used up (402), busy (429), a date outside the plan (400 `date_out_of_range`; a free key covers 7 days back), no such flight (404 or an empty answer).
 
 ## Maps and globe
 

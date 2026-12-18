@@ -67,10 +67,13 @@ The first build downloads the map's world map (from Protomaps), label fonts (fro
 ## Privacy
 
 - **Local** — your logbook stays in a database on your device. No account, no cloud, no analytics or tracking.
-- **Works offline** — everything, the globe and map included, works without a network. Three online services are optional and off until you turn them on, on the welcome screen or in Settings → Online services:
+- **Works offline** — everything, the globe and map included, works without a network. Six online services are optional and off until you turn them on, on the welcome screen or in Settings → Online services:
   - map detail from OpenFreeMap (tiles.openfreemap.org), which sees the map area you view;
   - runway and gate lookups, which send the points where an attached track takes off, lands, stops, starts and ends (only those within 6 km of an airport) to an OpenStreetMap Overpass server (overpass-api.de, or maps.vk.com when it is busy);
-  - exchange rates: the app comes with monthly rates up to its release; this downloads the months since from Frankfurter (api.frankfurter.dev), the same for everyone, sending nothing about your flights.
+  - exchange rates: the app comes with monthly rates up to its release; this downloads the months since from Frankfurter (api.frankfurter.dev), the same for everyone, sending nothing about your flights;
+  - aircraft photos from Planespotters.net (api.planespotters.net), which is sent the registration of an aircraft whose page you open; the photos are shown, not saved;
+  - aircraft details from adsbdb.com, which is sent the registration you look up;
+  - flight and aircraft data from Flightera (flightera.net) with your own API key, which is sent with the flight number and date, or the registration, you look up. The key is kept on your device and in your backups.
 - **Your data** — export it any time as CSV, JSON or a full backup, and delete it from the app whenever you like.
 
 ## Data sources

@@ -135,6 +135,7 @@ internal fun FlightDetailScreen(
     onOpenFlight: ((Flight) -> Unit)? = null,
     onAttachTrack: (() -> Unit)? = null, // null: no track card (opened from a tab that can't change the flight)
     onRemoveTrack: (() -> Unit)? = null,
+    onUpdateOnline: (() -> Unit)? = null, // Flightera's update; null when that service is off or the tab can't change the flight
     issues: List<Connections.Issue> = emptyList(),
     trackPreview: TrackPreview? = null,
     milestones: List<String> = emptyList(),
@@ -172,6 +173,9 @@ internal fun FlightDetailScreen(
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "More") }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            if (onUpdateOnline != null) {
+                                DropdownMenuItem(text = { Text("Update from Flightera") }, onClick = { menu = false; onUpdateOnline() })
+                            }
                             if (flight.dataSource.isNotBlank()) {
                                 DropdownMenuItem(text = { Text("View data source") }, onClick = { menu = false; showSource = true })
                             }

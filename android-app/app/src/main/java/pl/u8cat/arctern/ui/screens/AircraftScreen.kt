@@ -33,6 +33,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Flight
 import androidx.compose.material.icons.outlined.AddAPhoto
@@ -42,13 +43,18 @@ import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Leaderboard
+import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Sensors
 import androidx.compose.material.icons.outlined.Tag
+import androidx.compose.material.icons.outlined.TravelExplore
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -69,6 +75,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -83,8 +90,12 @@ import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.ui.ArcternViewModel
 import pl.u8cat.arctern.ui.PanelCard
 import pl.u8cat.arctern.ui.ScreenTopBar
+import pl.u8cat.arctern.util.AircraftLookup
 import pl.u8cat.arctern.util.Format
+import pl.u8cat.arctern.util.Online
+import pl.u8cat.arctern.util.Planespotters
 import java.io.ByteArrayOutputStream
+import java.net.URLEncoder
 import java.time.LocalDate
 import java.time.Month
 import java.time.Period
@@ -148,6 +159,7 @@ internal fun AircraftScreen(registration: String, onBack: () -> Unit, onFlight: 
                 return@Column
             }
             PhotoHero(aircraft, vm, onPick = { picker.launch("image/*") })
+            JetPhotosLink(key)
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 val facts = factTiles(aircraft)
                 if (facts.isEmpty()) NoDetailsCard(key, onAdd = { editing = true })
@@ -159,11 +171,24 @@ internal fun AircraftScreen(registration: String, onBack: () -> Unit, onFlight: 
     }
 }
 
-/** The photo across the page, its credit on it; without one, a place to add it. */
+/**
+ * The photo across the page, its credit on it; without one, Planespotters' photo when that service is on, else a place
+ * to add one.
+ */
 @Composable
 private fun PhotoHero(a: Aircraft, vm: ArcternViewModel, onPick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     if (a.photo.isEmpty()) {
+        val online = Online.isOn(Online.Service.AIRCRAFT_PHOTOS)
+        val found by produceState<Pair<Planespotters.Photo, ImageBitmap>?>(null, a.registration, online) {
+            value = if (!online) null else withContext(Dispatchers.IO) {
+                Planespotters.photo(a.registration)?.let { p -> Planespotters.image(p)?.let { p to it.asImageBitmap() } }
+            }
+        }
+        found?.let { (photo, image) ->
+            OnlinePhoto(a.registration, photo, image)
+            return
+        }
         Box(Modifier.fillMaxWidth().height(180.dp).background(colors.surfaceVariant), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Icon(Icons.Outlined.AddAPhoto, contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(32.dp))
@@ -186,6 +211,47 @@ private fun PhotoHero(a: Aircraft, vm: ArcternViewModel, onPick: () -> Unit) {
                     .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 4.dp),
             )
         }
+    }
+}
+
+/**
+ * A photo from Planespotters.net, as its terms ask: whole, the photographer named on it, and a tap opening its page there.
+ */
+@Composable
+private fun OnlinePhoto(registration: String, photo: Planespotters.Photo, image: ImageBitmap) {
+    val uri = LocalUriHandler.current
+    val ratio = if (photo.width > 0 && photo.height > 0) photo.width.toFloat() / photo.height else 16f / 9f
+    Box(
+        Modifier.fillMaxWidth().aspectRatio(ratio).background(MaterialTheme.colorScheme.surfaceVariant)
+            .clickable(onClickLabel = "Open the photo on Planespotters.net") { uri.openUri(photo.link) },
+    ) {
+        Image(image, contentDescription = "Photo of $registration", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+        Text(
+            (if (photo.photographer.isNotEmpty()) "© ${photo.photographer} · " else "") + "Planespotters.net",
+            color = Color.White, fontSize = 12.sp,
+            modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp)
+                .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 4.dp),
+        )
+    }
+}
+
+/** JetPhotos' search for [registration]: where to find more photos of it. */
+internal fun jetPhotosUrl(registration: String): String =
+    "https://www.jetphotos.com/photo/keyword/" + URLEncoder.encode(Aircraft.key(registration), "UTF-8")
+
+/** A link to more photos of the aircraft on JetPhotos, opened only when tapped. */
+@Composable
+private fun JetPhotosLink(registration: String) {
+    val uri = LocalUriHandler.current
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().clickable(onClickLabel = "Open JetPhotos") { uri.openUri(jetPhotosUrl(registration)) }
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(Icons.Outlined.PhotoLibrary, contentDescription = null, tint = colors.primary, modifier = Modifier.size(20.dp))
+        Text("Find more photos of $registration on JetPhotos", color = colors.primary, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(16.dp))
     }
 }
 
@@ -315,6 +381,69 @@ private fun AircraftEditScreen(a: Aircraft, vm: ArcternViewModel, onClose: () ->
         operatorCode = operatorCode.trim().uppercase(), country = country.trim(), photoCredit = if (hasPhoto) credit.trim() else "",
     )
     val changed = edited != a || newPhoto != null || (photoRemoved && a.photo.isNotEmpty())
+
+    // Looking it up online (adsbdb or Flightera): empty fields are filled in; values that differ from the user's are
+    // offered in a dialog. Nothing is kept until Save.
+    val provider = Online.aircraftLookup
+    var lookingUp by remember(a.id) { mutableStateOf(false) }
+    var lookupNote by remember(a.id) { mutableStateOf<String?>(null) }
+    var differing by remember(a.id) { mutableStateOf<List<LookupValue>>(emptyList()) }
+    var differingSource by remember(a.id) { mutableStateOf("") }
+    fun lookUp() {
+        lookingUp = true
+        lookupNote = null
+        scope.launch {
+            val result = vm.lookUpAircraft(a.registration)
+            lookingUp = false
+            when (result) {
+                is AircraftLookup.Result.Failed -> lookupNote = result.message
+                is AircraftLookup.Result.Ok -> {
+                    val f = result.found
+                    val values = listOf(
+                        LookupValue("Model", model, f.model) { model = it },
+                        LookupValue("Type code", typeCode, f.typeCode) { typeCode = it },
+                        LookupValue("Serial number", serial, f.serialNumber) { serial = it },
+                        LookupValue("Built", built, f.built) { built = it },
+                        LookupValue("Mode S", modeS, f.modeS) { modeS = it },
+                        LookupValue("Airline", airline, f.airline) { airline = it },
+                        LookupValue("Airline code", airlineCode, f.airlineCode) { airlineCode = it },
+                        LookupValue("Country", country, f.country) { country = it },
+                    ).filter { it.found.isNotBlank() }
+                    val filled = values.filter { it.current.isBlank() }
+                    filled.forEach { it.set(it.found) }
+                    differing = values.filter { it.current.isNotBlank() && !it.current.trim().equals(it.found, ignoreCase = true) }
+                    differingSource = result.source
+                    lookupNote = when {
+                        filled.isNotEmpty() -> "Filled in " + filled.joinToString { it.label.lowercase() } + " from ${result.source}. Check them, then save."
+                        differing.isEmpty() -> "Nothing new from ${result.source}."
+                        else -> null
+                    }
+                }
+            }
+        }
+    }
+    if (differing.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { differing = emptyList() },
+            title = { Text("Different on $differingSource") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    differing.forEach { v ->
+                        Text("${v.label}: ${v.found}", style = MaterialTheme.typography.bodyMedium)
+                        Text("Yours: ${v.current}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    differing.forEach { it.set(it.found) }
+                    lookupNote = "Took " + differing.joinToString { it.label.lowercase() } + " from $differingSource. Check them, then save."
+                    differing = emptyList()
+                }) { Text("Use these") }
+            },
+            dismissButton = { TextButton(onClick = { differing = emptyList() }) { Text("Keep mine") } },
+        )
+    }
     Scaffold(
         topBar = {
             ScreenTopBar(
@@ -338,6 +467,19 @@ private fun AircraftEditScreen(a: Aircraft, vm: ArcternViewModel, onClose: () ->
             Modifier.fillMaxSize().padding(pad).imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (provider != null) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(onClick = ::lookUp, enabled = !lookingUp, modifier = Modifier.fillMaxWidth()) {
+                        if (lookingUp) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        else Icon(Icons.Outlined.TravelExplore, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Look up ${a.registration} on " + if (provider == Online.Service.FLIGHTERA) "Flightera" else "adsbdb.com")
+                    }
+                    lookupNote?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp))
+                    }
+                }
+            }
             PanelCard {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -428,6 +570,9 @@ private fun PhotoThumbnail(a: Aircraft, picked: ByteArray?, removed: Boolean, vm
         else Icon(Icons.Outlined.AddAPhoto, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
+
+/** A value a lookup found ([found]) next to the editor's ([current]), and how to put it in the editor. */
+private class LookupValue(val label: String, val current: String, val found: String, val set: (String) -> Unit)
 
 @Composable
 private fun Field(label: String, value: String, onChange: (String) -> Unit, hint: String?, modifier: Modifier = Modifier) {

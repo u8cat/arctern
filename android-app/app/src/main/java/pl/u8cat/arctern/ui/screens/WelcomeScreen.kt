@@ -163,7 +163,7 @@ fun WelcomeScreen(vm: ArcternViewModel = viewModel(), onDone: (StartWith, String
     }
 
     fun toggle(service: Online.Service, on: Boolean) {
-        services = if (on) services + service else services - service
+        services = if (on) services - Online.rivals(service) + service else services - service
     }
 
     fun restore(backup: PendingBackup) {
@@ -708,7 +708,8 @@ private fun OnlineContent(services: Set<Online.Service>, onToggle: (Online.Servi
         )
     }
     PanelCard(Modifier.padding(start = 16.dp, end = 16.dp, top = 18.dp), contentPadding = PaddingValues(0.dp)) {
-        Online.Service.entries.forEachIndexed { i, service ->
+        // A service that needs the user's own key is set up later, in Settings.
+        Online.Service.entries.filterNot { it.needsKey }.forEachIndexed { i, service ->
             if (i > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colors.outlineVariant)
             val on = service in services
             Row(

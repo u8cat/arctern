@@ -23,6 +23,7 @@ import pl.u8cat.arctern.data.PaymentMethod
 import pl.u8cat.arctern.data.TrackPreview
 import pl.u8cat.arctern.data.ReferenceData
 import pl.u8cat.arctern.ui.screens.MapPrefs
+import pl.u8cat.arctern.util.AircraftLookup
 import pl.u8cat.arctern.util.AirlineIcons
 import pl.u8cat.arctern.util.Backup
 import pl.u8cat.arctern.util.CardSettings
@@ -30,6 +31,7 @@ import pl.u8cat.arctern.util.Connections
 import pl.u8cat.arctern.util.Csv
 import pl.u8cat.arctern.util.FlightFields
 import pl.u8cat.arctern.util.FlightMerge
+import pl.u8cat.arctern.util.Flightera
 import pl.u8cat.arctern.util.ExchangeRates
 import pl.u8cat.arctern.util.Groups
 import pl.u8cat.arctern.util.Milestones
@@ -413,6 +415,75 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         val review = if (proposed != f) FlightMerge.Conflict(saved, Enricher.enrich(proposed, ref)) else null
         TrackResult(points.size, times + filledText, notes, review)
     }.await()
+
+    /**
+     * What updating a flight from Flightera did: the values it filled in (labels), notes on what it left out, and
+     * [review]: the saved flight against Flightera's values where they differ from the user's; or why it [failed].
+     */
+    data class OnlineUpdate(
+        val filled: List<String> = emptyList(),
+        val notes: List<String> = emptyList(),
+        val review: FlightMerge.Conflict? = null,
+        val failed: String? = null,
+    )
+
+    /**
+     * Asks Flightera for a flight by its number and date (the [Online.Service.FLIGHTERA] service, with the user's key).
+     * Empty values are filled in, as one step of the edit history, with Flightera added to the data source; values that
+     * differ from the user's come back as [OnlineUpdate.review] for the user to decide ([Flightera.found],
+     * [Flightera.merge]).
+     */
+    suspend fun updateFromFlightera(flightId: String): OnlineUpdate = viewModelScope.async {
+        val stored = repo.getAll().find { it.id == flightId } ?: return@async OnlineUpdate(failed = "This flight is no longer in the logbook.")
+        val number = stored.flightNumber.replace(" ", "")
+        if (number.isEmpty()) return@async OnlineUpdate(failed = "Add the flight number first: Flightera finds a flight by its number and date.")
+        val day = Format.date(stored.flightDate)
+        val none = "Flightera has no flight $number on $day."
+        val answer = withContext(Dispatchers.IO) {
+            Flightera.get("/flight/info", mapOf("flnr" to number, "date" to Flightera.date(stored.flightDate)), Online.flighteraKey, none)
+        }
+        val json = when (answer) {
+            is Flightera.Answer.Ok -> answer.json
+            is Flightera.Answer.Failed -> return@async OnlineUpdate(failed = answer.message)
+        }
+        val legs = runCatching { Flightera.parseLegs(json) }.getOrDefault(emptyList())
+        if (legs.isEmpty()) return@async OnlineUpdate(failed = none)
+        val leg = Flightera.pick(legs, stored) ?: return@async OnlineUpdate(
+            failed = "Flightera's $number on $day flew " + legs.joinToString(" and ") {
+                "${it.departureIata.ifEmpty { it.departureIcao }} → ${it.arrivalIata.ifEmpty { it.arrivalIcao }}"
+            } + ", not this flight's route.",
+        )
+        val found = Flightera.found(stored, leg)
+        val merge = Flightera.merge(stored, found.flight)
+        val changed = merge.saved != stored || merge.proposed != stored
+        fun sourced(f: Flight) =
+            if (!changed || f.dataSource.contains("Flightera", ignoreCase = true)) f
+            else f.copy(dataSource = listOf(f.dataSource.trim(), "Flightera").filter { it.isNotEmpty() }.joinToString("; "))
+        val ref = ensureRef()
+        val saved = Enricher.enrich(sourced(merge.saved), ref)
+        if (changed) EditHistory.record(repo, "Updated ${short(stored)} from Flightera", setOf(flightId)) { repo.update(saved) }
+        val filled = FlightFields.differing(stored, merge.saved).map { it.label }
+        val review = if (merge.proposed != merge.saved) FlightMerge.Conflict(saved, Enricher.enrich(sourced(merge.proposed), ref)) else null
+        OnlineUpdate(filled, found.notes, review)
+    }.await()
+
+    /**
+     * Looks an aircraft up by its registration where Settings → Online services says. The airline's code becomes the
+     * one the app keeps (IATA, else ICAO, as today's airlines have them), and its name fills in when the source gave none.
+     */
+    suspend fun lookUpAircraft(registration: String): AircraftLookup.Result {
+        val result = withContext(Dispatchers.IO) { AircraftLookup.lookUp(registration, Online.aircraftLookup, Online.flighteraKey) }
+        if (result !is AircraftLookup.Result.Ok || result.found.airlineCode.isEmpty()) return result
+        val ref = ensureRef()
+        val code = result.found.airlineCode
+        val today = java.time.LocalDate.now(java.time.ZoneOffset.UTC).toEpochDay() * 86_400_000L
+        val airline = ref.airlineOn(code, today) ?: ref.airline(code)
+        val found = result.found.copy(
+            airlineCode = airline?.iata?.ifEmpty { airline.icao } ?: code,
+            airline = result.found.airline.ifEmpty { airline?.name.orEmpty() },
+        )
+        return AircraftLookup.Result.Ok(found, result.source)
+    }
 
     /** Removes a flight's track; the distance goes back to the one between the airports. */
     fun removeTrack(flightId: String) {

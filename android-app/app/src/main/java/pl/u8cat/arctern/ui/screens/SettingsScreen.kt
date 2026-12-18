@@ -106,6 +106,13 @@ import java.io.BufferedInputStream
 import java.io.File
 import java.io.OutputStream
 import java.time.LocalDate
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 
 /** A CSV file waiting for the user to confirm the import and say whether its times are UTC. */
 private data class PendingImport(val text: String, val count: Int, val utc: Boolean)
@@ -527,6 +534,7 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                                     }
                                     Switch(checked = Online.isOn(service), onCheckedChange = null)
                                 }
+                                if (service.needsKey && Online.isOn(service)) FlighteraKeyField()
                             }
                             if (!Online.allOff) {
                                 OutlinedButton(
@@ -1008,4 +1016,29 @@ private fun ReportItem(title: String, detail: String) {
 @Composable
 private fun MoreLine(more: Int) {
     if (more > 0) Text("…and $more more", style = MaterialTheme.typography.bodySmall)
+}
+
+/** The user's Flightera API key, hidden unless shown, kept as it is typed (and in backups, with the settings). */
+@Composable
+private fun FlighteraKeyField() {
+    val context = LocalContext.current
+    var key by remember { mutableStateOf(Online.flighteraKey) }
+    var shown by remember { mutableStateOf(false) }
+    OutlinedTextField(
+        value = key,
+        onValueChange = { key = it; Online.setFlighteraKey(context, it) },
+        label = { Text("Your Flightera API key") },
+        singleLine = true,
+        visualTransformation = if (shown) VisualTransformation.None else PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+        trailingIcon = {
+            IconButton(onClick = { shown = !shown }) {
+                Icon(if (shown) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, contentDescription = if (shown) "Hide the key" else "Show the key")
+            }
+        },
+        supportingText = {
+            Text(if (key.isBlank()) "Get one at flightera.net/en/data. A free key covers the last 7 days." else "Saved in your backups with your settings.")
+        },
+        modifier = Modifier.fillMaxWidth(),
+    )
 }

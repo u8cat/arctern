@@ -111,6 +111,8 @@ import pl.u8cat.arctern.util.CardSettings
 import pl.u8cat.arctern.util.Connections
 import pl.u8cat.arctern.util.Groups
 import pl.u8cat.arctern.util.Format
+import androidx.compose.material3.CircularProgressIndicator
+import pl.u8cat.arctern.util.Online
 
 private val sortOptions = listOf(
     "date" to "Date",
@@ -324,12 +326,24 @@ fun FlightsScreen(
                 trackResult = result
             }
         }
-        // The track disagrees with values already in the flight: compare and choose, field by field.
+        // Flightera's update: asking, then what it filled in, and its values that differ, to choose field by field.
+        var updating by remember(flight.id) { mutableStateOf(false) }
+        var onlineResult by remember(flight.id) { mutableStateOf<ArcternViewModel.OnlineUpdate?>(null) }
+        fun updateOnline() {
+            updating = true
+            scope.launch {
+                val result = vm.updateFromFlightera(flight.id)
+                updating = false
+                trackReview = result.review // values that differ from the user's: decide them first
+                onlineResult = result
+            }
+        }
+        // The track or Flightera disagrees with values already in the flight: compare and choose, field by field.
         BackHandler(enabled = trackReview != null) { trackReview = null }
         trackReview?.let { review ->
             ConflictScreen(
                 conflict = review,
-                otherLabel = "From track",
+                otherLabel = if (onlineResult != null) "From Flightera" else "From track",
                 onSave = { keys ->
                     vm.resolveConflict(review, keys)
                     trackReview = null
@@ -388,6 +402,46 @@ fun FlightsScreen(
                 confirmButton = { TextButton(onClick = { trackResult = null }) { Text("OK") } },
             )
         }
+        if (updating) {
+            AlertDialog(
+                onDismissRequest = {},
+                text = {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp)
+                        Text("Asking Flightera…")
+                    }
+                },
+                confirmButton = {},
+            )
+        }
+        onlineResult?.let { r ->
+            AlertDialog(
+                onDismissRequest = { onlineResult = null },
+                title = {
+                    Text(when {
+                        r.failed != null -> "Couldn't update"
+                        r.filled.isEmpty() && r.review == null -> "Nothing new from Flightera"
+                        else -> "Updated from Flightera"
+                    })
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        r.failed?.let { Text(it) }
+                        if (r.filled.isNotEmpty()) Text("Filled in: " + r.filled.joinToString { it.lowercase() } + ".")
+                        if (r.review != null) {
+                            Text(
+                                "Values that differed from yours: " + r.review.fields.joinToString { it.label.lowercase() } + ".",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        r.notes.forEach {
+                            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { onlineResult = null }) { Text("OK") } },
+            )
+        }
         FlightDetailScreen(
             flight = flight,
             trip = trips.firstOrNull { trip -> trip.any { it.id == flight.id } } ?: listOf(flight),
@@ -399,6 +453,7 @@ fun FlightsScreen(
             trackPreview = trackPreview,
             onAttachTrack = { trackPicker.launch("*/*") },
             onRemoveTrack = { vm.removeTrack(flight.id) },
+            onUpdateOnline = if (Online.isOn(Online.Service.FLIGHTERA)) ::updateOnline else null,
             onOpenFlight = { detail = it },
             onBack = { detail = null },
             onEdit = {
