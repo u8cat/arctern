@@ -292,7 +292,8 @@ class PaymentsTest {
             val file = File.createTempFile("payments", ".zip", scratch)
             val photo = byteArrayOf(1, 2, 3, 4)
             val plane = Aircraft(5, "N123AB", model = "Airbus A320-214", typeCode = "A320", serialNumber = "1234", built = "2007-11",
-                modeS = "A1B2C3", airline = "Example Air", country = "United States", photo = "5-1.jpg", photoCredit = "A. Photographer")
+                modeS = "A1B2C3", airline = "Example Air", country = "United States", photo = "5-1.jpg", photoCredit = "A. Photographer",
+                seats = "C12 Y150")
             val bare = Aircraft(6, "N123AC")
             val f = flight.copy(registration = "N123AB", aircraftId = 5, payments = listOf(Payment(25_000.0, "", 3, payee = 4)))
             try {

@@ -12,7 +12,7 @@ import pl.u8cat.arctern.util.Tracks
 import java.io.File
 
 /**
- * Flights with their payments, the aircraft they link to, and their tracks: track positions in the database, the
+ * Flights with their payments, the aircraft they link to (with their seat maps), and their tracks: track positions in the database, the
  * original track files in [files], and each track's [TrackPreview] in [previews] (app data only, never exported; kept
  * in step with the tracks here). Aircraft photos are files in [photos]. [logbookReplaced] runs when every flight is
  * deleted or replaced.
@@ -23,6 +23,7 @@ class FlightRepository(
     private val tracks: TrackDao,
     private val paymentDao: PaymentDao,
     private val aircraftDao: AircraftDao,
+    private val seatMapDao: SeatMapDao,
     private val files: TrackFiles,
     private val previews: TrackFiles,
     private val photos: File,
@@ -173,18 +174,24 @@ class FlightRepository(
     }
 
     /**
-     * Replaces the whole logbook with a backup's: its flights, payment methods, payees and aircraft (all with their
-     * ids; the built-in payees stay). Tracks go; the backup's are restored after.
+     * Replaces the whole logbook with a backup's: its flights, payment methods, payees, aircraft and seat maps (all with
+     * their ids; the built-in payees stay). Tracks go; the backup's are restored after.
      */
-    suspend fun replaceLogbook(flights: List<Flight>, book: PaymentBook, aircraft: List<Aircraft>) {
+    suspend fun replaceLogbook(flights: List<Flight>, book: PaymentBook, aircraft: List<Aircraft>, seatMaps: List<SeatMap> = emptyList()) {
         db.withTransaction {
             dao.clear() // with every payment
             paymentDao.clearMethods()
             paymentDao.clearPayees()
             aircraftDao.clear()
+            seatMapDao.clear() // with their parts
             book.methods.forEach { paymentDao.insertMethod(it) }
             book.payees.filter { !it.builtIn }.forEach { paymentDao.insertPayee(it) }
-            aircraft.forEach { aircraftDao.insert(it.copy(photo = "")) } // photos come after, with [setPhoto]
+            // Each map of the type of an aircraft using it when it has none (backups from before types).
+            val maps = seatMaps.filter { it.id != 0L && it.problem() == null }
+                .map { m -> seatMapDao.save(m.copy(typeCode = m.typeCode.ifBlank { aircraft.firstOrNull { it.seatMapId == m.id && it.typeCode.isNotBlank() }?.typeCode.orEmpty() })) }
+                .toSet()
+            // Photos come after, with [setPhoto].
+            aircraft.forEach { aircraftDao.insert(it.copy(photo = "", seatMapId = it.seatMapId?.takeIf { id -> id in maps })) }
             dao.save(flights, insert = true)
         }
         tracks.clear()
@@ -224,32 +231,71 @@ class FlightRepository(
     }
 
     /**
-     * A backup's aircraft added to the user's: each fills in what the user's aircraft with its registration lacks (one
-     * made when there is none, linked to the flights with that registration when they are saved next). [photo] reads
-     * an aircraft's photo from the backup (null: none or unreadable), used only where the user's has none.
+     * A backup's aircraft and seat maps added to the user's: each aircraft fills in what the user's aircraft with its
+     * registration lacks (one made when there is none, linked to the flights with that registration when they are saved
+     * next), its seat map too (one of [seatMaps], by the backup's ids; aircraft sharing one there share one here). Every
+     * map of [seatMaps] is added, one the user has already (the same in all but its id) not again. [photo] reads an
+     * aircraft's photo from the backup (null: none or unreadable), used only where the user's has none.
      */
-    suspend fun addAircraft(list: List<Aircraft>, photo: suspend (Aircraft) -> ByteArray?) {
+    suspend fun addAircraft(list: List<Aircraft>, seatMaps: List<SeatMap> = emptyList(), photo: suspend (Aircraft) -> ByteArray?) {
         val mine = aircraftDao.getAll().associateBy { Aircraft.key(it.registration) }
+        val maps = seatMaps.filter { it.problem() == null }.associateBy { it.id }
+        val have = allSeatMaps().associateBy { it.normalized().copy(id = 0) }
+        val added = HashMap<Long, Long>()
+        suspend fun mapFor(map: SeatMap): Long = added.getOrPut(map.id) { have[map.normalized().copy(id = 0)]?.id ?: seatMapDao.save(map.copy(id = 0)) }
+        suspend fun mapFor(a: Aircraft): Long? {
+            val map = maps[a.seatMapId ?: return null] ?: return null
+            return mapFor(map)
+        }
         for (a in list) {
             val key = Aircraft.key(a.registration).ifEmpty { continue }
             val local = mine[key]
             fun pick(m: String, b: String) = m.ifBlank { b }
-            val merged = if (local == null) a.copy(id = 0, registration = key, photo = "", photoCredit = "")
+            val merged = if (local == null) a.copy(id = 0, registration = key, photo = "", photoCredit = "", seatMapId = mapFor(a))
             else local.copy(
                 model = pick(local.model, a.model), typeCode = pick(local.typeCode, a.typeCode),
                 serialNumber = pick(local.serialNumber, a.serialNumber), built = pick(local.built, a.built),
                 modeS = pick(local.modeS, a.modeS), airline = pick(local.airline, a.airline),
                 airlineCode = pick(local.airlineCode, a.airlineCode), operator = pick(local.operator, a.operator),
                 operatorCode = pick(local.operatorCode, a.operatorCode), country = pick(local.country, a.country),
+                seats = pick(local.seats, a.seats), seatMapId = local.seatMapId ?: mapFor(a),
             )
             val id = if (local == null) aircraftDao.insert(merged) else merged.id.also { aircraftDao.update(merged) }
             if ((local == null || local.photo.isEmpty()) && a.photo.isNotEmpty()) {
                 photo(a)?.let { setPhoto(id, it, a.photoCredit) }
             }
         }
+        // The maps no aircraft took, and those of aircraft that kept their own.
+        maps.values.forEach { mapFor(it) }
         // Linked now, not at the next save: the flights with those registrations are saved as they are.
         dao.save(dao.getAll().map { it.toFlight() }.filter { f -> Aircraft.key(f.registration).let { it.isNotEmpty() && f.aircraftId == null } }, insert = false)
     }
+
+    // Seat maps.
+
+    val seatMaps: Flow<List<SeatMap>> = seatMapDao.observeAll().map { list -> list.map { it.toSeatMap() } }
+
+    suspend fun allSeatMaps(): List<SeatMap> = seatMapDao.getAll().map { it.toSeatMap() }
+
+    /**
+     * Saves [map] (a new one with id 0), for the aircraft [aircraftId] to use when given, and every aircraft using it
+     * gets its seats ([SeatMap.seatsText]). Gives its id.
+     */
+    suspend fun saveSeatMap(map: SeatMap, aircraftId: Long?): Long = db.withTransaction {
+        val id = seatMapDao.save(map)
+        if (aircraftId != null) seatMapDao.link(listOf(aircraftId), id)
+        seatMapDao.setSeats(id, map.seatsText)
+        id
+    }
+
+    /** Has [aircraft] use the map [mapId] (null: none, their seats kept); a map stays when no aircraft uses it. */
+    suspend fun useSeatMap(aircraft: List<Long>, mapId: Long?) = db.withTransaction {
+        seatMapDao.link(aircraft, mapId)
+        if (mapId != null) seatMapDao.get(mapId)?.let { seatMapDao.setSeats(mapId, it.toSeatMap().seatsText) }
+    }
+
+    /** Deletes the map [id]; the aircraft using it have none then, their seats kept. */
+    suspend fun deleteSeatMap(id: Long) = seatMapDao.delete(id)
 
     private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) { block() }
 
@@ -261,7 +307,8 @@ class FlightRepository(
             instance ?: synchronized(this) {
                 instance ?: AppDatabase.get(context).let {
                     FlightRepository(
-                        it, it.flightDao(), it.trackDao(), it.paymentDao(), it.aircraftDao(), TrackFiles(File(context.filesDir, "tracks")),
+                        it, it.flightDao(), it.trackDao(), it.paymentDao(), it.aircraftDao(), it.seatMapDao(),
+                        TrackFiles(File(context.filesDir, "tracks")),
                         // Worked out from the tracks, so out of the device's own backups too.
                         TrackFiles(File(context.noBackupFilesDir, "track-previews")),
                         File(context.filesDir, "aircraft-photos"),

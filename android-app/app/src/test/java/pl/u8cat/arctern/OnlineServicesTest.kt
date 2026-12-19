@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import pl.u8cat.arctern.data.Aircraft
 import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.ui.screens.jetPhotosUrl
 import pl.u8cat.arctern.util.AircraftLookup
@@ -57,9 +58,22 @@ class OnlineServicesTest {
             "is_cargo":false}"""
         assertEquals(
             AircraftLookup.Found(model = "Airbus A320-214", typeCode = "A320", serialNumber = "1234", built = "2007-11-15",
-                modeS = "A1B2C3", airlineCode = "EX"),
+                modeS = "A1B2C3", airlineCode = "EX", seats = "Y180"),
             AircraftLookup.parseFlightera(json),
         )
+    }
+
+    @Test
+    fun `seats are kept by cabin, front to back`() {
+        assertEquals("F8 C78 W52 Y371", Aircraft.parseSeats("y371, c 78 / W52 F8"))
+        assertEquals("C30 Y150", Aircraft.parseSeats("J30 Y150 W0"))
+        assertEquals("", Aircraft.parseSeats("  "))
+        assertNull(Aircraft.parseSeats("C30 C20"))
+        assertNull(Aircraft.parseSeats("X12"))
+        assertNull(Aircraft.parseSeats("30 business"))
+        assertEquals(mapOf('C' to 30, 'Y' to 150), Aircraft.seatCounts("C30 Y150"))
+        val json = """{"reg":"N123AB","model":"A320","seat_config":{"Y":150,"C":30,"W":0}}"""
+        assertEquals("C30 Y150", AircraftLookup.parseFlightera(json)!!.seats)
     }
 
     @Test

@@ -66,11 +66,12 @@ interface FlightDao {
     @Insert
     suspend fun insertAircraft(aircraft: Aircraft): Long
 
-    /** Aircraft no flight links to and with nothing but their registration. */
+    /** Aircraft no flight links to and with nothing but their registration (no seat map either). */
     @Query(
         "DELETE FROM aircraft WHERE id NOT IN (SELECT aircraftId FROM flights WHERE aircraftId IS NOT NULL) AND " +
             "model = '' AND typeCode = '' AND serialNumber = '' AND built = '' AND modeS = '' AND airline = '' AND " +
-            "airlineCode = '' AND operator = '' AND operatorCode = '' AND country = '' AND photo = '' AND photoCredit = ''"
+            "airlineCode = '' AND operator = '' AND operatorCode = '' AND country = '' AND photo = '' AND photoCredit = '' AND " +
+            "seats = '' AND seatMapId IS NULL"
     )
     suspend fun deleteBareUnusedAircraft()
 

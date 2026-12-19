@@ -6,6 +6,7 @@ import pl.u8cat.arctern.data.Payee
 import pl.u8cat.arctern.data.Payment
 import pl.u8cat.arctern.data.PaymentBook
 import pl.u8cat.arctern.data.PaymentMethod
+import pl.u8cat.arctern.data.SeatMap
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -28,7 +29,7 @@ import java.util.zip.ZipOutputStream
  * - `airline-icons/…`: the icons the user chose for airlines, as PNG (listed in the manifest's `airlineIcons`; older
  *   versions of the app ignore them);
  * - `aircraft-photos/…`: the aircraft's photos (since 0.1.4, with the manifest's `aircraft`, `paymentMethods`, `payees`
- *   and `points`, which the flights' payments refer to by id).
+ *   and `points`, which the flights' payments refer to by id; since 0.1.5 with `seatMaps`, which aircraft refer to).
  *
  * An airline icon pack is the same kind of ZIP holding only icons: its manifest's format is [ICON_PACK_FORMAT], with
  * `airlineIcons` and no flights. Several keys of one airline (its ICAO and IATA codes) may share one file.
@@ -83,6 +84,7 @@ object Backup {
         settings: JSONObject? = null,
         book: PaymentBook = PaymentBook(),
         aircraft: List<AircraftEntry> = emptyList(),
+        seatMaps: List<SeatMap> = emptyList(),
     ) {
         val ids = flights.map { it.id }.toSet()
         val kept = tracks.filter { it.flightId in ids }
@@ -103,6 +105,7 @@ object Backup {
             .put("paymentMethods", JSONArray().apply { book.methods.forEach { put(methodToJson(it)) } })
             .put("payees", JSONArray().apply { book.payees.filter { !it.builtIn }.forEach { put(JSONObject().put("id", it.id).put("name", it.name).put("type", it.type)) } })
             .put("aircraft", JSONArray().apply { aircraft.forEachIndexed { i, a -> put(aircraftToJson(a.aircraft, photoPaths[i])) } })
+            .put("seatMaps", JSONArray().apply { seatMaps.forEach { put(SeatMaps.toJson(it).put("id", it.id)) } })
         if (settings != null) manifest.put("settings", settings)
         ZipOutputStream(out.buffered()).use { zip ->
             fun entry(name: String, text: String) {
@@ -148,6 +151,8 @@ object Backup {
         /** The aircraft (backups from 0.1.4 on); [photo] reads one's photo. */
         val aircraft: List<Aircraft> = emptyList(),
         private val photos: Map<Long, ZipEntry> = emptyMap(),
+        /** The seat maps the aircraft use, with the backup's ids (backups from 0.1.5 on). */
+        val seatMaps: List<SeatMap> = emptyList(),
     ) : Closeable {
         /** An aircraft's photo from the backup, or null (none, or too large to be one). */
         fun photo(a: Aircraft): ByteArray? = photos[a.id]?.let { runCatching { readBytes(zip, it, MAX_PHOTO_BYTES) }.getOrNull() }
@@ -219,7 +224,8 @@ object Backup {
             val photos = aircraftJson.mapIndexedNotNull { i, o ->
                 zip.getEntry(o.optString("photoFile"))?.takeIf { !it.isDirectory }?.let { aircraft[i].id to it }
             }.toMap()
-            return Archive(zip, paid, tracks, connectionsKnown, icons, iconsOnly, settings, book, aircraft, photos)
+            val seatMaps = list("seatMaps").mapNotNull { o -> o.optLong("id").takeIf { it > 0 }?.let { SeatMaps.fromJson(o, it) } }
+            return Archive(zip, paid, tracks, connectionsKnown, icons, iconsOnly, settings, book, aircraft, photos, seatMaps)
         } catch (e: Exception) {
             zip.close()
             throw e as? Invalid ?: Invalid("This backup is damaged: ${e.message}")
@@ -459,13 +465,17 @@ object Backup {
         .put("id", a.id).put("registration", a.registration).put("model", a.model).put("typeCode", a.typeCode)
         .put("serialNumber", a.serialNumber).put("built", a.built).put("modeS", a.modeS).put("airline", a.airline)
         .put("airlineCode", a.airlineCode).put("operator", a.operator).put("operatorCode", a.operatorCode)
-        .put("country", a.country).put("photoCredit", a.photoCredit).apply { if (photoFile.isNotEmpty()) put("photoFile", photoFile) }
+        .put("country", a.country).put("seats", a.seats).put("photoCredit", a.photoCredit)
+        .apply { if (photoFile.isNotEmpty()) put("photoFile", photoFile) }
+        .apply { a.seatMapId?.let { put("seatMapId", it) } }
 
     private fun aircraftFromJson(o: JSONObject) = Aircraft(
         id = o.getLong("id"), registration = Aircraft.key(o.optString("registration")), model = o.optString("model"),
         typeCode = o.optString("typeCode"), serialNumber = o.optString("serialNumber"), built = o.optString("built"),
         modeS = o.optString("modeS"), airline = o.optString("airline"), airlineCode = o.optString("airlineCode"),
         operator = o.optString("operator"), operatorCode = o.optString("operatorCode"), country = o.optString("country"),
+        seats = Aircraft.parseSeats(o.optString("seats")).orEmpty(),
+        seatMapId = if (o.has("seatMapId") && !o.isNull("seatMapId")) o.optLong("seatMapId").takeIf { it > 0 } else null,
         // Here the photo's path in the backup (empty: none); restored, it becomes a file of the user's.
         photo = o.optString("photoFile"), photoCredit = o.optString("photoCredit"),
     )

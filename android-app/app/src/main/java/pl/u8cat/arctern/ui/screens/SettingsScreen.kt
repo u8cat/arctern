@@ -9,6 +9,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.AirplaneTicket
 import androidx.compose.material.icons.outlined.Payments
+import androidx.compose.material.icons.outlined.AirlineSeatReclineNormal
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Palette
@@ -66,6 +67,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import pl.u8cat.arctern.data.SeatMap
 import pl.u8cat.arctern.ui.Appearance
 import pl.u8cat.arctern.ui.ThemeMode
 import pl.u8cat.arctern.util.CardSettings
@@ -163,6 +165,7 @@ private enum class SettingsPage(val title: String, val icon: ImageVector) {
     UNITS("Format & Units", Icons.Outlined.Straighten),
     CARD("Flight card", Icons.Outlined.AirplaneTicket),
     PAYMENTS("Payments", Icons.Outlined.Payments),
+    SEAT_MAPS("Seat maps", Icons.Outlined.AirlineSeatReclineNormal),
     ONLINE("Online services", Icons.Outlined.Cloud),
     BACKUP("Backup & Restore", Icons.Outlined.Backup),
     ABOUT("About", Icons.Outlined.Info),
@@ -199,6 +202,9 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
     val scope = rememberCoroutineScope()
     val flights by vm.flights.collectAsStateWithLifecycle()
     val paymentBook by vm.paymentBook.collectAsStateWithLifecycle()
+    val seatMaps by vm.seatMaps.collectAsStateWithLifecycle()
+    val aircraft by vm.aircraft.collectAsStateWithLifecycle()
+    val ref by vm.refData.collectAsStateWithLifecycle()
     val conflicts by vm.importConflicts.collectAsStateWithLifecycle()
     val restoreProgress by vm.restoreProgress.collectAsStateWithLifecycle()
     var resolvingConflict by rememberSaveable { mutableStateOf(false) }
@@ -325,6 +331,15 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
         return
     }
 
+    // A seat map opened from its page (by id), or a new one being made there (its airline, name and type), back to the list.
+    var seatMapOpen by rememberSaveable { mutableStateOf<Long?>(null) }
+    var seatMapNew by rememberSaveable { mutableStateOf<List<String>?>(null) }
+    if (seatMapOpen != null || seatMapNew != null) {
+        val new = seatMapNew?.let { (airline, name, type) -> SeatMap(airline = airline, name = name, typeCode = type) }
+        SeatMapPage(seatMapOpen, new, onBack = { seatMapOpen = null; seatMapNew = null }, vm = vm)
+        return
+    }
+
     // Settings in groups: the top level is one line per group, each opening a page of its own.
     BackHandler(enabled = page != null) { page = null }
     val shown = page
@@ -380,6 +395,10 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                                         paymentBook.methods.size.takeIf { it > 0 }?.let { "$it method${if (it == 1) "" else "s"}" },
                                         paymentBook.payees.count { !it.builtIn }.takeIf { it > 0 }?.let { "$it payee${if (it == 1) "" else "s"}" },
                                     ).joinToString(" · ")
+                                    SettingsPage.SEAT_MAPS -> {
+                                        val n = seatMaps.size
+                                        if (n == 0) "None" else "$n map${if (n == 1) "" else "s"}"
+                                    }
                                     SettingsPage.ONLINE -> if (Online.allOff) "Off" else "${Online.Service.entries.count(Online::isOn)} on"
                                     SettingsPage.BACKUP -> "${flights.size} flight${if (flights.size == 1) "" else "s"}"
                                     SettingsPage.ABOUT -> "v$versionName"
@@ -503,6 +522,13 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                     }
                     PaymentSettings(vm, paymentBook, remember(used) { currencySuggestions(used) })
                 }
+
+                SettingsPage.SEAT_MAPS -> SeatMapList(
+                    seatMaps, aircraft, flights, ref, onOpen = { seatMapOpen = it.id },
+                    onAdd = { seatMapNew = listOf(it.airline, it.name, it.typeCode) },
+                    // A file's map, new or in place of one of the user's, then open.
+                    onImport = { m -> vm.saveSeatMap(null, m) { seatMapOpen = it } },
+                )
 
                 SettingsPage.ONLINE -> {
                     PanelCard {

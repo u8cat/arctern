@@ -37,6 +37,7 @@ import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Flight
 import androidx.compose.material.icons.outlined.AddAPhoto
+import androidx.compose.material.icons.outlined.AirlineSeatReclineNormal
 import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.Business
 import androidx.compose.material.icons.outlined.CalendarMonth
@@ -55,6 +56,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -87,6 +89,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import pl.u8cat.arctern.data.Aircraft
 import pl.u8cat.arctern.data.Flight
+import pl.u8cat.arctern.data.SeatMap
 import pl.u8cat.arctern.ui.ArcternViewModel
 import pl.u8cat.arctern.ui.PanelCard
 import pl.u8cat.arctern.ui.ScreenTopBar
@@ -94,6 +97,8 @@ import pl.u8cat.arctern.util.AircraftLookup
 import pl.u8cat.arctern.util.Format
 import pl.u8cat.arctern.util.Online
 import pl.u8cat.arctern.util.Planespotters
+import pl.u8cat.arctern.util.SeatMaps
+import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.net.URLEncoder
 import java.time.LocalDate
@@ -109,23 +114,80 @@ import kotlin.math.roundToInt
 /** Longest side of a saved aircraft photo, in pixels. */
 private const val PHOTO_MAX_PX = 2048
 
+/** Which of the seat map's screens the aircraft page shows instead of itself. */
+private enum class SeatScreen { NONE, VIEW, START, EDIT }
+
 /**
  * An aircraft, by the [registration] a flight was flown under: its photo across the top (with its credit), what the
  * user looked up about it as tiles (model, age, airline, operator, the country with its flag, serial number, Mode S),
- * the flights flown on it in numbers, and every flight on it, newest first ([onFlight] opens one). The pencil opens
- * the details' editor, [AircraftEditScreen].
+ * the flights flown on it in numbers, its seat map, and every flight on it, newest first ([onFlight] opens one). The
+ * pencil opens the details' editor, [AircraftEditScreen]; the seat map has its own screens ([SeatMapViewScreen],
+ * [SeatMapStartScreen], [SeatMapEditor]).
  */
 @Composable
-internal fun AircraftScreen(registration: String, onBack: () -> Unit, onFlight: ((Flight) -> Unit)? = null, vm: ArcternViewModel = viewModel()) {
+internal fun AircraftScreen(
+    registration: String,
+    onBack: () -> Unit,
+    onFlight: ((Flight) -> Unit)? = null,
+    vm: ArcternViewModel = viewModel(),
+) {
     var editing by rememberSaveable { mutableStateOf(false) }
+    var seatScreen by rememberSaveable { mutableStateOf(SeatScreen.NONE) }
+    // A new map being made (from a usual cabin, a file or empty), as JSON so it outlives a configuration change.
+    var draft by rememberSaveable { mutableStateOf<String?>(null) }
+    // The map just saved, shown until the database's copy arrives.
+    var saved by remember { mutableStateOf<SeatMap?>(null) }
     val all by vm.aircraft.collectAsStateWithLifecycle()
     val flights by vm.flights.collectAsStateWithLifecycle()
     val flown by vm.pastFlights.collectAsStateWithLifecycle()
+    val maps by vm.seatMaps.collectAsStateWithLifecycle()
+    val ref by vm.refData.collectAsStateWithLifecycle()
     val key = Aircraft.key(registration)
     val aircraft = all.firstOrNull { it.registration == key }
     if (editing && aircraft != null) {
         AircraftEditScreen(aircraft, vm, onClose = { editing = false })
         return
+    }
+    val seatMap = aircraft?.seatMapId?.let { id -> maps.firstOrNull { it.id == id } } ?: saved?.takeIf { aircraft?.seatMapId == null || it.id == aircraft.seatMapId }
+    if (aircraft != null && seatScreen != SeatScreen.NONE) {
+        val mine = mySeats(flights, aircraft.id)
+        // Its flights' type when its details have none, for the usual cabins and the drawing's width.
+        val typed = aircraft.copy(typeCode = SeatMaps.typeCode(aircraft, flights, ref))
+        when (seatScreen) {
+            SeatScreen.VIEW -> if (seatMap != null) {
+                SeatMapViewScreen(
+                    typed, seatMap, SeatMaps.title(seatMap, aircraft, flights, ref), mine, all, maps, ref,
+                    onBack = { seatScreen = SeatScreen.NONE },
+                    onEdit = { draft = null; seatScreen = SeatScreen.EDIT },
+                    onUse = { ids -> if (seatMap.id != 0L) vm.useSeatMap(ids, seatMap.id) },
+                    onRemove = { vm.removeSeatMap(aircraft.id); saved = null; seatScreen = SeatScreen.NONE },
+                    onRename = { air, name, type -> seatMap.copy(airline = air, name = name, typeCode = type).let { m -> vm.saveSeatMap(aircraft.id, m); saved = m } },
+                    onFlight = onFlight,
+                )
+                return
+            }
+            SeatScreen.START -> {
+                SeatMapStartScreen(
+                    typed, all, maps, SeatMaps.defaultAirline(aircraft, flights),
+                    onBack = { seatScreen = SeatScreen.NONE },
+                    onDraft = { m -> draft = SeatMaps.toJson(m).toString(); seatScreen = SeatScreen.EDIT },
+                    onUse = { id -> vm.useSeatMap(listOf(aircraft.id), id); saved = maps.firstOrNull { it.id == id }; seatScreen = SeatScreen.VIEW },
+                )
+                return
+            }
+            SeatScreen.EDIT -> {
+                val start = draft?.let { runCatching { SeatMaps.fromJson(JSONObject(it), seatMap?.id ?: 0) }.getOrNull() } ?: seatMap
+                if (start != null) {
+                    SeatMapEditor(
+                        typed, start, mine,
+                        onSave = { m -> vm.saveSeatMap(aircraft.id, m); saved = m; draft = null; seatScreen = SeatScreen.VIEW },
+                        onClose = { draft = null; seatScreen = if (seatMap != null) SeatScreen.VIEW else SeatScreen.START },
+                    )
+                    return
+                }
+            }
+            SeatScreen.NONE -> {}
+        }
     }
     BackHandler(onBack = onBack)
     val context = LocalContext.current
@@ -165,6 +227,10 @@ internal fun AircraftScreen(registration: String, onBack: () -> Unit, onFlight: 
                 if (facts.isEmpty()) NoDetailsCard(key, onAdd = { editing = true })
                 val taken = flown.filter { it.aircraftId == aircraft.id }.sortedBy { it.flightDate }
                 TileRows(facts + flightTiles(taken))
+                SeatMapCard(
+                    aircraft, seatMap, mySeats(flights, aircraft.id),
+                    onOpen = { seatScreen = SeatScreen.VIEW }, onStart = { seatScreen = SeatScreen.START },
+                )
                 FlightsCard(flights.filter { it.aircraftId == aircraft.id }.sortedByDescending { it.flightDate }, onFlight)
             }
         }
@@ -263,6 +329,10 @@ private fun factTiles(a: Aircraft): List<Tile> = buildList {
         val old = age(a.built)?.removeSuffix(" old")
         add(Tile(Icons.Outlined.CalendarMonth, "Age", old ?: builtText(a.built), if (old != null) "Built " + builtText(a.built) else "Built"))
     }
+    val seats = Aircraft.seatCounts(a.seats)
+    if (seats.isNotEmpty()) {
+        add(Tile(Icons.Outlined.AirlineSeatReclineNormal, "Seats", "%,d".format(Format.numberLocale, seats.values.sum()), a.seats))
+    }
     val airline = a.airline.ifBlank { a.airlineCode }
     if (airline.isNotBlank()) add(Tile(Icons.Outlined.Business, "Airline", airline, if (a.airline.isBlank()) "" else a.airlineCode))
     val operator = a.operator.ifBlank { a.operatorCode }
@@ -336,7 +406,8 @@ private fun FlightsCard(flights: List<Flight>, onFlight: ((Flight) -> Unit)?) {
 
 /**
  * The aircraft's details, full screen: its photo (picked here, kept only with Save) and credit; model, type code,
- * serial number, when it was built (with the age) and Mode S; airline, operator and country. Save keeps them; the cross
+ * serial number, when it was built (with the age) and Mode S; the seat map it uses (another one, its seats per cabin
+ * with it, or none: the maps themselves stay as they are); airline, operator and country. Save keeps them; the cross
  * or back leaves everything as it was.
  */
 @Composable
@@ -349,12 +420,15 @@ private fun AircraftEditScreen(a: Aircraft, vm: ArcternViewModel, onClose: () ->
     var serial by remember(a.id) { mutableStateOf(a.serialNumber) }
     var built by remember(a.id) { mutableStateOf(a.built) }
     var modeS by remember(a.id) { mutableStateOf(a.modeS) }
+    var seats by remember(a.id) { mutableStateOf(a.seats) }
     var airline by remember(a.id) { mutableStateOf(a.airline) }
     var airlineCode by remember(a.id) { mutableStateOf(a.airlineCode) }
     var operator by remember(a.id) { mutableStateOf(a.operator) }
     var operatorCode by remember(a.id) { mutableStateOf(a.operatorCode) }
     var country by remember(a.id) { mutableStateOf(a.country) }
     var credit by remember(a.id) { mutableStateOf(a.photoCredit) }
+    var seatMapId by remember(a.id) { mutableStateOf(a.seatMapId) }
+    var choosingMap by remember(a.id) { mutableStateOf(false) }
     // A photo picked here, or the one there was taken away; both kept only with Save.
     var newPhoto by remember(a.id) { mutableStateOf<ByteArray?>(null) }
     var photoRemoved by remember(a.id) { mutableStateOf(false) }
@@ -370,15 +444,21 @@ private fun AircraftEditScreen(a: Aircraft, vm: ArcternViewModel, onClose: () ->
     val planeOpts = remember(ref) { ref?.let(::planeSuggestions).orEmpty() }
     val airlineOpts = remember(ref) { ref?.let(::airlineSuggestions).orEmpty() }
     val countryOpts = remember(ref) { ref?.countries.orEmpty() }
+    val maps by vm.seatMaps.collectAsStateWithLifecycle()
+    val all by vm.aircraft.collectAsStateWithLifecycle()
+    val flights by vm.flights.collectAsStateWithLifecycle()
+    fun titleOf(m: SeatMap) = SeatMaps.title(m, all.firstOrNull { it.seatMapId == m.id } ?: a, flights, ref)
     /** The code and name of a suggestion picked from [options]; null for text typed. */
     fun picked(text: String, options: List<String>): Pair<String, String>? =
         text.takeIf { " · " in it && it in options }?.let { it.substringBefore(" · ") to it.substringAfter(" · ") }
     val builtOk = built.isBlank() || Aircraft.parseBuilt(built) != null
+    val seatsOk = Aircraft.parseSeats(seats) != null
     val edited = a.copy(
         model = model.trim(), typeCode = typeCode.trim().uppercase(), serialNumber = serial.trim(),
         built = if (built.isBlank()) "" else Aircraft.parseBuilt(built) ?: a.built, modeS = modeS.trim().uppercase(),
         airline = airline.trim(), airlineCode = airlineCode.trim().uppercase(), operator = operator.trim(),
         operatorCode = operatorCode.trim().uppercase(), country = country.trim(), photoCredit = if (hasPhoto) credit.trim() else "",
+        seats = Aircraft.parseSeats(seats) ?: a.seats, seatMapId = seatMapId,
     )
     val changed = edited != a || newPhoto != null || (photoRemoved && a.photo.isNotEmpty())
 
@@ -405,6 +485,7 @@ private fun AircraftEditScreen(a: Aircraft, vm: ArcternViewModel, onClose: () ->
                         LookupValue("Serial number", serial, f.serialNumber) { serial = it },
                         LookupValue("Built", built, f.built) { built = it },
                         LookupValue("Mode S", modeS, f.modeS) { modeS = it },
+                        LookupValue("Seats", seats, f.seats) { seats = it },
                         LookupValue("Airline", airline, f.airline) { airline = it },
                         LookupValue("Airline code", airlineCode, f.airlineCode) { airlineCode = it },
                         LookupValue("Country", country, f.country) { country = it },
@@ -452,6 +533,40 @@ private fun AircraftEditScreen(a: Aircraft, vm: ArcternViewModel, onClose: () ->
             dismissButton = { TextButton(onClick = { differing = emptyList() }) { Text("Keep mine") } },
         )
     }
+    if (choosingMap) {
+        // Its type's maps first (as typed here, else its flights'), then its airline's, then the rest by name.
+        val type = typeCode.trim().ifBlank { SeatMaps.typeCode(a, flights, ref) }
+        val sorted = maps.sortedWith(
+            compareBy(
+                { m -> type.isBlank() || !SeatMaps.typeOf(m, all.filter { it.seatMapId == m.id }, flights, ref).equals(type, ignoreCase = true) },
+                { m -> airline.isBlank() || !m.airline.equals(airline.trim(), ignoreCase = true) },
+                { m -> titleOf(m).lowercase() },
+            ),
+        )
+        AlertDialog(
+            onDismissRequest = { choosingMap = false },
+            title = { Text("Seat map of ${a.registration}") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    for (m in sorted) {
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                                .clickable { seatMapId = m.id; seats = m.seatsText; choosingMap = false }.padding(vertical = 8.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = m.id == seatMapId, onClick = null)
+                            Spacer(Modifier.width(8.dp))
+                            Column {
+                                Text(titleOf(m), style = MaterialTheme.typography.bodyLarge)
+                                Text("${m.total} seats · ${m.seatsText}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { choosingMap = false }) { Text("Cancel") } },
+        )
+    }
     Scaffold(
         topBar = {
             ScreenTopBar(
@@ -463,7 +578,7 @@ private fun AircraftEditScreen(a: Aircraft, vm: ArcternViewModel, onClose: () ->
                             vm.saveAircraft(edited, newPhoto, removePhoto = newPhoto == null && photoRemoved)
                             onClose()
                         },
-                        enabled = builtOk && changed, modifier = Modifier.padding(end = 8.dp),
+                        enabled = builtOk && seatsOk && changed, modifier = Modifier.padding(end = 8.dp),
                     ) { Text("Save") }
                 },
             )
@@ -524,6 +639,39 @@ private fun AircraftEditScreen(a: Aircraft, vm: ArcternViewModel, onClose: () ->
                         )
                         Field("Mode S", modeS, { modeS = it }, "Hex: A1B2C3", Modifier.weight(1f))
                     }
+                    OutlinedTextField(
+                        value = seats, onValueChange = { seats = it }, label = { Text("Seats") }, singleLine = true,
+                        isError = !seatsOk, modifier = Modifier.fillMaxWidth(),
+                        supportingText = {
+                            Text(if (seatsOk) "By cabin: F first, C business, W premium economy, Y economy: C30 Y150" else "Like C30 Y150: a cabin letter and its seats")
+                        },
+                    )
+                }
+            }
+            PanelCard {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Seat map", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    val chosen = seatMapId?.let { id -> maps.firstOrNull { it.id == id } }
+                    if (chosen != null) {
+                        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(seatPalette().background).padding(horizontal = 8.dp)) {
+                            SeatMapThumbnail(chosen, "Seat map ${titleOf(chosen)}")
+                        }
+                        Column {
+                            Text(titleOf(chosen), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                            Text("${chosen.total} seats · ${chosen.seatsText}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    } else {
+                        Text("None", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedButton(onClick = { choosingMap = true }, enabled = maps.isNotEmpty()) { Text(if (chosen != null) "Choose another" else "Choose one") }
+                        if (chosen != null) TextButton(onClick = { seatMapId = null }) { Text("Clear") }
+                    }
+                    Text(
+                        if (maps.isEmpty()) "No seat maps yet: add one in Settings, under Seat maps, or on ${a.registration}'s page."
+                        else "Choosing another or clearing it leaves the seat map as it is, in Settings under Seat maps.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
             PanelCard {

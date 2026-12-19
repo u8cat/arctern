@@ -1,0 +1,1073 @@
+package pl.u8cat.arctern.ui.screens
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.AddBox
+import androidx.compose.material.icons.outlined.AirlineSeatReclineNormal
+import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DriveFileRenameOutline
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FileOpen
+import androidx.compose.material.icons.outlined.FlightTakeoff
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.SaveAs
+import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import org.json.JSONObject
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import pl.u8cat.arctern.data.Aircraft
+import pl.u8cat.arctern.data.Flight
+import pl.u8cat.arctern.data.ReferenceData
+import pl.u8cat.arctern.ui.ArcternViewModel
+import pl.u8cat.arctern.data.SeatMap
+import pl.u8cat.arctern.ui.PanelCard
+import pl.u8cat.arctern.util.Format
+import pl.u8cat.arctern.util.SeatMaps
+import pl.u8cat.arctern.util.SeatPlan
+import java.io.File
+import java.io.OutputStream
+import java.util.Locale
+
+/** A seat the user sat in on an aircraft: on [flight], [row] and [letter]. */
+internal class MySeat(val flight: Flight, val row: Int, val letter: Char) {
+    val id: String get() = SeatMap.seat(row, letter)
+}
+
+/** The seats the user sat in on aircraft [aircraftId], newest flight first; flights without a seat number left out. */
+internal fun mySeats(flights: List<Flight>, aircraftId: Long): List<MySeat> =
+    flights.filter { it.aircraftId == aircraftId }.sortedByDescending { it.flightDate }
+        .mapNotNull { f -> SeatMap.parseSeat(f.seatNumber)?.let { (r, l) -> MySeat(f, r, l) } }
+
+/** "N123AB · Example Air · Airbus A320-214". */
+internal fun aircraftLine(a: Aircraft): String =
+    listOf(a.registration, a.airline.ifBlank { a.airlineCode }, a.model.ifBlank { a.typeCode }).filter { it.isNotBlank() }.joinToString(" · ")
+
+/** "Example Air A320", or the registration when neither is known. */
+private fun aircraftKind(a: Aircraft): String =
+    listOf(a.airline.ifBlank { a.airlineCode }, a.typeCode.ifBlank { a.model }).filter { it.isNotBlank() }.joinToString(" ").ifBlank { a.registration }
+
+/** The seat map's top bar: [title] over [subtitle]. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun SeatMapTopBar(title: String, subtitle: String, navigationIcon: @Composable () -> Unit, actions: @Composable RowScope.() -> Unit = {}) {
+    TopAppBar(
+        title = {
+            Column {
+                // A map's name can be long ("Emirates Airline A388L"): smaller then, and cut with an ellipsis.
+                Text(
+                    title, style = if (title.length > 16) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        },
+        navigationIcon = navigationIcon,
+        actions = actions,
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+    )
+}
+
+/**
+ * A plan fitted to the width it gets: drawn at its own size when there is room for the signs beside it, else smaller.
+ * Built by [planOf] for a width in dp, again when [key] changes.
+ */
+@Composable
+internal fun FittedSeatPlan(
+    key: Any,
+    planOf: (Float) -> SeatPlan,
+    text: TextMeasurer,
+    description: String,
+    marks: SeatPlanMarks = SeatPlanMarks(),
+    onTap: ((SeatPlan, Float, Float) -> Unit)? = null,
+) {
+    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+        val room = maxWidth.value
+        val plan = remember(key, room) {
+            val first = planOf(room)
+            if (first.fx >= 50f) first else planOf(first.fw + 100f)
+        }
+        val scale = room / plan.width
+        SeatPlanCanvas(plan, text, description, scale = scale, marks = marks, onTap = onTap?.let { tap -> { x, y -> tap(plan, x, y) } })
+    }
+}
+
+/** On the aircraft page: its seat map small, with what it holds, to open; or what a seat map is, to make one. */
+@Composable
+internal fun SeatMapCard(a: Aircraft, map: SeatMap?, mine: List<MySeat>, onOpen: () -> Unit, onStart: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    if (map == null) {
+        PanelCard {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Seat map", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "Draw ${a.registration}'s cabin: its rows and seats, exits, galleys, lavatories and the wing, with the seats you sat in.",
+                    style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
+                )
+                Button(onClick = onStart, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Outlined.AirlineSeatReclineNormal, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Make a seat map")
+                }
+            }
+        }
+        return
+    }
+    val yours = mine.map { it.id }.filter { s -> SeatMap.parseSeat(s)?.let { (r, l) -> map.hasSeat(r, l) } == true }.toSet()
+    PanelCard(onClick = onOpen) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Seat map", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = colors.onSurfaceVariant)
+        }
+        Spacer(Modifier.height(8.dp))
+        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(seatPalette().background).padding(horizontal = 8.dp)) {
+            SeatMapThumbnail(map, "Seat map of ${a.registration}", mine = yours)
+        }
+        Spacer(Modifier.height(8.dp))
+        val seats = "${map.total} seats · ${map.seatsText}"
+        Text(
+            if (yours.isEmpty()) seats else "$seats · ${yours.size} of yours", style = MaterialTheme.typography.bodyMedium,
+            color = colors.onSurfaceVariant,
+        )
+    }
+}
+
+/**
+ * Every seat map in Settings, by name ([SeatMaps.title]), each small with its seats and the user's seats on it (on the
+ * aircraft of [all] using it, from [flights]); [onOpen] opens one. A new one gets its airline, type and name first
+ * ([SeatMapNameDialog]) for [onAdd] to draw; one from a seat map file goes to [onImport] as the file has it (without a
+ * name, named as a new map), unless one of the airline's maps has its name: then the user keeps that one (nothing
+ * added), has the file's replace it (with its id, airline and name), or renames the file's ([NameClashDialog]).
+ */
+@Composable
+internal fun SeatMapList(
+    maps: List<SeatMap>,
+    all: List<Aircraft>,
+    flights: List<Flight>,
+    ref: ReferenceData?,
+    onOpen: (SeatMap) -> Unit,
+    onAdd: (SeatMap) -> Unit,
+    onImport: (SeatMap) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    var adding by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    // A file's map, and the user's map with its name.
+    var clash by remember { mutableStateOf<Pair<SeatMap, SeatMap>?>(null) }
+    fun imported(m: SeatMap) {
+        val named = m.copy(id = 0, name = m.name.ifBlank { SeatMaps.defaultName(m.typeCode, "", m.airline, maps) })
+        val same = SeatMaps.withName(named.airline, named.name, maps)
+        if (same == null) onImport(named) else clash = named to same
+    }
+    val open = rememberSeatMapFile(onRead = ::imported, onProblem = { problem = it })
+    val users = all.filter { it.seatMapId != null }.groupBy { it.seatMapId }
+    val listed = maps.map { m -> m to users[m.id].orEmpty().sortedBy { it.registration } }
+        .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { (m, planes) -> SeatMaps.title(m, planes.firstOrNull(), flights, ref) })
+    Text(
+        if (listed.isEmpty()) "No seat maps yet. Draw one of an airline's aircraft type, or open a seat map file someone shared."
+        else "Every seat map you drew or opened. Your aircraft use them from their pages. Backups keep them all.",
+        style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
+    )
+    Button(onClick = { adding = true }, modifier = Modifier.fillMaxWidth()) {
+        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text("Add a seat map")
+    }
+    OutlinedButton(onClick = open, modifier = Modifier.fillMaxWidth()) {
+        Icon(Icons.Outlined.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text("Open a seat map file")
+    }
+    for ((map, planes) in listed) {
+        val title = SeatMaps.title(map, planes.firstOrNull(), flights, ref)
+        val yours = planes.flatMap { mySeats(flights, it.id) }.map { it.id }
+            .filter { s -> SeatMap.parseSeat(s)?.let { (r, l) -> map.hasSeat(r, l) } == true }.toSet()
+        PanelCard(onClick = { onOpen(map) }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                // Its airline and name; one from before names goes by its airline and type.
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = colors.onSurfaceVariant)
+            }
+            Spacer(Modifier.height(8.dp))
+            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(seatPalette().background).padding(horizontal = 8.dp)) {
+                SeatMapThumbnail(map, "Seat map $title", mine = yours)
+            }
+            Spacer(Modifier.height(8.dp))
+            val seats = "${map.total} seats · ${map.seatsText}"
+            Text(if (yours.isEmpty()) seats else "$seats · ${yours.size} of yours", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+        }
+    }
+    if (adding) {
+        SeatMapNameDialog(
+            "New seat map", "", "", "Continue",
+            onDone = { air, name, type -> adding = false; onAdd(SeatMap(airline = air, name = name, typeCode = type)) },
+            onDismiss = { adding = false },
+            typeCode = "", ref = ref, suggest = { air, type -> SeatMaps.defaultName(type, "", air, maps) },
+            taken = { air, name -> SeatMaps.withName(air, name, maps) != null },
+        )
+    }
+    clash?.let { (m, mine) ->
+        NameClashDialog(
+            m.label, users[mine.id].orEmpty(), SeatMaps.freeName(m.airline, m.name, maps),
+            taken = { name -> SeatMaps.withName(m.airline, name, maps) != null },
+            onKeep = { clash = null },
+            onReplace = { clash = null; onImport(m.copy(id = mine.id, airline = mine.airline, name = mine.name, typeCode = m.typeCode.ifBlank { mine.typeCode })) },
+            onRename = { name -> clash = null; onImport(m.copy(name = name)) },
+        )
+    }
+    problem?.let { CantOpenDialog(it) { problem = null } }
+}
+
+/**
+ * A seat map file's map named [label], the name of one of the user's maps (used by [users]): keep the user's (the
+ * file's isn't added), replace it with the file's, or give the file's another name, [suggested] to start with, that
+ * isn't [taken].
+ */
+@Composable
+private fun NameClashDialog(
+    label: String,
+    users: List<Aircraft>,
+    suggested: String,
+    taken: (String) -> Boolean,
+    onKeep: () -> Unit,
+    onReplace: () -> Unit,
+    onRename: (String) -> Unit,
+) {
+    var renaming by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf(suggested) }
+    val clashes = name.isNotBlank() && taken(name)
+    AlertDialog(
+        onDismissRequest = onKeep,
+        title = { Text(if (renaming) "Rename the file's seat map" else "You have $label already") },
+        text = {
+            if (!renaming) {
+                Column {
+                    Text("The seat map in the file has the same name as one of yours.", style = MaterialTheme.typography.bodyMedium)
+                    Spacer(Modifier.height(8.dp))
+                    StartItem(Icons.Outlined.Block, "Keep yours", "The file's seat map isn't added", onKeep)
+                    StartItem(
+                        Icons.Outlined.SwapHoriz, "Replace yours",
+                        if (users.isEmpty()) "With the file's seat map" else "With the file's seat map, for " + users.joinToString { it.registration } + " too",
+                        onReplace,
+                    )
+                    StartItem(Icons.Outlined.DriveFileRenameOutline, "Rename the file's", "Add it under another name") { renaming = true }
+                }
+            } else {
+                OutlinedTextField(
+                    value = name, onValueChange = { name = it.take(SeatMaps.MAX_NAME) }, label = { Text("Name") }, singleLine = true,
+                    isError = clashes, modifier = Modifier.fillMaxWidth(),
+                    supportingText = { Text(if (clashes) "One of the airline's seat maps has this name" else "Its type and a letter, or the airline's own name for the cabin") },
+                )
+            }
+        },
+        confirmButton = {
+            if (renaming) TextButton(onClick = { onRename(name.trim()) }, enabled = name.isNotBlank() && !clashes) { Text("Add") }
+        },
+        dismissButton = {
+            if (renaming) TextButton(onClick = { renaming = false }) { Text("Back") }
+        },
+    )
+}
+
+/**
+ * Opening a seat map file someone shared: gives what opens the file picker; [onRead] gets the file's map
+ * ([SeatMaps.readFile]), [onProblem] why it can't be used.
+ */
+@Composable
+internal fun rememberSeatMapFile(onRead: (SeatMap) -> Unit, onProblem: (String) -> Unit): () -> Unit {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val read by rememberUpdatedState(onRead)
+    val problem by rememberUpdatedState(onProblem)
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) scope.launch {
+            val text = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        val bytes = input.readNBytesCompat(SeatMaps.MAX_FILE_BYTES.toInt() + 1)
+                        if (bytes.size > SeatMaps.MAX_FILE_BYTES) null else bytes.toString(Charsets.UTF_8)
+                    }
+                }.getOrNull()
+            }
+            when (val r = text?.let(SeatMaps::readFile) ?: SeatMaps.Read.Failed("This file can't be read.")) {
+                is SeatMaps.Read.Ok -> read(r.map)
+                is SeatMaps.Read.Failed -> problem(r.message)
+            }
+        }
+    }
+    return { picker.launch("*/*") }
+}
+
+/** Why a seat map file can't be opened, [message]. */
+@Composable
+private fun CantOpenDialog(message: String, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Can't open it") },
+        text = { Text(message) },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("OK") } },
+    )
+}
+
+/** An aircraft standing in for a map of no aircraft in particular, where screens take its airline and type from one. */
+internal fun standIn(map: SeatMap): Aircraft = Aircraft(registration = "", airline = map.airline, typeCode = map.typeCode)
+
+private enum class PageScreen { VIEW, START, EDIT }
+
+/**
+ * A seat map from Settings, of no aircraft in particular: map [mapId]'s view ([SeatMapViewScreen]) with its editor, or a
+ * new map, [new] (its airline, name and type, no seats yet), from the start screen ([SeatMapStartScreen]) to the editor
+ * and, once saved, its view. Back from the view, or from a new map's start screen, is [onBack].
+ */
+@Composable
+internal fun SeatMapPage(mapId: Long?, new: SeatMap?, onBack: () -> Unit, vm: ArcternViewModel = viewModel()) {
+    val maps by vm.seatMaps.collectAsStateWithLifecycle()
+    val all by vm.aircraft.collectAsStateWithLifecycle()
+    val flights by vm.flights.collectAsStateWithLifecycle()
+    val ref by vm.refData.collectAsStateWithLifecycle()
+    var id by rememberSaveable { mutableStateOf(mapId) }
+    var screen by rememberSaveable { mutableStateOf(if (mapId == null) PageScreen.START else PageScreen.VIEW) }
+    var draft by rememberSaveable { mutableStateOf<String?>(null) }
+    // The map as saved, until the list of maps has it.
+    var saved by remember { mutableStateOf<SeatMap?>(null) }
+    val stored = id?.let { i -> maps.firstOrNull { it.id == i } ?: saved?.takeIf { it.id == i } }
+    val users = all.filter { it.seatMapId != null && it.seatMapId == stored?.id }
+    // Of the type of an aircraft using it when it has none (maps from before types): kept so once saved.
+    val map = stored?.let { it.copy(typeCode = SeatMaps.typeOf(it, users, flights, ref)) }
+    val mine = users.flatMap { mySeats(flights, it.id) }.sortedByDescending { it.flight.flightDate }
+    when (screen) {
+        PageScreen.VIEW -> if (map != null) {
+            SeatMapViewScreen(
+                null, map, SeatMaps.title(map, users.firstOrNull(), flights, ref), mine, all, maps, ref,
+                onBack = onBack,
+                onEdit = { draft = null; screen = PageScreen.EDIT },
+                onUse = { ids -> vm.useSeatMap(ids, map.id) },
+                onRemove = { vm.deleteSeatMap(map.id); onBack() },
+                onRename = { air, name, type -> map.copy(airline = air, name = name, typeCode = type).let { m -> vm.saveSeatMap(null, m); saved = m } },
+                onFlight = null,
+            )
+        } else if (id == null) {
+            // Being saved: its id comes.
+        } else {
+            LaunchedEffect(Unit) { onBack() }
+        }
+        PageScreen.START -> if (new != null) {
+            SeatMapStartScreen(
+                standIn(new), all, maps, new.airline,
+                onBack = onBack,
+                onDraft = { m -> draft = SeatMaps.toJson(m).toString(); screen = PageScreen.EDIT },
+                onUse = null, preset = new,
+            )
+        } else {
+            LaunchedEffect(Unit) { onBack() }
+        }
+        PageScreen.EDIT -> {
+            val start = draft?.let { runCatching { SeatMaps.fromJson(JSONObject(it), map?.id ?: 0) }.getOrNull() } ?: map
+            if (start != null) {
+                SeatMapEditor(
+                    standIn(start), start, mine,
+                    onSave = { m ->
+                        saved = m
+                        vm.saveSeatMap(null, m) { newId -> saved = m.copy(id = newId); id = newId }
+                        draft = null
+                        screen = PageScreen.VIEW
+                    },
+                    onClose = { draft = null; screen = if (map != null) PageScreen.VIEW else PageScreen.START },
+                )
+            }
+        }
+    }
+}
+
+/**
+ * The seat map of [a] (none: one from Settings, its seats those of every aircraft using it), drawn as the aircraft with
+ * the user's seats marked ([mine]: tapping one opens its flight), what it holds, and the user's seats on it as a list.
+ * The pencil opens the editor; share sends it as a file or a picture, or has another aircraft use it. Of an aircraft, it
+ * can be removed from it (the map stays); else deleted.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun SeatMapViewScreen(
+    a: Aircraft?,
+    map: SeatMap,
+    title: String,
+    mine: List<MySeat>,
+    all: List<Aircraft>,
+    maps: List<SeatMap>,
+    ref: ReferenceData?,
+    onBack: () -> Unit,
+    onEdit: () -> Unit,
+    onUse: (List<Long>) -> Unit,
+    onRemove: () -> Unit,
+    onRename: (airline: String, name: String, typeCode: String) -> Unit,
+    onFlight: ((Flight) -> Unit)?,
+) {
+    BackHandler(onBack = onBack)
+    val colors = MaterialTheme.colorScheme
+    val palette = seatPalette()
+    val text = rememberTextMeasurer()
+    var sharing by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    var removing by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf(false) }
+    val yours = mine.filter { map.hasSeat(it.row, it.letter) }
+    // Saving to a file on the phone: Android asks where (Downloads, a folder, a cloud drive) and under what name; here
+    // (the sheet is gone by then) the file or picture is written, and a message says so.
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
+    var savedMarked by remember { mutableStateOf(false) }
+    fun saveTo(uri: Uri?, what: String, write: (OutputStream) -> Unit) {
+        if (uri == null) return
+        scope.launch {
+            val message = try {
+                withContext(Dispatchers.IO) { (context.contentResolver.openOutputStream(uri) ?: error("the file can't be opened")).use(write) }
+                "Saved the $what."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                "Couldn't save the $what: ${e.message}"
+            }
+            snackbar.showSnackbar(message)
+        }
+    }
+    val saveFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        saveTo(uri, "seat map file") { it.write(SeatMaps.fileText(map, a).toByteArray(Charsets.UTF_8)) }
+    }
+    val savePicture = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { uri ->
+        if (uri != null) {
+            val image = pictureOf(map, map.typeCode.ifBlank { a?.typeCode.orEmpty() }, title, palette, text, if (savedMarked) yours.map { it.id }.toSet() else emptySet())
+            saveTo(uri, "picture") { image.asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+    }
+    // A double-decker opens on the deck of the user's latest seat on it.
+    var deck by remember(map.id) { mutableIntStateOf(yours.firstOrNull()?.let { map.section(it.row)?.deck } ?: map.decks.firstOrNull() ?: SeatMap.MAIN) }
+    if (deck !in map.decks) deck = map.decks.firstOrNull() ?: SeatMap.MAIN
+    val shared = all.filter { it.id != a?.id && it.seatMapId == map.id }
+    val type = map.typeCode.ifBlank { a?.typeCode.orEmpty() }
+    val of = a?.registration ?: title
+    Scaffold(
+        topBar = {
+            SeatMapTopBar(
+                // The name on top, its airline first below (a map without a name: its title, over the aircraft).
+                map.name.ifBlank { title },
+                listOfNotNull(
+                    map.airline.takeIf { map.name.isNotBlank() && it.isNotBlank() },
+                    if (a != null) aircraftLine(a) else type.takeIf { map.name.isNotBlank() && it.isNotBlank() },
+                ).joinToString(" · "),
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
+                actions = {
+                    IconButton(onClick = { sharing = true }) { Icon(Icons.Outlined.Share, contentDescription = "Share the seat map") }
+                    IconButton(onClick = { saving = true }) { Icon(Icons.Outlined.SaveAs, contentDescription = "Save the seat map") }
+                    IconButton(onClick = onEdit) { Icon(Icons.Outlined.Edit, contentDescription = "Edit the seat map") }
+                    Box {
+                        IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "More") }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; renaming = true })
+                            DropdownMenuItem(text = { Text(if (a != null) "Remove the seat map" else "Delete the seat map") }, onClick = { menu = false; removing = true })
+                        }
+                    }
+                },
+            )
+        },
+        snackbarHost = { SnackbarHost(snackbar) },
+        contentWindowInsets = WindowInsets(0),
+    ) { pad ->
+        Column(
+            Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Pill("${map.total} seats", colors.inverseSurface, colors.inverseOnSurface)
+                for ((cabin, n) in map.counts) {
+                    val paint = palette.cabins[cabin] ?: palette.cabins.getValue('Y')
+                    Pill("${SeatMap.CABIN_NAMES[cabin]} $n", paint.fill, paint.ink)
+                }
+                if (yours.isNotEmpty()) Pill("Yours ${yours.map { it.id }.toSet().size}", palette.mine.fill, palette.mine.ink)
+            }
+            when {
+                a != null && shared.isNotEmpty() -> "Also the seat map of " + shared.joinToString { it.registration } + ": changes show on every one."
+                a != null -> null
+                shared.isNotEmpty() -> "The seat map of " + shared.joinToString { it.registration } + "."
+                else -> "None of your aircraft uses it yet: pick it on an aircraft's page."
+            }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant) }
+            if (map.decks.size > 1) DeckChoice(map, deck, yours.map { it.id }.toSet()) { deck = it }
+            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(palette.background).padding(vertical = 12.dp)) {
+                val ids = yours.map { it.id }.toSet()
+                FittedSeatPlan(
+                    map to deck, { w -> SeatPlan(map, w, deck = deck, typeCode = type) }, text,
+                    "Seat map of $of" + (if (map.decks.size > 1) ", " + SeatMap.DECK_NAMES.getValue(deck).lowercase(Locale.ROOT) else "") +
+                        " drawn as the aircraft from above, nose at the top" + if (ids.isEmpty()) "" else ", your seats marked",
+                    marks = SeatPlanMarks(mine = ids),
+                    onTap = if (onFlight == null) null else { plan, x, y ->
+                        plan.seatAt(x, y)?.let { seat -> yours.firstOrNull { it.id == seat.id }?.let { onFlight(it.flight) } }
+                    },
+                )
+            }
+            Legend(palette, map.places.flatMap { pl -> pl.lines.flatMap { l -> l.items.map { it.kind } } }.toSet() + map.taken.values, map.places.any { pl -> pl.lines.any { it.doors } })
+            PanelCard(contentPadding = PaddingValues(start = 8.dp, top = 16.dp, end = 8.dp, bottom = 8.dp)) {
+                Text(
+                    "Your seats on it", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(start = 8.dp, bottom = 4.dp),
+                )
+                if (mine.isEmpty()) {
+                    Text(
+                        when {
+                            a != null -> "None of your flights on ${a.registration} has a seat number."
+                            shared.isEmpty() -> "None of your aircraft uses it."
+                            else -> "None of your flights on them has a seat number."
+                        },
+                        color = colors.onSurfaceVariant, modifier = Modifier.padding(8.dp),
+                    )
+                }
+                for (s in mine) MySeatRow(s, map, palette, onFlight)
+            }
+        }
+    }
+    if (sharing) SeatMapShareSheet(a, map, title, yours.map { it.id }.toSet(), all, text, onUse = onUse, onDismiss = { sharing = false })
+    if (saving) {
+        SeatMapShareSheet(
+            a, map, title, yours.map { it.id }.toSet(), all, text, onUse = onUse, onDismiss = { saving = false },
+            onSave = { picture, marked ->
+                savedMarked = marked
+                val name = SeatMaps.fileName(map, a)
+                if (picture) savePicture.launch(name.removeSuffix(".json") + ".png") else saveFile.launch(name)
+            },
+        )
+    }
+    if (renaming) {
+        SeatMapNameDialog(
+            "Rename the seat map", map.airline, map.name, "Rename",
+            onDone = { air, name, typeCode -> renaming = false; onRename(air, name, typeCode) },
+            onDismiss = { renaming = false },
+            typeCode = type, ref = ref,
+            taken = { air, name -> SeatMaps.withName(air, name, maps, except = map.id) != null },
+        )
+    }
+    if (removing) {
+        AlertDialog(
+            onDismissRequest = { removing = false },
+            title = { Text(if (a != null) "Remove the seat map?" else "Delete the seat map?") },
+            text = {
+                Text(
+                    when {
+                        a != null -> "${a.registration} won't use this seat map any more; its seat counts stay. The map stays in Settings, under Seat maps."
+                        shared.isEmpty() -> "$title will be deleted."
+                        else -> "$title will be deleted. " + shared.joinToString { it.registration } + " keep their seat counts."
+                    }
+                )
+            },
+            confirmButton = { TextButton(onClick = { removing = false; onRemove() }) { Text(if (a != null) "Remove" else "Delete") } },
+            dismissButton = { TextButton(onClick = { removing = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
+private fun Pill(label: String, background: Color, ink: Color) {
+    Box(Modifier.height(32.dp).clip(RoundedCornerShape(16.dp)).background(background).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+        Text(label, color = ink, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+/** The decks to show, one at a time, each with how many of the user's seats ([mine]) it has. */
+@Composable
+internal fun DeckChoice(map: SeatMap, deck: Int, mine: Set<String>, onDeck: (Int) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (d in map.decks) {
+            val yours = mine.count { id -> SeatMap.parseSeat(id)?.let { map.section(it.first)?.deck } == d }
+            FilterChip(
+                selected = d == deck, onClick = { onDeck(d) },
+                label = { Text(SeatMap.DECK_NAMES.getValue(d) + if (yours > 0) " · $yours yours" else "") },
+            )
+        }
+    }
+}
+
+/** What the drawing's colours and pictograms are: the user's seats, the [kinds] the map has, and exits if [exits]. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Legend(p: SeatPalette, kinds: Set<SeatMap.Kind>, exits: Boolean) {
+    val ink = MaterialTheme.colorScheme.onSurfaceVariant
+    @Composable
+    fun item(label: String, swatch: @Composable () -> Unit) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            swatch()
+            Text(label, fontSize = 12.sp, color = ink)
+        }
+    }
+    FlowRow(Modifier.padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item("Your seat") { Box(Modifier.size(16.dp).clip(RoundedCornerShape(5.dp, 5.dp, 3.dp, 3.dp)).background(p.mine.fill)) }
+        for (kind in SeatMap.Kind.entries.filter { it in kinds }) item(kind.label) { KindSwatch(kind, p) }
+        if (exits) item("Exit") {
+            Box(Modifier.height(16.dp).clip(RoundedCornerShape(4.dp)).background(p.exit).padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
+                Text("EXIT", color = p.onExit, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+/** A kind's pictogram in its colours, as on the drawing. */
+@Composable
+internal fun KindSwatch(kind: SeatMap.Kind, p: SeatPalette, size: androidx.compose.ui.unit.Dp = 18.dp) {
+    val (fill, ink) = kindColors(kind, p)
+    val edge = when (kind) {
+        SeatMap.Kind.LAVATORY, SeatMap.Kind.ACCESSIBLE, SeatMap.Kind.SHOWER -> p.lavatory.edge
+        SeatMap.Kind.STAIRS -> p.outline
+        else -> fill
+    }
+    Box(
+        Modifier.size(size).clip(RoundedCornerShape(4.dp)).background(fill).border(1.dp, edge, RoundedCornerShape(4.dp)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(kindIcon(kind), contentDescription = null, tint = ink, modifier = Modifier.size(size * 0.75f))
+    }
+}
+
+/** One of the user's seats: its number, what it is like on [map], and its flight ([onFlight] opens it). */
+@Composable
+private fun MySeatRow(s: MySeat, map: SeatMap, p: SeatPalette, onFlight: ((Flight) -> Unit)?) {
+    val colors = MaterialTheme.colorScheme
+    val f = s.flight
+    val open = onFlight?.let { Modifier.clickable(onClickLabel = "Open the flight") { it(f) } } ?: Modifier
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).then(open).padding(8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        val on = map.hasSeat(s.row, s.letter)
+        Box(
+            Modifier.size(48.dp, 32.dp).clip(RoundedCornerShape(8.dp)).background(if (on) p.mine.fill else colors.surfaceVariant),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(s.id, color = if (on) p.mine.ink else colors.onSurfaceVariant, fontFamily = FontFamily.Monospace, fontSize = 14.sp)
+        }
+        Column(Modifier.weight(1f)) {
+            Text(map.describe(s.row, s.letter) ?: "Not on this seat map", fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            val route = "${Format.code(f.departureIata, f.departureIcao)} → ${Format.code(f.arrivalIata, f.arrivalIcao)}"
+            Text(
+                listOf(Format.date(f.flightDate), route, f.flightNumber).filter { it.isNotBlank() }.joinToString(" · "),
+                fontSize = 13.sp, color = colors.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** Offers [file] to other apps. */
+private fun shareFile(context: Context, file: File, mime: String, title: String) {
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    val send = Intent(Intent.ACTION_SEND).apply {
+        type = mime
+        putExtra(Intent.EXTRA_STREAM, uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    context.startActivity(Intent.createChooser(send, title))
+}
+
+private fun exportsDir(context: Context) = File(context.getExternalFilesDir(null), "exports").apply { mkdirs() }
+
+/**
+ * [map] (of type [type]) as a picture under [title] ([seatMapPicture]): each deck 390 dp wide, wider for a cabin that
+ * leaves less than 50 dp beside it, with [mine] marked.
+ */
+private fun pictureOf(map: SeatMap, type: String, title: String, p: SeatPalette, text: TextMeasurer, mine: Set<String>): ImageBitmap =
+    seatMapPicture(
+        map.decks.map { d -> SeatPlan(map, 390f, deck = d, typeCode = type).let { if (it.fx >= 50f) it else SeatPlan(map, it.fw + 100f, deck = d, typeCode = type) } },
+        title, p, text, SeatPlanMarks(mine = mine),
+    )
+
+/**
+ * Sending [map]: as a seat map file (opened in Arctern on any phone), as a picture (the user's seats, [mine], marked or
+ * not), or for another of the user's aircraft of its type to use too ([onUse]: later changes show on both). With
+ * [onSave], saving it instead: the file or the picture (and whether the seats are marked) goes to [onSave].
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SeatMapShareSheet(
+    a: Aircraft?,
+    map: SeatMap,
+    title: String,
+    mine: Set<String>,
+    all: List<Aircraft>,
+    text: TextMeasurer,
+    onUse: (List<Long>) -> Unit,
+    onDismiss: () -> Unit,
+    onSave: ((picture: Boolean, marked: Boolean) -> Unit)? = null,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val palette = seatPalette()
+    val colors = MaterialTheme.colorScheme
+    var marked by remember { mutableStateOf(mine.isNotEmpty()) }
+    val kinds = map.places.flatMap { pl -> pl.lines.flatMap { l -> l.items.map { it.kind } } }.toSet() + map.taken.values
+    val type = map.typeCode.ifBlank { a?.typeCode.orEmpty() }
+    val airline = map.airline.ifBlank { a?.airline.orEmpty() }
+    val others = all.filter { it.id != a?.id && it.seatMapId != map.id && type.isNotBlank() && it.typeCode.equals(type, ignoreCase = true) }
+        .sortedWith(compareBy({ !it.airline.equals(airline, ignoreCase = true) }, { it.registration }))
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+            Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(palette.background).padding(14.dp)) {
+                SeatMapThumbnail(map, "Seat map of ${a?.registration ?: title}", mine = if (marked) mine else emptySet())
+                Spacer(Modifier.height(8.dp))
+                Text(title, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                val has = listOfNotNull(
+                    "two decks".takeIf { map.decks.size > 1 },
+                    "exits".takeIf { map.places.any { pl -> pl.lines.any { it.doors } } },
+                    "galleys".takeIf { SeatMap.Kind.GALLEY in kinds },
+                    "lavatories".takeIf { SeatMap.Kind.LAVATORY in kinds || SeatMap.Kind.ACCESSIBLE in kinds },
+                    "showers".takeIf { SeatMap.Kind.SHOWER in kinds },
+                    "bassinets".takeIf { SeatMap.Kind.BASSINET in kinds },
+                    "the wing".takeIf { map.wing != null || map.upperWing != null },
+                )
+                val what = when (has.size) {
+                    0 -> ""
+                    1 -> " · " + has.single()
+                    else -> " · " + has.dropLast(1).joinToString(", ") + " and " + has.last()
+                }
+                Text("${map.total} seats · ${map.seatsText}$what", fontSize = 13.sp, color = colors.onSurfaceVariant)
+            }
+            SheetItem(Icons.AutoMirrored.Outlined.InsertDriveFile, "Seat map file", "Opens in Arctern on any phone, ready to use") {
+                if (onSave != null) {
+                    onSave(false, marked)
+                    onDismiss()
+                } else scope.launch {
+                    val file = withContext(Dispatchers.IO) {
+                        File(exportsDir(context), SeatMaps.fileName(map, a)).apply { writeText(SeatMaps.fileText(map, a)) }
+                    }
+                    shareFile(context, file, "application/json", "Share the seat map")
+                    onDismiss()
+                }
+            }
+            SheetItem(Icons.Outlined.Image, "Picture", if (marked) "The drawing, with your seats marked" else "The drawing") {
+                if (onSave != null) {
+                    onSave(true, marked)
+                    onDismiss()
+                } else scope.launch {
+                    val image = pictureOf(map, type, title, palette, text, if (marked) mine else emptySet())
+                    val file = withContext(Dispatchers.IO) {
+                        File(exportsDir(context), SeatMaps.fileName(map, a).removeSuffix(".json") + ".png").apply {
+                            outputStream().use { image.asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
+                        }
+                    }
+                    shareFile(context, file, "image/png", "Share the seat map")
+                    onDismiss()
+                }
+            }
+            if (mine.isNotEmpty()) {
+                Row(
+                    Modifier.fillMaxWidth().clickable { marked = !marked }.padding(start = 62.dp, end = 24.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(checked = marked, onCheckedChange = { marked = it })
+                    Text("Mark your seats", fontSize = 14.sp)
+                }
+            }
+            if (onSave == null && others.isNotEmpty()) {
+                HorizontalDivider(Modifier.padding(horizontal = 24.dp, vertical = 6.dp), color = colors.outlineVariant)
+                for (o in others.take(5)) {
+                    val note = if (o.seatMapId != null) "Instead of the one it uses; later changes show on both" else "Later changes show on both"
+                    SheetItem(Icons.Outlined.FlightTakeoff, "Use it for ${o.registration} too", "${aircraftKind(o)} · $note") {
+                        onUse(listOf(o.id))
+                        onDismiss()
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SheetItem(icon: ImageVector, title: String, detail: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 24.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 15.sp)
+            if (detail.isNotEmpty()) Text(detail, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/**
+ * Starting [a]'s seat map: from one of its type's usual cabins ([SeatMaps.templates], shown small), from another seat map
+ * ([onUse]: the same map, shared; without [onUse], as a copy), from a seat map file, or empty. The map picked is named
+ * (its airline and name, or those of [preset], a map of no aircraft named before) and of [a]'s type unless it has one,
+ * then opens in the editor ([onDraft]); nothing is kept until it is saved there. [a] is [standIn] for a map of none.
+ */
+@Composable
+internal fun SeatMapStartScreen(
+    a: Aircraft,
+    all: List<Aircraft>,
+    maps: List<SeatMap>,
+    airline: String,
+    onBack: () -> Unit,
+    onDraft: (SeatMap) -> Unit,
+    onUse: ((Long) -> Unit)?,
+    preset: SeatMap? = null,
+) {
+    BackHandler(onBack = onBack)
+    val colors = MaterialTheme.colorScheme
+    var problem by remember { mutableStateOf<String?>(null) }
+    // The map picked, being named before it opens in the editor.
+    var naming by remember { mutableStateOf<SeatMap?>(null) }
+    fun draft(m: SeatMap) = onDraft(m.copy(typeCode = m.typeCode.ifBlank { a.typeCode }))
+    fun pick(m: SeatMap) {
+        if (preset == null) naming = m
+        else draft(m.copy(id = 0, airline = preset.airline, name = preset.name, typeCode = preset.typeCode.ifBlank { m.typeCode }))
+    }
+    val open = rememberSeatMapFile(onRead = ::pick, onProblem = { problem = it })
+    val templates = remember(a) { SeatMaps.templates(a) }
+    // Other maps, of its type first (one without a type by an aircraft using it), then of its airline: all of its type,
+    // others to make three.
+    val users = all.filter { it.seatMapId != null }.groupBy { it.seatMapId }
+    fun typeOf(m: SeatMap) = m.typeCode.ifBlank { users[m.id]?.firstOrNull { it.typeCode.isNotBlank() }?.typeCode.orEmpty() }
+    val sameType = { m: SeatMap -> a.typeCode.isNotBlank() && typeOf(m).equals(a.typeCode, ignoreCase = true) }
+    val sorted = maps.filter { a.seatMapId != it.id }
+        .sortedWith(compareBy({ !sameType(it) }, { !it.airline.equals(airline, ignoreCase = true) }, { it.label.lowercase(Locale.ROOT) }))
+    val others = sorted.filter(sameType).let { same -> if (same.size >= 3) same else sorted.take(3) }
+    Scaffold(
+        topBar = {
+            SeatMapTopBar(
+                "New seat map", aircraftLine(a),
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
+            )
+        },
+        contentWindowInsets = WindowInsets(0),
+    ) { pad ->
+        Column(
+            Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            val type = a.typeCode.ifBlank { a.model }
+            Text(
+                if (type.isBlank()) "Start from a usual cabin" else "Start from a usual $type cabin",
+                fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp, top = 4.dp),
+            )
+            for (t in templates) {
+                PanelCard(onClick = { pick(t.map) }) {
+                    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(seatPalette().background).padding(horizontal = 8.dp)) {
+                        SeatMapThumbnail(t.map, "${t.title}, ${t.note}")
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Text(t.title, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                        Text(t.split, fontSize = 13.sp, color = colors.onSurfaceVariant)
+                    }
+                    Text(t.note, fontSize = 13.sp, color = colors.onSurfaceVariant)
+                }
+            }
+            Text(
+                if (a.registration.isNotBlank() && a.seats.isBlank()) "Its seats per cabin, in its details, give it a cabin of its own here." else "Exits over the wing, and galleys between cabins, you add in the editor.",
+                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp),
+            )
+            Text("Or", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp, top = 8.dp))
+            PanelCard(contentPadding = PaddingValues(vertical = 4.dp)) {
+                for (m in others) {
+                    val planes = users[m.id].orEmpty()
+                    val name = m.label.ifBlank { planes.firstOrNull()?.let(::aircraftKind) ?: "Seat map" }
+                    if (onUse != null) {
+                        val note = if (planes.isEmpty()) "changes show wherever it's used" else "shared with ${planes.joinToString { it.registration }}: changes show on all"
+                        StartItem(Icons.Outlined.FlightTakeoff, name, "${m.total} seats · $note") { onUse(m.id) }
+                    } else {
+                        StartItem(Icons.Outlined.ContentCopy, name, "${m.total} seats · a copy of it to change") { pick(m) }
+                    }
+                    HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colors.outlineVariant)
+                }
+                StartItem(Icons.Outlined.FileOpen, "Open a seat map file", "One someone shared from Arctern") { open() }
+                HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colors.outlineVariant)
+                StartItem(Icons.Outlined.AddBox, "Start empty", "Ten rows of economy to shape") { pick(SeatMaps.empty(a)) }
+            }
+        }
+    }
+    naming?.let { m ->
+        val named = m.airline.ifBlank { airline }
+        SeatMapNameDialog(
+            "Name the seat map", named, m.name.ifBlank { SeatMaps.defaultName(a.typeCode, a.model, named, maps) }, "Continue",
+            onDone = { air, name, _ -> naming = null; draft(m.copy(id = 0, airline = air, name = name)) },
+            onDismiss = { naming = null },
+            taken = { air, name -> SeatMaps.withName(air, name, maps) != null },
+        )
+    }
+    problem?.let { CantOpenDialog(it) { problem = null } }
+}
+
+/**
+ * Asks for a seat map's [airline] and [name] (filled in) under [title], and its aircraft type when [typeCode] isn't null:
+ * a map being made, or one renamed. Airlines and types are suggested from [ref] (an airline picked as its name, a type
+ * as its ICAO code); [suggest] gives the name for an airline and type until the name is typed in. [onDone] takes them
+ * trimmed (the type as given when not asked); a name is needed, one that is not [taken] for the airline.
+ */
+@Composable
+internal fun SeatMapNameDialog(
+    title: String,
+    airline: String,
+    name: String,
+    confirm: String,
+    onDone: (airline: String, name: String, typeCode: String) -> Unit,
+    onDismiss: () -> Unit,
+    typeCode: String? = null,
+    ref: ReferenceData? = null,
+    suggest: ((airline: String, typeCode: String) -> String)? = null,
+    taken: (airline: String, name: String) -> Boolean = { _, _ -> false },
+) {
+    var air by remember { mutableStateOf(airline) }
+    var type by remember { mutableStateOf(typeCode.orEmpty()) }
+    var named by remember { mutableStateOf(name.ifBlank { suggest?.invoke(airline, typeCode.orEmpty()).orEmpty() }) }
+    var typed by remember { mutableStateOf(name.isNotBlank()) }
+    val airlines = remember(ref) { ref?.let { airlineSuggestions(it) }.orEmpty() }
+    val planes = remember(ref) { ref?.let { planeSuggestions(it) }.orEmpty() }
+    fun suggested() {
+        if (!typed && suggest != null) named = suggest(air.trim(), type.trim().uppercase(Locale.ROOT))
+    }
+    val clashes = named.isNotBlank() && taken(air.trim(), named.trim())
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("It goes by its airline and name, telling it from the airline's other cabins.", style = MaterialTheme.typography.bodyMedium)
+                AutoCompleteField(
+                    "Airline", air,
+                    { v -> air = (if (" · " in v && v in airlines) v.substringAfter(" · ") else v).take(SeatMaps.MAX_NAME); suggested() },
+                    airlines, Modifier.fillMaxWidth(),
+                )
+                if (typeCode != null) {
+                    AutoCompleteField(
+                        "Aircraft type", type,
+                        { v -> type = (if (" · " in v && v in planes) v.substringBefore(" · ") else v).take(SeatMaps.MAX_TYPE); suggested() },
+                        planes, Modifier.fillMaxWidth(),
+                        supportingText = ref?.plane(type.trim())?.name ?: "Its ICAO code, like A388 or B77W",
+                    )
+                }
+                OutlinedTextField(
+                    value = named, onValueChange = { named = it.take(SeatMaps.MAX_NAME); typed = true }, label = { Text("Name") }, singleLine = true,
+                    isError = clashes, modifier = Modifier.fillMaxWidth(),
+                    supportingText = { Text(if (clashes) "One of the airline's seat maps has this name" else "Its type and a letter, or the airline's own name for the cabin") },
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onDone(air.trim(), named.trim(), type.trim().uppercase(Locale.ROOT)) }, enabled = named.isNotBlank() && !clashes) { Text(confirm) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun StartItem(icon: ImageVector, title: String, detail: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 15.sp)
+            Text(detail, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/** Up to [max] bytes of the stream (InputStream.readNBytes needs Android 13). */
+private fun java.io.InputStream.readNBytesCompat(max: Int): ByteArray {
+    val out = java.io.ByteArrayOutputStream()
+    val buffer = ByteArray(8192)
+    while (out.size() < max) {
+        val n = read(buffer, 0, minOf(buffer.size, max - out.size()))
+        if (n < 0) break
+        out.write(buffer, 0, n)
+    }
+    return out.toByteArray()
+}
+
+/** The seat map's name in lower case words for sentences ("business"). */
+internal fun cabinWord(cabin: Char): String = SeatMap.CABIN_NAMES[cabin].orEmpty().lowercase(Locale.ROOT)

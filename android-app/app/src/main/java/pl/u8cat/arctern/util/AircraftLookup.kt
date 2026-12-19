@@ -19,6 +19,7 @@ object AircraftLookup {
         val airline: String = "",
         val airlineCode: String = "",
         val country: String = "",
+        val seats: String = "",
     )
 
     sealed interface Result {
@@ -50,7 +51,7 @@ object AircraftLookup {
         )
     }
 
-    /** Flightera's /aircraft/info answer: its first flight stands for when it was built. */
+    /** Flightera's /aircraft/info answer: its first flight stands for when it was built; seats by cabin. */
     fun parseFlightera(json: String): Found? {
         val t = json.trim()
         val a = (if (t.startsWith("[")) JSONArray(t).optJSONObject(0) else JSONObject(t).let { it.optJSONObject("aircraft") ?: it }) ?: return null
@@ -62,7 +63,15 @@ object AircraftLookup {
             built = Aircraft.parseBuilt(a.text("first_flight").take(10)).orEmpty(),
             modeS = a.text("hex").uppercase(Locale.ROOT),
             airlineCode = a.text("airline").uppercase(Locale.ROOT),
+            seats = seats(a.optJSONObject("seat_config")),
         )
+    }
+
+    /** Flightera's seat counts by cabin letter ({"C":78,"Y":371}) as [Aircraft.seats] keeps them; "" for none. */
+    private fun seats(config: JSONObject?): String {
+        if (config == null) return ""
+        val text = config.keys().asSequence().joinToString(" ") { "$it${config.optInt(it)}" }
+        return Aircraft.parseSeats(text).orEmpty()
     }
 
     /** Looks [registration] up with [provider], Flightera with [flighteraKey]. Blocking: call off the main thread. */

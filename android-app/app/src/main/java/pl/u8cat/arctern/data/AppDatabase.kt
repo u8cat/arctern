@@ -9,8 +9,11 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [Flight::class, FlightTrack::class, PriceRow::class, PaymentMethod::class, Payee::class, Aircraft::class],
-    version = 4,
+    entities = [
+        Flight::class, FlightTrack::class, PriceRow::class, PaymentMethod::class, Payee::class, Aircraft::class,
+        SeatMapRow::class, SeatSectionRow::class, SeatLineRow::class, SeatItemRow::class, SeatMarkRow::class,
+    ],
+    version = 5,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -18,6 +21,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun trackDao(): TrackDao
     abstract fun paymentDao(): PaymentDao
     abstract fun aircraftDao(): AircraftDao
+    abstract fun seatMapDao(): SeatMapDao
 
     companion object {
         @Volatile
@@ -121,6 +125,24 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v5 (app 0.1.5): an aircraft's `seats` per cabin, and seat maps (`seat_maps` with their `seat_sections`,
+         * `seat_lines` with their `seat_items`, and `seat_marks`), which aircraft use by `aircraft.seatMapId`. The statements are Room's own for
+         * this schema; SQLite adds a column with its foreign key as Room declares it.
+         */
+        internal val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE aircraft ADD COLUMN seats TEXT NOT NULL DEFAULT ''")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `seat_maps` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `wingFirst` INTEGER, `wingLast` INTEGER, `upperWingFirst` INTEGER, `upperWingLast` INTEGER, `airline` TEXT NOT NULL, `name` TEXT NOT NULL, `typeCode` TEXT NOT NULL)")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `seat_sections` (`mapId` INTEGER NOT NULL, `firstRow` INTEGER NOT NULL, `lastRow` INTEGER NOT NULL, `cabin` TEXT NOT NULL, `letters` TEXT NOT NULL, `deck` INTEGER NOT NULL, `halfBack` INTEGER NOT NULL, PRIMARY KEY(`mapId`, `firstRow`), FOREIGN KEY(`mapId`) REFERENCES `seat_maps`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `seat_lines` (`mapId` INTEGER NOT NULL, `deck` INTEGER NOT NULL, `beforeRow` INTEGER NOT NULL, `line` INTEGER NOT NULL, `doorLeft` INTEGER NOT NULL, `doorRight` INTEGER NOT NULL, PRIMARY KEY(`mapId`, `deck`, `beforeRow`, `line`), FOREIGN KEY(`mapId`) REFERENCES `seat_maps`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `seat_items` (`mapId` INTEGER NOT NULL, `deck` INTEGER NOT NULL, `beforeRow` INTEGER NOT NULL, `line` INTEGER NOT NULL, `fromUnit` INTEGER NOT NULL, `toUnit` INTEGER NOT NULL, `kind` TEXT NOT NULL, PRIMARY KEY(`mapId`, `deck`, `beforeRow`, `line`, `fromUnit`), FOREIGN KEY(`mapId`, `deck`, `beforeRow`, `line`) REFERENCES `seat_lines`(`mapId`, `deck`, `beforeRow`, `line`) ON UPDATE NO ACTION ON DELETE CASCADE )")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `seat_marks` (`mapId` INTEGER NOT NULL, `seat` TEXT NOT NULL, `mark` TEXT NOT NULL, PRIMARY KEY(`mapId`, `seat`, `mark`), FOREIGN KEY(`mapId`) REFERENCES `seat_maps`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )")
+                db.execSQL("ALTER TABLE aircraft ADD COLUMN `seatMapId` INTEGER REFERENCES `seat_maps`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_aircraft_seatMapId` ON `aircraft` (`seatMapId`)")
+            }
+        }
+
         fun get(context: Context): AppDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -128,7 +150,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "arctern.db"
                 )
-                    .addMigrations(migration1To2(context.applicationContext), MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(migration1To2(context.applicationContext), MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .addCallback(object : Callback() {
                         override fun onCreate(db: SupportSQLiteDatabase) {
                             Payee.INSERT_BUILT_IN.forEach(db::execSQL)

@@ -22,6 +22,7 @@ import pl.u8cat.arctern.data.PaymentBook
 import pl.u8cat.arctern.data.PaymentMethod
 import pl.u8cat.arctern.data.TrackPreview
 import pl.u8cat.arctern.data.ReferenceData
+import pl.u8cat.arctern.data.SeatMap
 import pl.u8cat.arctern.ui.screens.MapPrefs
 import pl.u8cat.arctern.util.AircraftLookup
 import pl.u8cat.arctern.util.AirlineIcons
@@ -136,6 +137,33 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
     /** Every aircraft, by registration. */
     val aircraft: StateFlow<List<Aircraft>> = repo.aircraft
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** Every seat map, whether aircraft use it ([Aircraft.seatMapId]) or not. */
+    val seatMaps: StateFlow<List<SeatMap>> = repo.seatMaps
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /**
+     * Saves [map], as aircraft [aircraftId]'s seat map when given; every aircraft using it gets its seats per cabin.
+     * [onSaved] gets its id.
+     */
+    fun saveSeatMap(aircraftId: Long?, map: SeatMap, onSaved: (Long) -> Unit = {}) {
+        viewModelScope.launch { onSaved(repo.saveSeatMap(map, aircraftId)) }
+    }
+
+    /** Deletes the seat map [id]; the aircraft using it have none then, their seats per cabin kept. */
+    fun deleteSeatMap(id: Long) {
+        viewModelScope.launch { repo.deleteSeatMap(id) }
+    }
+
+    /** Has [aircraftIds] use the seat map [mapId] too; later changes show on every one. */
+    fun useSeatMap(aircraftIds: List<Long>, mapId: Long) {
+        viewModelScope.launch { repo.useSeatMap(aircraftIds, mapId) }
+    }
+
+    /** Aircraft [aircraftId] has no seat map any more (the map stays); its seats stay. */
+    fun removeSeatMap(aircraftId: Long) {
+        viewModelScope.launch { repo.useSeatMap(listOf(aircraftId), null) }
+    }
 
     /** Adds a payment method (id 0) or updates one; [onSaved] gets its id. */
     fun saveMethod(m: PaymentMethod, onSaved: (Long) -> Unit = {}) {
@@ -654,7 +682,10 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
             }
         }
         val icons = AirlineIcons.files(app).map { (key, file) -> Backup.Icon(key, file.name) { file.readBytes() } }
-        withContext(Dispatchers.IO) { Backup.write(out, flights, tracks, info.versionName.orEmpty(), icons = icons, settings = settings(), book = book, aircraft = aircraft) }
+        val seatMaps = repo.allSeatMaps()
+        withContext(Dispatchers.IO) {
+            Backup.write(out, flights, tracks, info.versionName.orEmpty(), icons = icons, settings = settings(), book = book, aircraft = aircraft, seatMaps = seatMaps)
+        }
     }
 
     /** The settings a backup keeps: the theme, Format & Units, Flight card, Online services and the map's view, style and colours. */
@@ -711,7 +742,7 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
             if (archive.book.methods.isEmpty() && archive.book.payees.none { !it.builtIn } && archive.aircraft.isEmpty()) {
                 repo.replaceAll(repo.adopt(flights, archive.book))
             } else {
-                repo.replaceLogbook(flights, archive.book, archive.aircraft)
+                repo.replaceLogbook(flights, archive.book, archive.aircraft, archive.seatMaps)
                 for (a in archive.aircraft) if (a.photo.isNotEmpty()) withContext(Dispatchers.IO) { archive.photo(a) }?.let { repo.setPhoto(a.id, it, a.photoCredit) }
             }
             resolvePendingTimes(ref) // codes, names and times brought up to date now, not at the next start
@@ -734,7 +765,7 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         val newIds = archive.flights.associate { it.id to if (it.id in used) UUID.randomUUID().toString() else it.id }
         val adopted = repo.adopt(archive.flights.map { it.copy(id = newIds.getValue(it.id)) }, archive.book)
         val (report, plan) = importNow(adopted, replace = false, ref, archive.connectionsKnown)
-        repo.addAircraft(archive.aircraft) { a -> withContext(Dispatchers.IO) { archive.photo(a) } }
+        repo.addAircraft(archive.aircraft, archive.seatMaps) { a -> withContext(Dispatchers.IO) { archive.photo(a) } }
         val conflicted = plan.conflicts.map { it.imported.id }.toSet()
         restoreStep { copy(flightsDone = true) }
         var restored = 0
