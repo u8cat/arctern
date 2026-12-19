@@ -135,8 +135,9 @@ private fun sortTrips(trips: List<List<Flight>>, sortKey: String, soonestFirst: 
     "airline" -> trips.sortedBy { it.first().airlineName.ifEmpty { it.first().airlineIata }.lowercase() }
     "distance" -> trips.sortedByDescending { t -> t.sumOf { it.distance } }
     "duration" -> trips.sortedByDescending { tripMinutes(it) ?: 0 }
-    else -> if (soonestFirst) trips.sortedBy { FlightTimes.departureOrDate(it.first()) }
-    else trips.sortedByDescending { FlightTimes.departureOrDate(it.first()) }
+    // By flight date (as the months go), then departure within a date.
+    else -> if (soonestFirst) trips.sortedWith(compareBy({ it.first().flightDate }, { FlightTimes.departureOrDate(it.first()) }))
+    else trips.sortedWith(compareByDescending<List<Flight>> { it.first().flightDate }.thenByDescending { FlightTimes.departureOrDate(it.first()) })
 }
 
 private fun matchesQuery(f: Flight, query: String): Boolean {
@@ -144,7 +145,7 @@ private fun matchesQuery(f: Flight, query: String): Boolean {
     if (q.isEmpty()) return true
     fun m(vararg fields: String) = fields.any { it.contains(q, ignoreCase = true) }
     return m(
-        f.registration,
+        f.registration, f.bookingReference,
         f.airlineName, f.airlineIata, f.airlineIcao,
         f.departureIata, f.departureIcao, f.departureName, f.departureCity, f.departureCountry,
         f.arrivalIata, f.arrivalIcao, f.arrivalName, f.arrivalCity, f.arrivalCountry,
@@ -264,7 +265,8 @@ fun FlightsScreen(
     // from another tab, or a split, merge or edit, keeps the place in the list.
     LaunchedEffect(Unit) {
         snapshotFlow { Triple(sortKey, view, query) }.drop(1).collect {
-            listState.scrollToItem(0)
+            // On the next layout, with the new order: scrolled now, the list would keep the old first trip in place.
+            listState.requestScrollToItem(0)
             searchVisible = true
         }
     }
@@ -620,7 +622,7 @@ fun FlightsScreen(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline)
 
                 Text(
-                    "${display.sumOf { it.size }} of ${flights.size} flights",
+                    "${display.sumOf { it.size }} of " + count(flights.size, "flight"),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
@@ -744,8 +746,8 @@ internal fun issueText(i: Connections.Issue): String {
         Connections.Kind.TOO_FAST ->
             "Connection $other: ${Format.distance(i.distanceKm)} from ${i.from} to ${i.to} in $gap would need $speed."
         Connections.Kind.TOO_SHORT ->
-            if (i.distanceKm <= 0) "Only $gap to connect at ${i.from} ($other); allow at least ${Format.duration(i.neededMinutes)}."
-            else "Only $gap to get from ${i.from} to ${i.to} (${Format.distance(i.distanceKm)}, $other); with check-in it takes about ${Format.duration(i.neededMinutes)}."
+            if (i.distanceKm <= 0) "${if (i.gapMinutes <= 0) "No time" else "Only $gap"} to connect at ${i.from} ($other); allow at least ${Format.duration(i.neededMinutes)}."
+            else "${if (i.gapMinutes <= 0) "No time" else "Only $gap"} to get from ${i.from} to ${i.to} (${Format.distance(i.distanceKm)}, $other); with check-in it takes about ${Format.duration(i.neededMinutes)}."
         Connections.Kind.TRIP_PAYMENT ->
             "A connection flight with its own price or booking reference: these belong to the trip's first flight."
         Connections.Kind.TIME_ORDER -> {

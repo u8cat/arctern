@@ -100,9 +100,23 @@ object FlightTimes {
     /** A local date ([date], UTC-midnight millis) and clock (minutes after midnight) as a wall value (see [localWall]). */
     fun wall(date: Long, minutes: Int): Long = Math.floorDiv(date, DAY) * DAY + minutes * MINUTE
 
+    /**
+     * The time zone of [f]'s departure ([departure]) or arrival airport, by its code on the flight date, from the reference
+     * data once read; null when unknown. Replaceable in tests.
+     */
+    internal var zoneFor: (Flight, Boolean) -> ZoneId? = { f, departure ->
+        ReferenceData.loaded()?.let { r ->
+            val code = if (departure) f.departureIata.ifEmpty { f.departureIcao } else f.arrivalIata.ifEmpty { f.arrivalIcao }
+            code.takeIf { it.isNotEmpty() }?.let { zoneOf(r.airportOn(it, f.flightDate) ?: r.airport(it)) }
+        }
+    }
+
     fun clock(f: Flight, kind: Kind, inUtc: Boolean): Clock? {
         val utc = utc(f, kind)
-        val offset = if (kind.departureSide) f.depUtcOffset else f.arrUtcOffset
+        // The airport's offset at that very instant (summer or winter time, whichever it was then), else the one stored
+        // with the flight for its airport.
+        val offset = utc?.takeIf { !inUtc }?.let { u -> zoneFor(f, kind.departureSide)?.let { offsetMinutes(it, u) } }
+            ?: if (kind.departureSide) f.depUtcOffset else f.arrUtcOffset
         return when {
             utc != null && (inUtc || offset == null) -> clockAt(utc, 0, f.flightDate, utc = true)
             utc != null -> clockAt(utc, offset!!, f.flightDate, utc = false)
@@ -141,7 +155,21 @@ object FlightTimes {
     fun localDepartureHour(f: Flight): Int? = effectiveDepartureClock(f, inUtc = false)?.takeIf { !it.utc }?.hour
 
     /** Minutes from departure to arrival (actual gate times when known), when both instants are known. */
-    fun minutesBetween(f: Flight): Int? = span(effectiveDeparture(f), effectiveArrival(f))
+    fun minutesBetween(f: Flight, now: Long = System.currentTimeMillis()): Int? =
+        if (underWay(f, now)) span(f.depUtc, f.arrUtc) else span(effectiveDeparture(f), effectiveArrival(f))
+
+    /** How long after its actual departure a flight with only a planned arrival may still be under way. */
+    const val UNDER_WAY_MS = 24 * 3_600_000L
+
+    /**
+     * A flight under way: it left ([Flight.actualDepUtc]) within [UNDER_WAY_MS] of [now], and of its arrival only the
+     * planned time is known (no gate arrival or landing yet). Its duration and speed are reckoned from its planned times
+     * both ends, not from its actual departure to its planned arrival.
+     */
+    fun underWay(f: Flight, now: Long = System.currentTimeMillis()): Boolean {
+        val left = f.actualDepUtc ?: return false
+        return f.actualArrUtc == null && f.landingUtc == null && f.arrUtc != null && kotlin.math.abs(now - left) <= UNDER_WAY_MS
+    }
 
     /** Minutes from [from] to [to] when both are known and in that order. */
     fun span(from: Long?, to: Long?): Int? =
@@ -171,7 +199,7 @@ object FlightTimes {
         if (f.scheduledEstimated) return null
         val actual = if (departure) f.actualDepUtc else f.actualArrUtc
         val scheduled = if (departure) f.depUtc else f.arrUtc
-        return if (actual != null && scheduled != null) ((actual - scheduled) / MINUTE).toInt() else null
+        return if (actual != null && scheduled != null) Math.round((actual - scheduled) / MINUTE.toDouble()).toInt() else null
     }
 
     /** The local date of [instant] in [zone], as UTC-midnight millis. */

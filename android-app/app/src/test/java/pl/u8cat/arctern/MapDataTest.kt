@@ -5,6 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.ui.map.MapData
 import pl.u8cat.arctern.ui.map.MapPalette
 import pl.u8cat.arctern.ui.map.MapStyle
@@ -30,6 +31,20 @@ class MapDataTest {
         assertEquals(RouteColors.Band.THREE_FOUR.ordinal, props.getInt("band"))
         assertEquals("#C6005D", props.getString("color"))
         assertEquals(3, props.getInt("flown"))
+    }
+
+    @Test
+    fun aTappedRoute_listsItsFlightsBothWays() {
+        val lhr = 51.47 to -0.45
+        fun flown(id: String, a: Pair<Double, Double>, b: Pair<Double, Double>) =
+            FlightRoute(a.first, a.second, b.first, b.second, Flight(id = id, flightDate = 0L))
+        val routes = listOf(flown("out", fra, jfk), flown("other", fra, lhr), flown("back", jfk, fra))
+        val features = JSONObject(MapData.routes(routes, MapData.airports(routes, null), dark = false)).getJSONArray("features")
+        // Each line says which pair it is, as numbered by flightsOn.
+        assertEquals(listOf(0, 1), (0 until features.length()).map { features.getJSONObject(it).getJSONObject("properties").getInt("k") })
+        assertEquals(listOf("out", "back"), MapData.flightsOn(routes, 0).map { it.id })
+        assertEquals(listOf("other"), MapData.flightsOn(routes, 1).map { it.id })
+        assertTrue(MapData.flightsOn(routes, 5).isEmpty()) // a pair no longer there
     }
 
     @Test

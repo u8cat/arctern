@@ -138,7 +138,7 @@ object Tracks {
             val name = qName.substringAfter(':')
             val value = text.toString().trim()
             when {
-                name == "ele" && gpxPoint != null -> gpxPoint = gpxPoint?.copy(alt = value.toDoubleOrNull())
+                name == "ele" && gpxPoint != null -> gpxPoint = gpxPoint?.copy(alt = value.toDoubleOrNull()?.takeIf { it.isFinite() })
                 name == "time" && gpxPoint != null -> gpxPoint = gpxPoint?.copy(time = parseTime(value))
                 name == "trkpt" -> gpxPoint?.let { trackPoints += it }.also { gpxPoint = null }
                 name == "rtept" -> gpxPoint?.let { routePoints += it }.also { gpxPoint = null }
@@ -164,7 +164,7 @@ object Tracks {
         private fun point(lat: String?, lon: String?, alt: String?): Point? {
             val la = lat?.toDoubleOrNull() ?: return null
             val lo = lon?.toDoubleOrNull() ?: return null
-            return if (la in -90.0..90.0 && lo in -180.0..180.0) Point(la, lo, alt?.toDoubleOrNull()) else null
+            return if (la in -90.0..90.0 && lo in -180.0..180.0) Point(la, lo, alt?.toDoubleOrNull()?.takeIf { it.isFinite() }) else null
         }
     }
 }

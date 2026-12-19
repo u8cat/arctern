@@ -214,7 +214,7 @@ internal fun FlightDetailScreen(
             NumbersCard(flight, milestones, taxi, displacement)
             if (onAttachTrack != null) TrackCard(flight, trackPreview, onAttachTrack, onRemoveTrack)
             if (flight.notes.isNotBlank()) {
-                PanelCard {
+                PanelCard(Modifier.fillMaxWidth()) {
                     Text("Notes", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
                     Spacer(Modifier.height(6.dp))
                     Text(flight.notes, style = MaterialTheme.typography.bodyMedium)

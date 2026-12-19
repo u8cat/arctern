@@ -216,7 +216,13 @@ object Flightera {
         return if (isTerminal) "" else g
     }
 
-    private fun code(s: String) = s.replace(" ", "").uppercase(Locale.ROOT)
+    /** A flight number to ask for and compare: no spaces, upper case, no zeros before its number ("LH0400" is "LH400"). */
+    internal fun code(s: String): String {
+        val n = s.replace(" ", "").uppercase(Locale.ROOT)
+        val designator = pl.u8cat.arctern.data.Enricher.designator(n) ?: return n
+        val rest = n.removePrefix(designator)
+        return designator + rest.trimStart('0').ifEmpty { rest.takeLast(1) }
+    }
 
     internal fun JSONObject.text(name: String): String = if (isNull(name)) "" else optString(name).trim()
 

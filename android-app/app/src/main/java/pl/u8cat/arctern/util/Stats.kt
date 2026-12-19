@@ -114,12 +114,15 @@ object Stats {
         }
 
         private fun link(iata: String, icao: String) {
-            if (iata.isNotBlank() && icao.isNotBlank()) iataOf.putIfAbsent(norm(icao), norm(iata))
+            iata(iata)?.let { if (icao.isNotBlank()) iataOf.putIfAbsent(norm(icao), it) }
         }
 
         private fun norm(code: String) = code.trim().uppercase(Locale.ROOT)
 
-        fun of(iata: String, icao: String): String = norm(iata).ifEmpty { norm(icao).let { iataOf[it] ?: it } }
+        /** An IATA code: 3 characters (an ICAO code typed where the IATA one goes is none). */
+        private fun iata(code: String) = norm(code).takeIf { it.length == 3 }
+
+        fun of(iata: String, icao: String): String = iata(iata) ?: norm(icao).ifEmpty { norm(iata) }.let { iataOf[it] ?: it }
 
         fun departure(f: Flight): String = of(f.departureIata, f.departureIcao)
 

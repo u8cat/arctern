@@ -83,6 +83,8 @@ import pl.u8cat.arctern.util.Online
 import pl.u8cat.arctern.util.Records
 import pl.u8cat.arctern.util.TimeStats
 import pl.u8cat.arctern.util.Units
+import kotlin.math.roundToInt
+import pl.u8cat.arctern.util.ClockStyle
 
 @Composable
 private fun RankingRow(rank: Int, name: String, value: String, highlight: Boolean = false, onClick: (() -> Unit)? = null, flag: Boolean = false) {
@@ -292,11 +294,18 @@ private fun SpendingPanel(spend: Money.Spend) {
                 //     append(" Other currencies are converted at the exchange rate of the day each payment was made (for one without a date, the trip's earliest payment date, else its flight date); points at the value set for them.")
                 // }
                 if (spend.unvalued.isNotEmpty()) append(" ${spend.unvalued.joinToString()} ${if (spend.unvalued.size == 1) "has" else "have"} no value: set one in Settings → Payments.")
+                if (spend.noCurrency) append(" Payments without a currency aren't counted: give them one.")
                 if (spend.unconverted.isNotEmpty()) {
-                    append(" No exchange rate for ${spend.unconverted.joinToString()}.")
-                    if (!Online.isOn(Online.Service.EXCHANGE_RATES)) append(" Turn on Exchange rates in Settings → Online services.")
+                    if (spend.target !in ExchangeRates.CURRENCIES) {
+                        append(" There are no exchange rates for ${spend.target}: choose another currency in Settings → Format & Units to see totals.")
+                    } else {
+                        append(" No exchange rate for ${spend.unconverted.joinToString()}.")
+                        if (!Online.isOn(Online.Service.EXCHANGE_RATES) && spend.unconverted.any { it in ExchangeRates.CURRENCIES }) {
+                            append(" Turn on Exchange rates in Settings → Online services.")
+                        }
+                    }
                 }
-                if (spend.target.isEmpty()) append(" Choose a currency in Settings → Units to see totals in it.")
+                if (spend.target.isEmpty()) append(" Choose a currency in Settings → Format & Units to see totals in it.")
             })
         }
     }
@@ -316,7 +325,7 @@ private fun DelayGroupPanel(title: String, groups: List<TimeStats.DelayGroup>, o
             for (g in visible) {
                 InfoRow(
                     g.label,
-                    Format.duration(g.delays.averageLateMinutes.toInt()).let { if (it == "—") "0${Format.UNIT_SPACE}m" else it } + " avg",
+                    Format.duration(g.delays.averageLateMinutes.roundToInt()).let { if (it == "—") "0${Format.UNIT_SPACE}m" else it } + " avg",
                     note = "${g.delays.count} flight${if (g.delays.count == 1) "" else "s"} · ${Format.percent(g.delays.onTimeShare)} on time · " +
                         Format.longDuration(g.delays.totalLateMinutes.toLong()).let { if (it == "—") "0${Format.UNIT_SPACE}m" else it } + " in all",
                     onClick = { onClick(g) },
@@ -370,6 +379,8 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
     var year by rememberSaveable { mutableIntStateOf(0) } // 0 = all years
     var byDistance by rememberSaveable { mutableStateOf(false) }
     val years = remember(taken) { Stats.years(taken) }
+    // A year whose flights are all gone (deleted, moved, cancelled) is no filter any more: its chip may be gone too.
+    if (year != 0 && year !in years) year = 0
     val flights = remember(taken, year) { if (year == 0) taken else Stats.flightsForYear(taken, year) }
     val ratesOn = Online.isOn(Online.Service.EXCHANGE_RATES)
     LaunchedEffect(Units.currency, ratesOn) { vm.refreshExchangeRatesIfNeeded() }
@@ -455,8 +466,10 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
     }
 
     detail?.let { (title, list) ->
+        // As the flights are now: one deleted or changed from its page shows so on the way back.
+        val current = remember(taken) { taken.associateBy { it.id } }
         // The early and night flights: what matters is when they left and landed.
-        RankingDetailScreen(title, list, rankingListState, onBack = { detail = null }, onFlightClick = { flightDetail = it },
+        RankingDetailScreen(title, list.mapNotNull { current[it.id] }, rankingListState, onBack = { detail = null }, onFlightClick = { flightDetail = it },
             times = list === early || list === night)
         return
     }
@@ -508,7 +521,7 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
                     Spacer(Modifier.height(2.dp))
                     HighlightTile(
                         Icons.Default.FlightTakeoff, topAircraft?.label ?: "—",
-                        "Aircraft · ${topAircraft?.count ?: 0} flights",
+                        "Aircraft · " + count(topAircraft?.count ?: 0, "flight"),
                         MaterialTheme.colorScheme.primary,
                         Modifier.fillMaxWidth(),
                         onClick = if (topAircraft != null) {
@@ -517,7 +530,7 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
                     )
                     HighlightTile(
                         Icons.Default.AirlineSeatReclineExtra, topAirline?.label ?: "—",
-                        "Airline · ${topAirline?.count ?: 0} flights",
+                        "Airline · " + count(topAirline?.count ?: 0, "flight"),
                         MaterialTheme.colorScheme.tertiary,
                         Modifier.fillMaxWidth(),
                         onClick = if (topAirline != null) {
@@ -526,7 +539,7 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
                     )
                     HighlightTile(
                         Icons.Default.Route, topRoute?.label ?: "—",
-                        "Route · ${topRoute?.count ?: 0} flights",
+                        "Route · " + count(topRoute?.count ?: 0, "flight"),
                         MaterialTheme.colorScheme.secondary,
                         Modifier.fillMaxWidth(),
                         onClick = if (topRoute != null) {
@@ -598,16 +611,16 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SectionHeader("Highlights")
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        StatTile("${early.size}", "Early (5–8am)", Icons.Default.Schedule, MaterialTheme.colorScheme.primary, Modifier.weight(1f),
+                        StatTile("${early.size}", if (Units.clock == ClockStyle.H24) "Early (05–08)" else "Early (5–8am)", Icons.Default.Schedule, MaterialTheme.colorScheme.primary, Modifier.weight(1f),
                             onClick = { detail = "Early flights (leaving 5–8am)" to early })
-                        StatTile("${night.size}", "Night (10pm–5am)", Icons.Default.Schedule, MaterialTheme.colorScheme.tertiary, Modifier.weight(1f),
+                        StatTile("${night.size}", if (Units.clock == ClockStyle.H24) "Night (22–05)" else "Night (10pm–5am)", Icons.Default.Schedule, MaterialTheme.colorScheme.tertiary, Modifier.weight(1f),
                             onClick = { detail = "Night flights (leaving 10pm–5am)" to night })
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         StatTile("${wideBody.size}", "Wide-body", Icons.Default.FlightTakeoff, MaterialTheme.colorScheme.secondary, Modifier.weight(1f),
                             onClick = { detail = "Wide-body flights" to wideBody })
                         busiestYear?.let { (y, count) ->
-                            StatTile("$y", "Busiest year ($count flts)", Icons.Default.EmojiEvents, MaterialTheme.colorScheme.primary, Modifier.weight(1f),
+                            StatTile("$y", "Busiest year ($count ${if (count == 1) "flt" else "flts"})", Icons.Default.EmojiEvents, MaterialTheme.colorScheme.primary, Modifier.weight(1f),
                                 onClick = { detail = "Flights in $y" to Stats.flightsForYear(flights, y) })
                         } ?: StatTile("—", "Busiest year", Icons.Default.EmojiEvents, MaterialTheme.colorScheme.primary, Modifier.weight(1f))
                     }

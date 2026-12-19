@@ -78,10 +78,11 @@ interface FlightDao {
     /**
      * Saves flights with their payments, each linked to the aircraft of its registration (made if new). With [insert]
      * they are added or replace the flight with their id; otherwise only flights still there are updated. Payment ids
-     * of methods or payees that no longer exist are dropped (an old step of the edit history, say).
+     * of methods or payees that no longer exist are dropped (an old step of the edit history, say). Aircraft left with
+     * nothing go, unless [keepBare] (their photos still to come).
      */
     @Transaction
-    suspend fun save(flights: List<Flight>, insert: Boolean) {
+    suspend fun save(flights: List<Flight>, insert: Boolean, keepBare: Boolean = false) {
         val methods = methodIds().toHashSet()
         val payees = payeeIds().toHashSet()
         for (f in flights) {
@@ -96,7 +97,7 @@ interface FlightDao {
                 })
             }
         }
-        deleteBareUnusedAircraft()
+        if (!keepBare) deleteBareUnusedAircraft()
     }
 
     @Transaction

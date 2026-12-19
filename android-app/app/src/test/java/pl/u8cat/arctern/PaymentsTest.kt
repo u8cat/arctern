@@ -14,6 +14,8 @@ import pl.u8cat.arctern.data.Payment
 import pl.u8cat.arctern.data.PaymentBook
 import pl.u8cat.arctern.data.PaymentMethod
 import pl.u8cat.arctern.ui.screens.age
+import pl.u8cat.arctern.ui.screens.toPayment
+import pl.u8cat.arctern.ui.screens.PaymentDraft
 import pl.u8cat.arctern.ui.screens.builtText
 import pl.u8cat.arctern.ui.screens.paymentPickerStart
 import pl.u8cat.arctern.ui.screens.payeeLabel
@@ -65,6 +67,30 @@ class PaymentsTest {
         assertEquals(152.5, total.amount!!, 1e-9)
         assertEquals("EUR", total.currency)
         assertEquals("EUR 152.50", Payments.format(total))
+    }
+
+    @Test
+    fun aPaymentOpenedAndSavedUnchanged_keepsItsAmount_inEveryNumberStyle() {
+        // 12.345 KWD written into the form as "12.345" read back as 12,345 in the 1.234,5 style.
+        val payments = listOf(Payment(12.345, "KWD", adjustment = 0.025), Payment(1234.5, "EUR"), Payment(-80.0, "USD"), Payment(0.5, "GBP"))
+        for (style in NumberStyle.entries) {
+            Units.numbers = style
+            for (p in payments) assertEquals("$style", p, PaymentDraft.of(p).toPayment(PaymentBook()))
+        }
+        Units.numbers = NumberStyle.POINT_COMMA
+        assertEquals("12,345", PaymentDraft.of(payments[0]).amount)
+        assertEquals("2,5", PaymentDraft.of(payments[0]).adjustment)
+        assertEquals("+2,5\u2006\u2060%", Payments.percentShown(0.025)) // as the screen shows it
+        assertEquals("+2.5%", Payments.percent(0.025)) // as files write it, in any style
+    }
+
+    @Test
+    fun boughtOn_isTheFirstPaymentsDate_notARefunds() {
+        val paid = Payment(100.0, "EUR", date = day("2026-02-01"))
+        val refund = Payment(-30.0, "EUR", date = day("2026-03-25")) // after the flight
+        assertEquals(day("2026-02-01"), Payments.boughtOn(listOf(refund, paid)))
+        assertNull(Payments.boughtOn(listOf(refund, paid.copy(date = null)))) // only the refund dated: not known
+        assertEquals(day("2026-01-10"), Payments.boughtOn(listOf(refund.copy(date = day("2026-01-10"), amount = 0.0), paid))) // free, but paid then
     }
 
     @Test
@@ -251,6 +277,10 @@ class PaymentsTest {
         assertEquals(250 + 51.0 + 89.1 / 0.9, spend.total!!, 1e-9)
         assertEquals(setOf("Avios"), spend.unvalued)
         assertTrue(spend.converted)
+        // A payment without a currency is said so, not named "?".
+        val bare = Money.spend(listOf(flight.copy(id = "d", payments = listOf(Payment(30.0, "")))), "USD", rates, book)!!
+        assertTrue(bare.noCurrency)
+        assertEquals(emptySet<String>(), bare.unconverted)
     }
 
     @Test

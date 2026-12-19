@@ -45,5 +45,17 @@ class GeodesicTest {
         assertEquals(5554.5, f.distance, 2.0) // the spherical value was about 5,540 km
         assertEquals(f, Enricher.refreshDerived(f, ref))
         assertNull(Enricher.airportDistanceKm(jfk, lhr.copy(lat = 0.0, lon = 0.0)))
+        // An ICAO code typed where the IATA code goes: the ICAO code, and the IATA code found from it.
+        val both = ReferenceData(mapOf("JFK" to jfk, "KJFK" to jfk, "LHR" to lhr, "EGLL" to lhr), emptyMap(), emptyMap())
+        val typed = Enricher.enrich(Flight(id = "2", flightDate = 0L, departureIata = "egll", arrivalIata = "JFK"), both)
+        assertEquals("LHR" to "EGLL", typed.departureIata to typed.departureIcao)
+    }
+
+    @Test
+    fun acrossTheDateLine_theShortWay_onTheEllipsoid() {
+        assertEquals(2 * 111.3194908, Enricher.geodesicKm(0.0, 179.0, 0.0, -179.0), 1e-6)
+        assertEquals(2 * 111.3194908, Enricher.geodesicKm(0.0, -179.0, 0.0, 179.0), 1e-6)
+        // Honolulu to Tokyo Narita: the same whichever way the longitudes are written.
+        assertEquals(Enricher.geodesicKm(21.32, -157.92, 35.76, 140.39 - 360), Enricher.geodesicKm(21.32, -157.92, 35.76, 140.39), 1e-6)
     }
 }

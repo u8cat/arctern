@@ -311,6 +311,30 @@ class SeatMapTest {
     }
 
     @Test
+    fun aSeatsMarks_outliveWhatStandsInItsPlace_andRunsOfRowsGoFrontToBack() {
+        val m = SeatMap(sections = listOf(Section('Y', 1, 3, "ABC DEF"))).withMark("2A", SeatMap.Mark.NO_WINDOW, true).withTaken("2A", Kind.CLOSET)
+        val back = SeatMaps.fromJson(SeatMaps.toJson(m))!!
+        assertEquals(Kind.CLOSET, back.taken["2A"])
+        assertEquals(setOf(SeatMap.Mark.NO_WINDOW), back.marksOf("2A")) // for when the seat is put back
+        assertEquals(m.normalized(), back)
+        // A deck's runs of rows front to back, whatever their order in the list (rows added in front come last).
+        val two = SeatMap(sections = listOf(Section('Y', 10, 30, "ABC DEF"), Section('C', 8, 9, "A EF K")))
+        assertEquals(listOf(8, 10), two.sectionsOf(SeatMap.MAIN).map { it.first })
+    }
+
+    @Test
+    fun lettersThatCantBeUsed_sayWhy() {
+        assertNull(SeatMap.lettersProblem("abc def"))
+        assertEquals("Each letter only once: A repeats", SeatMap.lettersProblem("AAB CDE"))
+        assertEquals("Each letter only once: A, C repeat", SeatMap.lettersProblem("AAC C"))
+        assertEquals("Only letters A to Z, a space for each aisle: ABC DEF", SeatMap.lettersProblem("AB1 CD"))
+        assertEquals("Type the letters, a space for each aisle: ABC DEF", SeatMap.lettersProblem("  "))
+        assertEquals("5 blocks of seats: 4 at most", SeatMap.lettersProblem("A B C D E"))
+        assertEquals("5 seats to a block at most", SeatMap.lettersProblem("ABCDEF GH"))
+        assertEquals("13 seats across: 12 at most", SeatMap.lettersProblem("ABCDE FGHJK LMN"))
+    }
+
+    @Test
     fun aMapStandsOnItsOwn_withItsAirlineTypeAndName() {
         // Its type in JSON (backups, files), upper-cased; titled without an aircraft.
         val map = a320.copy(airline = "Example Air", name = "Short", typeCode = "a20n")

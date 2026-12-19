@@ -35,6 +35,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -127,7 +128,7 @@ fun MapScreen(vm: ArcternViewModel = viewModel()) {
     var markerColor by remember { mutableIntStateOf(MapPrefs.markerColor(context)) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
 
-    // Flight opened from an airport card; drawn over the map so the map keeps its place.
+    // Flight opened from an airport's or a route's card; drawn over the map so the map keeps its place.
     var detailId by rememberSaveable { mutableStateOf<String?>(null) }
     val detail = detailId?.let { id -> flights.firstOrNull { it.id == id } }
 
@@ -171,11 +172,15 @@ fun MapScreen(vm: ArcternViewModel = viewModel()) {
                 // Space around the globe, seen through the map; always see-through, so a switch between light and
                 // dark only restyles the map and keeps its view.
                 SpaceBackdrop(dark, { sky.value }, Modifier.fillMaxSize())
+                // A view kept only once there are airports: the one before them is no view of the user's.
+                val hasAirports = rememberUpdatedState(airports.isNotEmpty())
                 ArcternMap(
                     style = style,
                     data = listOfNotNull(MapStyle.AIRPORTS to airportJson, routeJson?.let { MapStyle.ROUTES to it }).toMap(),
                     modifier = Modifier.fillMaxSize(),
                     transparent = true,
+                    // Placed again once the airports are in (the tab's flights or the reference data read late).
+                    cameraKey = airports.isNotEmpty(),
                     placeCamera = { map, width, height ->
                         val v = lastView
                         if (v == null) placeCamera(map, airports, globe = viewId == "globe", width, height)
@@ -188,7 +193,7 @@ fun MapScreen(vm: ArcternViewModel = viewModel()) {
                     onCamera = { c ->
                         c.target?.let {
                             sky.value = SkyView(it.latitude, it.longitude, c.bearing)
-                            lastView = doubleArrayOf(it.latitude, it.longitude, c.zoom, c.bearing)
+                            if (hasAirports.value) lastView = doubleArrayOf(it.latitude, it.longitude, c.zoom, c.bearing)
                         }
                     },
                     onClick = { map, at ->
@@ -198,15 +203,17 @@ fun MapScreen(vm: ArcternViewModel = viewModel()) {
                         val line = if (airport != null) null else map.queryRenderedFeatures(
                             RectF(at.x - touch / 2, at.y - touch / 2, at.x + touch / 2, at.y + touch / 2), MapStyle.ROUTE_LAYER,
                         ).firstOrNull()
-                        if (airport !== selected) expanded = false
-                        selected = airport
-                        route = line?.let { f ->
+                        val tapped = line?.let { f ->
                             MapRoute(
                                 f.getStringProperty("from") ?: "?",
                                 f.getStringProperty("to") ?: "?",
                                 RouteColors.Use(f.getNumberProperty("flown")?.toInt() ?: 0, f.getNumberProperty("upcoming")?.toInt() ?: 0),
+                                f.getNumberProperty("k")?.toInt()?.let { MapData.flightsOn(routes, it) }.orEmpty(),
                             )
                         }
+                        if (airport !== selected || tapped != route) expanded = false
+                        selected = airport
+                        route = tapped
                     },
                 )
 
@@ -233,7 +240,15 @@ fun MapScreen(vm: ArcternViewModel = viewModel()) {
                         modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp),
                     )
                 }
-                route?.let { RouteCard(it, Modifier.align(Alignment.BottomCenter).padding(16.dp)) }
+                route?.let { r ->
+                    RouteCard(
+                        route = r,
+                        expanded = expanded,
+                        onToggle = { expanded = !expanded },
+                        onFlightClick = { detailId = it.id },
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp),
+                    )
+                }
 
                 when {
                     loading -> {
@@ -338,11 +353,12 @@ private fun OptionRow(label: String, selected: Boolean, onClick: () -> Unit) {
 
 @Composable
 private fun ColorSwatches(selected: Int, onSelect: (Int) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+    // Spread over the panel's width: six at a fixed spacing were wider than the panel.
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         markerColors.forEach { color ->
             Box(
                 modifier = Modifier
-                    .size(26.dp)
+                    .size(24.dp)
                     .clip(CircleShape)
                     .background(Color(color))
                     .border(

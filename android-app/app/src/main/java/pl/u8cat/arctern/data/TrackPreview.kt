@@ -35,7 +35,7 @@ data class TrackPreview(val points: Int, val maxAltitude: Double?, val profile: 
         /** The preview of a track's [points]; without altitudes, no profile. */
         fun of(points: List<Tracks.Point>): TrackPreview {
             val path = simplify(points, PATH_POINTS)
-            val altitudes = points.mapNotNull { it.alt }
+            val altitudes = points.mapNotNull { p -> p.alt?.takeIf { it.isFinite() } } // "NaN" in a file is none
             if (altitudes.size < 2) return TrackPreview(points.size, altitudes.maxOrNull(), emptyList(), path)
             val n = minOf(PROFILE_POINTS, altitudes.size)
             val profile = (0 until n).map { i ->

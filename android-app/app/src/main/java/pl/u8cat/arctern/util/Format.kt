@@ -13,10 +13,6 @@ import java.util.TimeZone
 
 object Format {
 
-    private val isoFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
-        timeZone = TimeZone.getTimeZone("UTC")
-    }
-
     /** Formatters by language, date style and weekday or not, made once each. */
     private val dateFormatters = java.util.concurrent.ConcurrentHashMap<Triple<Locale, DateStyle, Boolean>, DateTimeFormatter>()
 
@@ -49,12 +45,12 @@ object Format {
         (22..28).map { day -> dateWithWeekday(java.time.LocalDate.of(2026, month, day).toEpochDay() * 86_400_000L) }
     }
 
-    fun iso(millis: Long): String = isoFmt.format(Date(millis))
+    fun iso(millis: Long): String = java.time.LocalDate.ofEpochDay(Math.floorDiv(millis, 86_400_000L)).toString()
 
-    fun parseIso(dateStr: String): Long? = try {
-        isoFmt.parse(dateStr)?.time
-    } catch (e: Exception) {
-        null
+    /** A date at the start of [dateStr], `yyyy-MM-dd`, as UTC-midnight millis; null if it doesn't start with a real one. */
+    fun parseIso(dateStr: String): Long? {
+        val m = Regex("""^\s*(\d{4}-\d{2}-\d{2})""").find(dateStr) ?: return null
+        return runCatching { java.time.LocalDate.parse(m.groupValues[1]).toEpochDay() * 86_400_000L }.getOrNull()
     }
 
     fun year(millis: Long): Int =
@@ -305,28 +301,53 @@ object Format {
             .apply { minimumFractionDigits = decimals; maximumFractionDigits = decimals }.format(x)
     }
 
-    /** An amount as plain text for files and fields: "1234.5", without grouping or trailing zeros. */
+    /** An amount as plain text for files: "1234.5", without grouping or trailing zeros. */
     fun plainAmount(amount: Double): String = java.math.BigDecimal.valueOf(amount).stripTrailingZeros().toPlainString()
 
+    /** The decimal point of the user's number style ([Units.numbers]): "." or ",". */
+    fun decimalPoint(): Char = java.text.DecimalFormatSymbols.getInstance(Units.numbers.locale).decimalSeparator
+
     /**
-     * A price as typed or imported: "1234.50", "1,234.50", "1.234,50", "CNY 1234", "1234 usd", "€89". Gives the amount
-     * and the currency code found in the text ("" if none), or null when there is no amount.
+     * An amount to type in a field: [plainAmount] with the user's decimal point ("1234,5"), so that reading it back
+     * ([parsePrice] with that point) gives the same amount: "12.345" would be read as 12,345 in a "1.234,5" style.
      */
-    fun parsePrice(text: String): Pair<Double, String>? {
+    fun fieldAmount(amount: Double): String = plainAmount(amount).replace('.', decimalPoint())
+
+    /**
+     * A price as typed or imported: "1234.50", "1,234.50", "1.234,50", "1 234,50", "1’234.50", "CNY 1234", "1234 usd",
+     * "€89". Gives the amount and the currency code found in the text ("" if none), or null when there is no amount.
+     * Spaces and apostrophes between digits group them. A lone "." or "," is the decimal point when the part before it
+     * is 0 ("0,125"); else, with the user's [decimal] point given, when it is that one or isn't followed by exactly 3
+     * digits; without, a lone "," only when not followed by exactly 3 digits ("12,5" vs "1,234"), a lone "." always.
+     */
+    fun parsePrice(text: String, decimal: Char? = null): Pair<Double, String>? {
         val symbol = mapOf('€' to "EUR", '£' to "GBP")
         val code = Regex("(?<![A-Za-z])[A-Za-z]{3}(?![A-Za-z])").find(text)?.value?.uppercase(Locale.ROOT)
             ?.let { if (it == "RMB") "CNY" else it }
             ?: text.firstNotNullOfOrNull { symbol[it] }.orEmpty()
-        val raw = Regex("\\d[\\d.,]*").find(text)?.value?.trimEnd('.', ',') ?: return null
+        val grouping = " \u00A0\u202F\u2009'’"
+        val raw = Regex("\\d(?:[\\d.,]|[$grouping](?=\\d))*").find(text)?.value?.filterNot { it in grouping }?.trimEnd('.', ',')
+            ?: return null
         val dot = raw.lastIndexOf('.')
         val comma = raw.lastIndexOf(',')
-        val decimal = when {
+        // A separator alone of its kind: the decimal point, or grouping ("1,234"; "1.234" in a "1.234,5" style).
+        fun lone(sep: Char, at: Int): Boolean {
+            val after = raw.length - at - 1
+            return when {
+                raw.count { it == sep } != 1 -> false
+                raw.substring(0, at).trimStart('0').isEmpty() -> true
+                decimal != null -> sep == decimal || after != 3
+                sep == ',' -> after != 3
+                else -> true
+            }
+        }
+        val point = when {
             dot >= 0 && comma >= 0 -> if (dot > comma) '.' else ','
-            comma >= 0 -> if (raw.count { it == ',' } == 1 && raw.length - comma - 1 != 3) ',' else null // "12,5" vs "1,234"
-            dot >= 0 -> if (raw.count { it == '.' } == 1) '.' else null // "12.5" vs "1.234.567"
+            comma >= 0 -> if (lone(',', comma)) ',' else null
+            dot >= 0 -> if (lone('.', dot)) '.' else null
             else -> null
         }
-        val amount = raw.filter { it.isDigit() || it == decimal }.replace(',', '.').toDoubleOrNull() ?: return null
+        val amount = raw.filter { it.isDigit() || it == point }.replace(',', '.').toDoubleOrNull() ?: return null
         return amount to code
     }
 }

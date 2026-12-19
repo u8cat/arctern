@@ -114,6 +114,9 @@ class StatisticsTest {
         // Along a track, the distance already is the route flown: DESNZ's 8% uplift comes off.
         val tracked = short.copy(distance = 1080.0, trackDistance = 1080.0)
         assertEquals(73.44, Emissions.of(tracked)!!.co2, 1e-9)
+        // The band by the distance the factors apply to: 530 km along a track is 491 km as the crow flies, domestic.
+        val near = short.copy(distance = 530.0, trackDistance = 530.0)
+        assertEquals(Emissions.factor(490.0, short.cabinClass).co2 * 530.0 / 1.08, Emissions.of(near)!!.co2, 1e-9)
     }
 
     @Test
@@ -144,6 +147,24 @@ class StatisticsTest {
         val tracked = Records.of(listOf(a.copy(trackDistance = 1050.0, distance = 1050.0)), ref).fastest!!
         assertEquals(1050.0 / (165 / 60.0), tracked.value, 1e-9)
         assertFalse(tracked.estimated)
+    }
+
+    @Test
+    fun aFlightUnderWay_isTimedByItsPlannedTimes() {
+        // Planned to leave 3 h ago and arrive in 5 h (8 h); left an hour ago, not arrived yet.
+        val now = System.currentTimeMillis() / 60_000 * 60_000
+        val hour = 3_600_000L
+        val f = base.copy(depUtc = now - 3 * hour, arrUtc = now + 5 * hour, actualDepUtc = now - hour)
+        assertTrue(FlightTimes.underWay(f, now))
+        assertEquals(8 * 60, FlightTimes.minutesBetween(f, now)) // not 6 h, from its actual departure
+        assertEquals(TimeStats.Speed(5555.0 / (455 / 60.0), estimated = true), TimeStats.speed(f, taxi))
+        // A day on, its actual departure against its planned arrival, as for any flight.
+        assertFalse(FlightTimes.underWay(f, now + 25 * hour))
+        assertEquals(6 * 60, FlightTimes.minutesBetween(f, now + 25 * hour))
+        // Arrived, its actual times.
+        val arrived = f.copy(actualArrUtc = now + 4 * hour)
+        assertFalse(FlightTimes.underWay(arrived, now))
+        assertEquals(5 * 60, FlightTimes.minutesBetween(arrived, now))
     }
 
     @Test
@@ -200,6 +221,12 @@ class StatisticsTest {
         // An end without a code is no airport: no "First time at ?".
         val noCode = flight("3", "SIN", "", "2025-01-03T08:00:00Z", "2025-01-03T10:00:00Z")
         assertFalse(Milestones.of(listOf(one, two, noCode), ref = null).any { it.text.startsWith("First time at ?") })
+        val typed = Milestones.of(listOf(one, two.copy(aircraftName = "Airbus A350-900")), ref = null)
+        assertTrue(typed.any { it.text == "First Airbus A350-900 flight" })
+        // An ICAO code typed where the IATA code goes is the same airport as its IATA code.
+        val icao = flight("4", "EGLL", "FRA", "2025-01-04T08:00:00Z", "2025-01-04T09:30:00Z").copy(departureIcao = "EGLL")
+        val names = Stats.AirportNames(listOf(icao, one.copy(departureIcao = "EGLL")))
+        assertEquals("LHR", names.departure(icao))
         assertEquals("21st", Milestones.ordinal(21))
         assertEquals("112th", Milestones.ordinal(112))
     }

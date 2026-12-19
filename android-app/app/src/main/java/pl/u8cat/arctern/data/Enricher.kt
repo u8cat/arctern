@@ -76,7 +76,8 @@ object Enricher {
         val a = 6378137.0
         val f = 1 / 298.257223563
         val b = a * (1 - f)
-        val l = Math.toRadians(lon2 - lon1)
+        // The difference the short way, across the date line too (-180° to 180°).
+        val l = Math.toRadians(((lon2 - lon1) % 360 + 540) % 360 - 180)
         val u1 = atan((1 - f) * tan(Math.toRadians(lat1)))
         val u2 = atan((1 - f) * tan(Math.toRadians(lat2)))
         val sinU1 = sin(u1)
@@ -266,7 +267,24 @@ object Enricher {
         return durationMinutes(f.depLocalDate ?: f.flightDate, d.hour, d.minute, a.hour, a.minute, dep.takeIf { !d.utc }, arr.takeIf { !a.utc })
     }
 
-    fun enrich(flight: Flight, ref: ReferenceData): Flight {
+    /**
+     * An airport code of 4 characters in an IATA field (an ICAO code typed or imported there) moved to the ICAO field,
+     * when that is empty or the same, for the IATA code to be found.
+     */
+    private fun Flight.withIcaoCodesInPlace(): Flight {
+        fun icao(code: String) = code.trim().length == 4
+        var f = this
+        if (icao(departureIata) && (departureIcao.isBlank() || departureIcao.trim().equals(departureIata.trim(), ignoreCase = true))) {
+            f = f.copy(departureIata = "", departureIcao = departureIata.trim().uppercase(Locale.ROOT))
+        }
+        if (icao(arrivalIata) && (arrivalIcao.isBlank() || arrivalIcao.trim().equals(arrivalIata.trim(), ignoreCase = true))) {
+            f = f.copy(arrivalIata = "", arrivalIcao = arrivalIata.trim().uppercase(Locale.ROOT))
+        }
+        return f
+    }
+
+    fun enrich(given: Flight, ref: ReferenceData): Flight {
+        val flight = given.withIcaoCodesInPlace()
         // Codes get reused, so names come only from an entry that clearly applied on the flight date (overriding the
         // often-outdated names in import files). Coordinates/timezone fall back to today's entry for the code.
         val depCode = flight.departureIata.ifEmpty { flight.departureIcao }

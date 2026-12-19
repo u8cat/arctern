@@ -139,6 +139,9 @@ class ReferenceData(
         @Volatile
         private var instance: ReferenceData? = null
 
+        /** The reference data once read ([get]), else null. */
+        fun loaded(): ReferenceData? = instance
+
         suspend fun get(context: Context): ReferenceData =
             instance ?: withContext(Dispatchers.IO) {
                 instance ?: load(context).also { instance = it }

@@ -98,6 +98,8 @@ class BackupTest {
                 Backup.open(file).use { assertEquals(settings.toString(), it.settings.toString()) }
                 file.outputStream().use { Backup.write(it, listOf(full), emptyList(), "test") }
                 Backup.open(file).use { assertNull(it.settings) }
+                // A backup with no payment methods or aircraft is still one that has them: it replaces the user's.
+                Backup.open(file).use { assertTrue(it.hasBook) }
             } finally {
                 file.delete()
             }

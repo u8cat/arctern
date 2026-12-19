@@ -123,6 +123,10 @@ class OnlineServicesTest {
 
     @Test
     fun `Flightera's values fill the gaps, and differing ones are proposed`() {
+        // Flight numbers as Flightera has them: no zeros before the number.
+        assertEquals("LH400", Flightera.code("LH 0400"))
+        assertEquals("BAW5A", Flightera.code("baw005a"))
+        assertEquals("LH0", Flightera.code("LH000"))
         val found = Flightera.found(stored, leg)
         // The rough gate-out is left out and said so; a gate that is really a terminal is dropped.
         assertNull(found.flight.actualDepUtc)

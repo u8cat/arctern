@@ -251,7 +251,7 @@ private fun vectorOf(icon: AirlineIcons.Bundled, ink: Color?): ImageVector {
     for (shape in icon.shapes) {
         fun paint(argb: Long?) = argb?.let { SolidColor(ink?.copy(alpha = Color(it).alpha) ?: Color(it)) }
         builder.addPath(
-            pathData = addPathNodes(shape.path),
+            pathData = runCatching { addPathNodes(shape.path) }.getOrElse { emptyList() }, // one from before paths were checked
             pathFillType = if (shape.evenOdd) PathFillType.EvenOdd else PathFillType.NonZero,
             fill = paint(shape.fill),
             stroke = paint(shape.stroke),

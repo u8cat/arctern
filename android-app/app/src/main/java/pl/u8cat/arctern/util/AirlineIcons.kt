@@ -178,9 +178,13 @@ object AirlineIcons {
         return (0 until icons.length()).map { i -> icon(icons.getJSONObject(i)) }
     }
 
-    /** One vector icon in the asset's format, as an icon pack's `<key>.json` holds it; throws if it isn't one. */
+    /**
+     * One vector icon in the asset's format, as an icon pack's `<key>.json` holds it; throws if it isn't one, a path
+     * that can't be drawn included.
+     */
     fun parseIcon(json: String): Bundled = icon(JSONObject(json)).also {
         require(it.width > 0 && it.height > 0 && it.shapes.isNotEmpty() && it.shapes.all { s -> s.fill != null || s.stroke != null })
+        it.shapes.forEach { s -> androidx.compose.ui.graphics.vector.addPathNodes(s.path) }
     }
 
     private fun icon(o: JSONObject): Bundled {
@@ -226,10 +230,20 @@ object AirlineIcons {
 
     /** An icon file's contents as an icon of its kind (by [ext]), or null when it isn't one. */
     private fun read(ext: String, bytes: ByteArray): Own? = when (ext.lowercase(Locale.ROOT)) {
-        "png" -> BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { Own.Picture(it, tones(it)) }
+        "png" -> decodeSmall(bytes)?.let { Own.Picture(it, tones(it)) }
         "json" -> runCatching { Own.Vector(parseIcon(bytes.toString(Charsets.UTF_8))) }.getOrNull()
         "svg" -> parseSvg(bytes.toString(Charsets.UTF_8))
         else -> null
+    }
+
+    /** A picture's bytes decoded no larger than twice an icon's size: a huge one in a pack or backup needn't fit memory. */
+    private fun decodeSmall(bytes: ByteArray): Bitmap? = try {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val side = min(bounds.outWidth, bounds.outHeight)
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = max(1, side / (SIZE_PX * 2)) })
+    } catch (e: Exception) {
+        null
     }
 
     /** An SVG drawing with a size: its view box, else its width and height (which then become its view box). */
@@ -255,7 +269,13 @@ object AirlineIcons {
      * Makes the file at [uri] the icon of the airline with [key]: an SVG drawing is kept as one, any other image as a
      * picture. False when it can't be read as either.
      */
-    fun set(context: Context, key: String, uri: Uri): Boolean {
+    fun set(context: Context, key: String, uri: Uri): Boolean = try {
+        setOrThrow(context, key, uri)
+    } catch (e: Exception) {
+        false // a file gone, a permission withdrawn, a full disk: it can't be read
+    }
+
+    private fun setOrThrow(context: Context, key: String, uri: Uri): Boolean {
         val size = context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
         val svg = context.contentResolver.getType(uri) == "image/svg+xml" || uri.lastPathSegment.orEmpty().endsWith(".svg", ignoreCase = true)
         if (svg) {

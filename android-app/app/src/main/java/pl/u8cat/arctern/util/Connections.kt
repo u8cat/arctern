@@ -88,7 +88,7 @@ object Connections {
     }
 
     /** Issues per flight id; both flights of a pair get one. */
-    fun check(flights: List<Flight>, ref: ReferenceData): Map<String, List<Issue>> {
+    fun check(flights: List<Flight>, ref: ReferenceData, now: Long = System.currentTimeMillis()): Map<String, List<Issue>> {
         val timed = flights.filter { !it.cancelled && dep(it) != null && arr(it) != null }.sortedBy { dep(it) }
         val out = mutableMapOf<String, MutableList<Issue>>()
         // A trip's payments, on its first flight, may be for any of its flights: the last one's date bounds them.
@@ -100,7 +100,7 @@ object Connections {
         for (f in timed) {
             // Times out of order already say why a flight would arrive before it leaves.
             if (out[f.id].orEmpty().any { it.kind == Kind.TIME_ORDER }) continue
-            (flightSpeedIssue(f) ?: slowIssue(f, ref.taxiTimes))?.let { out.getOrPut(f.id) { mutableListOf() } += it }
+            (flightSpeedIssue(f, now) ?: slowIssue(f, ref.taxiTimes))?.let { out.getOrPut(f.id) { mutableListOf() } += it }
         }
         groupIssues(flights, out)
         var last: Flight? = null // the flight seen so far that lands last
@@ -211,7 +211,7 @@ object Connections {
                 val level = if (paid > end + PAID_AFTER_DAYS * 86_400_000L) Level.ERROR else Level.WARNING
                 out += Issue(level, Kind.PAID_AFTER, tripLast, false, p.item, Format.iso(paid), (paid - end) / 60_000, 0.0, 0)
             }
-            if (!Payments.adjustmentOk(p.adjustment)) add(Level.ERROR, Kind.CASHBACK_OVER, from = p.item, to = Payments.percent(p.adjustment))
+            if (!Payments.adjustmentOk(p.adjustment)) add(Level.ERROR, Kind.CASHBACK_OVER, from = p.item, to = Payments.percentShown(p.adjustment))
         }
         val seat = f.seatNumber.trim().uppercase(java.util.Locale.ROOT)
         if (Regex("""\d+A""").matches(seat) && (f.seatType == "Middle" || f.seatType == "Aisle")) {
@@ -225,10 +225,17 @@ object Connections {
 
     private data class Found(val level: Level, val kind: Kind, val km: Double, val needed: Int)
 
-    /** The flight's own average speed over the great-circle distance. */
-    private fun flightSpeedIssue(f: Flight): Issue? {
+    /**
+     * The flight's own average speed over the great-circle distance. One under way ([FlightTimes.underWay]: it left within a day of [now]
+     * (its actual departure known) with only its planned arrival is timed by its planned departure and arrival (not
+     * checked without a planned departure): its arrival may just not be known yet.
+     */
+    private fun flightSpeedIssue(f: Flight, now: Long): Issue? {
         if (f.distance <= 0) return null
-        val minutes = (arr(f)!! - dep(f)!!) / 60_000
+        val underWay = FlightTimes.underWay(f, now)
+        val left = if (underWay) f.depUtc ?: return null else dep(f)!!
+        val arrives = if (underWay) f.arrUtc!! else arr(f)!!
+        val minutes = (arrives - left) / 60_000
         val kmh = if (minutes <= 0) Double.POSITIVE_INFINITY else f.distance / (minutes / 60.0)
         val level = when {
             kmh >= FLIGHT_ERROR_KMH -> Level.ERROR // faster than Concorde gate to gate, estimated times or not

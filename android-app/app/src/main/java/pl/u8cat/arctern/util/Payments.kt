@@ -26,8 +26,11 @@ object Payments {
     /** Whether [fraction] can be an adjustment: no cashback over 100 %. */
     fun adjustmentOk(fraction: Double): Boolean = fraction >= MIN_ADJUSTMENT - 1e-12
 
-    /** When a flight was bought: the earliest date of its [payments]; null when none has one. */
-    fun boughtOn(payments: List<Payment>): Long? = payments.mapNotNull { it.date }.minOrNull()
+    /**
+     * When a flight was bought: the earliest date of its [payments], money back left out (a refund, often after the
+     * flight, isn't when it was bought); null when none has one.
+     */
+    fun boughtOn(payments: List<Payment>): Long? = payments.filter { it.amount >= 0 }.mapNotNull { it.date }.minOrNull()
 
     /**
      * Who received [p] for [f]: the payee's name; for the built-in payees, the flight's ticketing airline, or its
@@ -94,6 +97,13 @@ object Payments {
     }
 
     /** "+3%", "-1%", "+2.5%". */
+    /** A fee (+) or cashback (−) for the screen, in the user's number style: "+2.5 %", "+2,5 %". */
+    fun percentShown(fraction: Double): String {
+        val number = java.math.BigDecimal.valueOf(fraction * 100).setScale(4, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
+        return (if (fraction > 0) "+" else "") + number.replace('.', Format.decimalPoint()) + Format.UNIT_SPACE + "%"
+    }
+
+    /** A fee (+) or cashback (−) as files write it: "+2.5%". */
     fun percent(fraction: Double): String {
         val number = java.math.BigDecimal.valueOf(fraction * 100).setScale(4, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
         return (if (fraction > 0) "+" else "") + number + "%"

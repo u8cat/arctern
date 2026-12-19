@@ -51,9 +51,9 @@ object FlightMerge {
     /** The existing values win; values only the import has are added. */
     fun keepExisting(old: Flight, new: Flight): Flight = FlightFields.fillGaps(old, new)
 
-    /** The imported values win; values only the existing entry has are kept. */
+    /** The imported values win; values only the existing entry has are kept, and the trip it is in. */
     fun override(old: Flight, new: Flight): Flight =
-        FlightFields.fillGaps(new.copy(id = old.id, confirmed = old.confirmed, trackDistance = old.trackDistance), old)
+        FlightFields.fillGaps(new.copy(id = old.id, confirmed = old.confirmed, trackDistance = old.trackDistance, grouped = old.grouped), old)
 
     /** The existing entry with the fields in [fromImported] taken from the import (the user's per-field choice). */
     fun choose(old: Flight, new: Flight, fromImported: Set<FlightFields.Key>): Flight =

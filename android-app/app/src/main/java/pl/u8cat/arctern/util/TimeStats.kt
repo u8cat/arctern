@@ -4,6 +4,7 @@ import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.TaxiTimes
 import kotlin.math.max
 import kotlin.math.roundToInt
+import pl.u8cat.arctern.data.FlightTimes
 
 /**
  * Delays and time in the air.
@@ -74,7 +75,8 @@ object TimeStats {
         if (off != null && on != null) return if (on > off) AirTime(minutes(on - off), estimated = false) else null
         val outMin = taxi.outMinutes(depCode(f))
         val inMin = taxi.inMinutes(arrCode(f))
-        val start = off ?: (f.actualDepUtc ?: f.depUtc)?.plus(outMin * MINUTE)
+        // Under way, the planned departure goes with the planned arrival ([FlightTimes.underWay]).
+        val start = off ?: (if (FlightTimes.underWay(f)) f.depUtc else f.actualDepUtc ?: f.depUtc)?.plus(outMin * MINUTE)
         val end = on ?: (f.actualArrUtc ?: f.arrUtc)?.minus(inMin * MINUTE)
         val block = when {
             start != null && end != null -> null
@@ -102,7 +104,7 @@ object TimeStats {
         val planned = !f.scheduledEstimated
         val outMs = taxi.outMinutes(depCode(f)) * MINUTE
         val inMs = taxi.inMinutes(arrCode(f)) * MINUTE
-        val gateOut = f.actualDepUtc ?: f.depUtc?.takeIf { planned }
+        val gateOut = (if (FlightTimes.underWay(f)) null else f.actualDepUtc) ?: f.depUtc?.takeIf { planned }
         val gateIn = f.actualArrUtc ?: f.arrUtc?.takeIf { planned }
         val start = f.takeoffUtc ?: gateOut?.plus(outMs) ?: return null
         val end = f.landingUtc ?: gateIn?.minus(inMs) ?: return null

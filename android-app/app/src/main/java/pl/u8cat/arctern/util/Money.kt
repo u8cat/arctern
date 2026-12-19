@@ -70,6 +70,8 @@ object Money {
         val perTrip: Double?,
         val perKm: Double?,
         val unconverted: Set<String>,
+        /** Some payments have no currency, so can't be converted. */
+        val noCurrency: Boolean,
         /** Points without a value ([Payments.pointsLabel]), whose payments can't be converted. */
         val unvalued: Set<String>,
         /** Some payments were converted from another currency or from points. */
@@ -85,6 +87,7 @@ object Money {
         var converted = 0
         var fromOther = false
         val unconverted = sortedSetOf<String>()
+        var noCurrency = false
         val unvalued = sortedSetOf<String>()
         val to = target.uppercase(Locale.ROOT)
         for (trip in Groups.trips(flights)) {
@@ -114,7 +117,7 @@ object Money {
                 }
                 if (value == null) {
                     tripOk = false
-                    if (to.isNotEmpty()) unconverted += currency
+                    if (to.isNotEmpty()) { if (raw.isEmpty()) noCurrency = true else unconverted += currency }
                 } else tripTotal += value
             }
             if (tripOk) {
@@ -134,6 +137,7 @@ object Money {
             perTrip = if (hasTotal) total / converted else null,
             perKm = if (hasTotal && km > 0) total / km else null,
             unconverted = unconverted,
+            noCurrency = noCurrency,
             unvalued = unvalued,
             converted = fromOther,
         )

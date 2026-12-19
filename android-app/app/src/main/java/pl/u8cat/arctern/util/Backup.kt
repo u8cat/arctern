@@ -153,6 +153,8 @@ object Backup {
         private val photos: Map<Long, ZipEntry> = emptyMap(),
         /** The seat maps the aircraft use, with the backup's ids (backups from 0.1.5 on). */
         val seatMaps: List<SeatMap> = emptyList(),
+        /** It has payment methods, payees and aircraft, empty or not (backups from 0.1.4 on). */
+        val hasBook: Boolean = false,
     ) : Closeable {
         /** An aircraft's photo from the backup, or null (none, or too large to be one). */
         fun photo(a: Aircraft): ByteArray? = photos[a.id]?.let { runCatching { readBytes(zip, it, MAX_PHOTO_BYTES) }.getOrNull() }
@@ -225,7 +227,10 @@ object Backup {
                 zip.getEntry(o.optString("photoFile"))?.takeIf { !it.isDirectory }?.let { aircraft[i].id to it }
             }.toMap()
             val seatMaps = list("seatMaps").mapNotNull { o -> o.optLong("id").takeIf { it > 0 }?.let { SeatMaps.fromJson(o, it) } }
-            return Archive(zip, paid, tracks, connectionsKnown, icons, iconsOnly, settings, book, aircraft, photos, seatMaps)
+            return Archive(
+                zip, paid, tracks, connectionsKnown, icons, iconsOnly, settings, book, aircraft, photos, seatMaps,
+                hasBook = json.has("paymentMethods") || json.has("aircraft"),
+            )
         } catch (e: Exception) {
             zip.close()
             throw e as? Invalid ?: Invalid("This backup is damaged: ${e.message}")

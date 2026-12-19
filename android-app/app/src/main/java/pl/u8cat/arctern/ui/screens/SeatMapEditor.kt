@@ -56,10 +56,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -155,17 +157,27 @@ internal fun SeatMapEditor(a: Aircraft, initial: SeatMap, mine: List<MySeat>, on
         later.clear()
         map = next
     }
+    // After undo or redo, the deck and the run of rows picked are ones the map has.
+    fun keepPick() {
+        if (deck !in map.decks) deck = map.decks.firstOrNull() ?: SeatMap.MAIN
+        val p = pick
+        if (p is Pick.Rows && map.sections.getOrNull(p.index)?.deck != deck) {
+            pick = Pick.Rows(map.sections.indexOfFirst { it.deck == deck }.coerceAtLeast(0))
+        }
+    }
     fun undo() {
         val back = earlier.removeLastOrNull() ?: return
         later.add(map)
         map = back
         cells = null
+        keepPick()
     }
     fun redo() {
         val again = later.removeLastOrNull() ?: return
         earlier.add(map)
         map = again
         cells = null
+        keepPick()
     }
     var close by remember { mutableStateOf(false) }
     // Zoomed in: what each tap on a seat puts there (a seat again when it has that already), for many seats in a row.
@@ -174,6 +186,8 @@ internal fun SeatMapEditor(a: Aircraft, initial: SeatMap, mine: List<MySeat>, on
     var toEnd by remember { mutableStateOf(false) }
     // Why Save couldn't keep the map, until dismissed.
     var unsaved by remember { mutableStateOf<String?>(null) }
+    // Fields showing what they can't take (letters, a row number), by field: Save says so rather than drop it.
+    val refused = remember { mutableStateMapOf<String, String>() }
     fun leave() {
         if (map != initial) discarding = true else onClose()
     }
@@ -246,7 +260,7 @@ internal fun SeatMapEditor(a: Aircraft, initial: SeatMap, mine: List<MySeat>, on
             SeatMapTopBar(
                 // The name on top, its airline first below: both stay in sight beside the buttons.
                 map.name.ifBlank { "Seat map" },
-                listOfNotNull(map.airline.takeIf { it.isNotBlank() }, if (map.total > 0) "${map.total} seats · ${map.seatsText}" else "No seats yet").joinToString(" · "),
+                listOfNotNull(map.airline.takeIf { it.isNotBlank() }, if (map.total > 0) "${count(map.total, "seat")} · ${map.seatsText}" else "No seats yet").joinToString(" · "),
                 navigationIcon = { IconButton(onClick = ::leave) { Icon(Icons.Default.Close, contentDescription = "Cancel") } },
                 actions = {
                     IconButton(onClick = ::undo, enabled = earlier.isNotEmpty()) { Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Undo") }
@@ -254,7 +268,8 @@ internal fun SeatMapEditor(a: Aircraft, initial: SeatMap, mine: List<MySeat>, on
                     Button(
                         onClick = {
                             focus.clearFocus() // a row number still being typed applies first
-                            val why = map.problem()
+                            val why = refused.values.firstOrNull() ?: map.problem()
+                                ?: "An upper deck needs a main deck below it: move some rows back to the main deck.".takeIf { SeatMap.MAIN !in map.decks }
                             if (why == null) onSave(map.normalized()) else unsaved = why
                         },
                         modifier = Modifier.padding(end = 8.dp),
@@ -365,6 +380,7 @@ internal fun SeatMapEditor(a: Aircraft, initial: SeatMap, mine: List<MySeat>, on
                             RowsPanel(
                                 map, rowsPicked, spots,
                                 onMap = ::edit,
+                                onRefused = { field, why -> if (why == null) refused.remove(field) else refused[field] = why },
                                 onRemoved = { next, d ->
                                     val gone = map.sections[rowsPicked].first
                                     edit(next)
@@ -413,7 +429,8 @@ internal fun SeatMapEditor(a: Aircraft, initial: SeatMap, mine: List<MySeat>, on
 
 /**
  * − value +; with [onType], the value can also be typed, applying on Done or when the field loses focus (not with each
- * digit, which would pass through other numbers): a number [onType] refuses (false) shows as an error until changed.
+ * digit, which would pass through other numbers): a number [onType] refuses (false) shows as an error until changed,
+ * and goes to [onRefused] (null once changed or gone).
  */
 @Composable
 private fun Stepper(
@@ -423,6 +440,7 @@ private fun Stepper(
     onPlus: (() -> Unit)?,
     modifier: Modifier = Modifier,
     onType: ((Int) -> Boolean)? = null,
+    onRefused: (Int?) -> Unit = {},
 ) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(label, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 4.dp))
@@ -437,13 +455,14 @@ private fun Stepper(
             var text by remember(value) { mutableStateOf(value.toString()) }
             var wrong by remember(value) { mutableStateOf(false) }
             var focused by remember { mutableStateOf(false) }
+            LaunchedEffect(wrong) { if (!wrong) onRefused(null) }
             fun apply() {
                 val n = text.toIntOrNull()
-                if (n == null || n == value) text = value.toString() else if (!onType(n)) wrong = true
+                if (n == null || n == value) text = value.toString() else if (!onType(n)) { wrong = true; onRefused(n) }
             }
             BasicTextField(
                 value = text,
-                onValueChange = { v -> text = v.filter { it.isDigit() }.take(3); wrong = false },
+                onValueChange = { v -> text = v.filter { it.isDigit() }.take(3); wrong = false; onRefused(null) },
                 singleLine = true,
                 textStyle = TextStyle(
                     fontSize = 16.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center,
@@ -475,7 +494,8 @@ private val CABIN_SHORT = listOf('F' to "First", 'C' to "Business", 'W' to "Prem
 /**
  * A section's rows: its cabin, seats across (a usual layout, or the letters typed), first and last row (stepped or
  * typed; another section's rows are only refused when saving), rows to add in front or behind, its deck on a
- * double-decker, and the exits before them.
+ * double-decker, and the exits before them. Letters or a row number it can't take go to [onRefused] with why (null once
+ * changed or gone), for Save to refuse.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -484,6 +504,7 @@ private fun RowsPanel(
     index: Int,
     spots: Boolean,
     onMap: (SeatMap) -> Unit,
+    onRefused: (field: String, why: String?) -> Unit,
     onRemoved: (SeatMap, Int) -> Unit,
     onAdd: (SeatMap.Section) -> Unit,
     onDeck: (Int) -> Unit,
@@ -491,6 +512,9 @@ private fun RowsPanel(
 ) {
     val colors = MaterialTheme.colorScheme
     val s = map.sections[index]
+    val rows = if (s.first == s.last) "row ${s.first}" else "rows ${s.first}–${s.last}"
+    // Nothing refused stays behind once the panel goes (another pick, the section removed).
+    DisposableEffect(Unit) { onDispose { listOf("letters", "first", "last").forEach { onRefused(it, null) } } }
     fun put(next: SeatMap.Section) = onMap(map.copy(sections = map.sections.toMutableList().also { it[index] = next }))
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
@@ -519,12 +543,18 @@ private fun RowsPanel(
         }
     }
     var typed by remember(index, s.letters) { mutableStateOf(s.letters) }
-    val readable = SeatMap.parseLetters(typed) != null
+    val problem = SeatMap.lettersProblem(typed)
+    LaunchedEffect(index, problem) { onRefused("letters", problem?.let { "The seat letters of $rows can't be used. $it." }) }
     OutlinedTextField(
         value = typed,
-        onValueChange = { v -> typed = v; SeatMap.parseLetters(v)?.let { if (it != s.letters) put(s.copy(letters = it)) } },
-        label = { Text("Seat letters") }, singleLine = true, isError = !readable, modifier = Modifier.fillMaxWidth(),
-        supportingText = { Text(if (readable) "As on the boarding pass, a space for each aisle" else "Letters A to Z, a space for each aisle: ABC DEF") },
+        onValueChange = { v ->
+            typed = v
+            val letters = SeatMap.parseLetters(v)
+            onRefused("letters", SeatMap.lettersProblem(v)?.let { "The seat letters of $rows can't be used. $it." })
+            if (letters != null && letters != s.letters) put(s.copy(letters = letters))
+        },
+        label = { Text("Seat letters") }, singleLine = true, isError = problem != null, modifier = Modifier.fillMaxWidth(),
+        supportingText = { Text(problem ?: "As on the boarding pass, a space for each aisle") },
     )
     // Rows may run into another section's while editing; saving says so. A row typed past the other end moves the run
     // there, keeping its length.
@@ -533,6 +563,7 @@ private fun RowsPanel(
             "From row", s.first,
             onMinus = if (s.first > 1) ({ put(s.copy(first = s.first - 1)) }) else null,
             onPlus = if (s.first < s.last) ({ put(s.copy(first = s.first + 1)) }) else null,
+            onRefused = { n -> onRefused("first", n?.let { "Row $it can't start $rows: rows are numbered from 1 to ${SeatMap.MAX_ROW}." }) },
             onType = { f ->
                 when {
                     f !in 1..SeatMap.MAX_ROW -> false
@@ -545,6 +576,7 @@ private fun RowsPanel(
             "to", s.last,
             onMinus = if (s.last > s.first) ({ put(s.copy(last = s.last - 1)) }) else null,
             onPlus = if (s.last < SeatMap.MAX_ROW) ({ put(s.copy(last = s.last + 1)) }) else null,
+            onRefused = { n -> onRefused("last", n?.let { "Row $it can't end $rows: rows are numbered from 1 to ${SeatMap.MAX_ROW}." }) },
             onType = { l ->
                 when {
                     l !in 1..SeatMap.MAX_ROW -> false
@@ -581,13 +613,25 @@ private fun RowsPanel(
             Text("Rows behind")
         }
     }
-    if (map.decks.size > 1) {
+    // Rows on the upper deck can always go back down, the deck's only rows too.
+    if (map.decks.size > 1 || s.deck == SeatMap.UPPER) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("On the", fontSize = 13.sp, color = colors.onSurfaceVariant)
             for (d in listOf(SeatMap.MAIN, SeatMap.UPPER)) {
                 FilterChip(
                     selected = s.deck == d, label = { Text(SeatMap.DECK_NAMES.getValue(d).lowercase(Locale.ROOT)) },
-                    onClick = { if (s.deck != d) { put(s.copy(deck = d)); onDeck(d) } },
+                    // What stands before its rows goes with them.
+                    onClick = {
+                        if (s.deck != d) {
+                            onMap(
+                                map.copy(
+                                    sections = map.sections.toMutableList().also { it[index] = s.copy(deck = d) },
+                                    places = map.places.map { p -> if (p.deck == s.deck && p.before in s.first..s.last) p.copy(deck = d) else p },
+                                )
+                            )
+                            onDeck(d)
+                        }
+                    },
                 )
             }
         }
@@ -674,7 +718,7 @@ private fun SeatPanel(map: SeatMap, row: Int, letter: Char, mine: List<MySeat>, 
         if (missing) Icons.AutoMirrored.Outlined.Undo else Icons.Outlined.Delete, if (missing) "Put the seat back" else "No seat here",
         if (missing) colors.onSurface else colors.error,
     ) { onMap(if (standing != null) map.withTaken(id, null) else map.withMark(id, SeatMap.Mark.MISSING, !missing)) }
-    PanelAction(Icons.AutoMirrored.Filled.List, "Edit all of rows ${s.first}–${s.last}", colors.onSurface) { onRows(index) }
+    PanelAction(Icons.AutoMirrored.Filled.List, if (s.first == s.last) "Edit row ${s.first}" else "Edit all of rows ${s.first}–${s.last}", colors.onSurface) { onRows(index) }
 }
 
 @Composable
@@ -698,7 +742,7 @@ private fun WingPanel(map: SeatMap, deck: Int, onMap: (SeatMap) -> Unit) {
     fun set(range: IntRange?) = onMap(if (deck == SeatMap.MAIN) map.copy(wing = range) else map.copy(upperWing = range))
     Text(if (map.decks.size > 1) "Wing beside the ${SeatMap.DECK_NAMES.getValue(deck).lowercase(Locale.ROOT)}" else "Wing", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
     Text(
-        if (wing == null) "Not drawn. The window seats beside it see the wing." else "Over rows ${wing.first}–${wing.last}: the window seats there see the wing.",
+        if (wing == null) "Not drawn. The window seats beside it see the wing." else (if (wing.first == wing.last) "Over row ${wing.first}" else "Over rows ${wing.first}–${wing.last}") + ": the window seats there see the wing.",
         fontSize = 13.sp, color = colors.onSurfaceVariant,
     )
     if (rows.isEmpty()) return

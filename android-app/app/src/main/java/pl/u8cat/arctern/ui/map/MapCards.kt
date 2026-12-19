@@ -79,20 +79,48 @@ internal fun AirportCard(
     }
 }
 
-/** Card for a tapped route: its two airports and how often it was flown, and is still to be. */
+/**
+ * Card for a tapped route: its two airports and how often it was flown, and is still to be; tap it to list the flights
+ * between them, either way.
+ */
 @Composable
-internal fun RouteCard(route: MapRoute, modifier: Modifier = Modifier) {
-    MapCard(modifier) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-            Text("${route.from} – ${route.to}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            Text(
-                listOfNotNull(
-                    route.use.flown.takeIf { it > 0 }?.let { flights(it) },
-                    route.use.upcoming.takeIf { it > 0 }?.let { "$it upcoming" },
-                ).joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+internal fun RouteCard(
+    route: MapRoute,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    onFlightClick: (Flight) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val canExpand = route.flightList.isNotEmpty()
+    MapCard(modifier, onClick = onToggle, enabled = canExpand) {
+        Column(Modifier.animateContentSize()) {
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f, fill = expanded)) {
+                    Text("${route.from} – ${route.to}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        listOfNotNull(
+                            route.use.flown.takeIf { it > 0 }?.let { flights(it) },
+                            route.use.upcoming.takeIf { it > 0 }?.let { "$it upcoming" },
+                        ).joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (canExpand) {
+                    Icon(
+                        if (expanded) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,
+                        contentDescription = if (expanded) "Hide flights" else "Show flights",
+                        modifier = Modifier.padding(start = 12.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (expanded && canExpand) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 260.dp)) {
+                    items(route.flightList, key = { it.id }) { f -> AirportFlightRow(f) { onFlightClick(f) } }
+                }
+            }
         }
     }
 }

@@ -298,7 +298,7 @@ object Csv {
      */
     private fun airlineCell(f: Flight): String {
         val name = f.airlineName.ifEmpty { f.airlineIata }
-        return if (name.isNotEmpty() && f.airlineIcao.length == 3) "$name (${f.airlineIata}/${f.airlineIcao})" else name
+        return if (f.airlineIcao.length == 3) "$name (${f.airlineIata}/${f.airlineIcao})".trim() else name
     }
 
     private val FR24_AIRLINE = Regex("""^(.*?)\s*\(([0-9A-Z]{0,2})/([A-Z]{3})\)$""")
@@ -489,9 +489,17 @@ object Csv {
         var v = raw.trim()
         val local = v.endsWith("local", ignoreCase = true)
         if (local) v = v.dropLast(5).trim()
+        // A 12-hour clock: "8:55 PM", "08:55 a.m."
+        val half = Regex("""\s*([AaPp])\.?\s*[Mm]\.?$""").find(v)
+        if (half != null) v = v.substring(0, half.range.first).trim()
+        val pm = half?.groupValues?.get(1)?.equals("p", ignoreCase = true)
+        fun hour(h: Int): Int = when (pm) {
+            null -> h
+            else -> if (h in 1..12) h % 12 + (if (pm) 12 else 0) else -1
+        }
         DATE_TIME.find(v)?.let { m ->
             val day = Format.parseIso(m.groupValues[1]) ?: return null
-            val h = m.groupValues[2].toInt()
+            val h = hour(m.groupValues[2].toInt())
             val min = m.groupValues[3].toInt()
             if (h !in 0..23 || min !in 0..59) return null
             val offset = m.groupValues[4]
@@ -502,7 +510,7 @@ object Csv {
             val clock = Math.floorMod(instant / 60_000L, 1440L).toInt()
             return TimeCell(clock / 60, clock % 60, utc = true, instant = instant)
         }
-        val (h, m) = parseTimeOfDay(v) ?: return null
+        val (h, m) = parseTimeOfDay(v)?.let { (h, m) -> hour(h) to m }?.takeIf { it.first >= 0 } ?: return null
         return TimeCell(h, m, utc && !local)
     }
 

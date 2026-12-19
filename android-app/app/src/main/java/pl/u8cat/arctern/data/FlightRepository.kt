@@ -35,6 +35,12 @@ class FlightRepository(
 
     suspend fun getAll(): List<Flight> = dao.getAll().map { it.toFlight() }
 
+    /** The flight with [id], or null. */
+    suspend fun get(id: String): Flight? = getAll().firstOrNull { it.id == id }
+
+    /** Deletes aircraft no flight links to that have nothing but their registration. */
+    suspend fun deleteBareAircraft() = dao.deleteBareUnusedAircraft()
+
     /** Adds a flight, or replaces the one with its id (payments included). */
     suspend fun add(flight: Flight) = dao.save(listOf(flight), insert = true)
 
@@ -192,7 +198,7 @@ class FlightRepository(
                 .toSet()
             // Photos come after, with [setPhoto].
             aircraft.forEach { aircraftDao.insert(it.copy(photo = "", seatMapId = it.seatMapId?.takeIf { id -> id in maps })) }
-            dao.save(flights, insert = true)
+            dao.save(flights, insert = true, keepBare = true) // the photos come after: see deleteBareAircraft
         }
         tracks.clear()
         io {

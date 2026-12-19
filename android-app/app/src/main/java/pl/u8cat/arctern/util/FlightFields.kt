@@ -30,11 +30,14 @@ object FlightFields {
     private fun text(get: (Flight) -> String, set: Flight.(String) -> Flight, normalize: (String) -> String = ::name) =
         Part({ normalize(get(it)) }, { to, from -> to.set(get(from)) })
 
+    /** An instant to the minute: times written to the minute (exports) match those with seconds (tracks). */
+    private fun minute(millis: Long): String = Math.floorDiv(millis, 60_000L).toString()
+
     private fun departure(f: Flight): String =
-        f.depUtc?.toString() ?: if (f.depHour >= 0) "local ${f.depLocalDate ?: f.flightDate} ${f.depHour}:${f.depMinute}" else ""
+        f.depUtc?.let(::minute) ?: if (f.depHour >= 0) "local ${f.depLocalDate ?: f.flightDate} ${f.depHour}:${f.depMinute}" else ""
 
     private fun arrival(f: Flight): String =
-        f.arrUtc?.toString() ?: if (f.arrHour >= 0) "local ${f.arrLocalDate ?: ""} ${f.arrHour}:${f.arrMinute}" else ""
+        f.arrUtc?.let(::minute) ?: if (f.arrHour >= 0) "local ${f.arrLocalDate ?: ""} ${f.arrHour}:${f.arrMinute}" else ""
 
     /** With both times known the duration follows from them, so it is not compared on its own. */
     private fun duration(f: Flight): String =
@@ -42,7 +45,7 @@ object FlightFields {
 
     /** An actual time: its UTC instant, or the local date and time still waiting for the airport's zone. */
     private fun time(utc: (Flight) -> Long?, local: (Flight) -> Long?, set: Flight.(Long?, Long?) -> Flight) =
-        Part({ utc(it)?.toString() ?: local(it)?.let { m -> "local $m" } ?: "" }, { to, from -> to.set(utc(from), local(from)) })
+        Part({ utc(it)?.let(::minute) ?: local(it)?.let { m -> "local ${minute(m)}" } ?: "" }, { to, from -> to.set(utc(from), local(from)) })
 
     val all: List<Field> = listOf(
         Field(Key.DEPARTURE, "Scheduled departure", listOf(

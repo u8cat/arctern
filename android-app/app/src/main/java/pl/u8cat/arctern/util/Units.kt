@@ -19,13 +19,13 @@ interface UnitChoice {
  * where a flight starts and ends, and flights don't fly the shortest path, so there is no metre option.
  */
 enum class DistanceUnit(override val label: String, override val short: String, val perKm: Double) : UnitChoice {
-    KM("Kilometres", "km", 1.0),
+    KM("Kilometers", "km", 1.0),
     MI("Miles", "mi", 1 / 1.609344),
     NM("Nautical miles", "nm", 1 / 1.852),
 }
 
 enum class SpeedUnit(override val label: String, override val short: String, val perKmh: Double) : UnitChoice {
-    KMH("Kilometres per hour", "km/h", 1.0),
+    KMH("Kilometers per hour", "km/h", 1.0),
     MPH("Miles per hour", "mph", 1 / 1.609344),
     KN("Knots", "kn", 1 / 1.852),
 }

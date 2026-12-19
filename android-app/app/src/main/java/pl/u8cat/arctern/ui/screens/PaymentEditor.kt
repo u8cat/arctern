@@ -57,6 +57,7 @@ import pl.u8cat.arctern.ui.ArcternViewModel
 import pl.u8cat.arctern.ui.PanelCard
 import pl.u8cat.arctern.util.Format
 import pl.u8cat.arctern.util.Payments
+import pl.u8cat.arctern.util.Units
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -74,19 +75,25 @@ internal data class PaymentDraft(
     val date: Long? = null,
 ) {
     companion object {
-        fun of(p: Payment) = PaymentDraft(Format.plainAmount(p.amount), p.currency, p.method, percentText(p.adjustment), p.payee, p.item, p.date)
+        fun of(p: Payment) = PaymentDraft(Format.fieldAmount(p.amount), p.currency, p.method, percentText(p.adjustment), p.payee, p.item, p.date)
     }
 }
 
 /** A fraction as a percentage to type: 0.03 → "3", -0.015 → "-1.5", 0 → "". */
 internal fun percentText(fraction: Double): String =
     if (fraction == 0.0) "" else BigDecimal.valueOf(fraction * 100).setScale(4, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
+        .replace('.', Format.decimalPoint())
 
-/** An amount as typed ("1,234.50", "-412", "CNY 899"), with the currency code typed along, if any; null if none. */
+/**
+ * An amount as typed ("1,234.50", "-412", "CNY 899", "EUR -35", "1 234,50"), with the currency code typed along, if
+ * any; null if none. A minus right before the number (spaces aside) makes it negative; a lone separator reads as the
+ * user's number style has it ([Units.numbers]).
+ */
 internal fun parseAmount(text: String): Pair<Double, String>? {
     val t = text.trim().replace('−', '-')
-    val negative = t.startsWith("-")
-    return Format.parsePrice(t.removePrefix("-").trim())?.let { (a, c) -> (if (negative) -a else a) to c }
+    val first = t.indexOfFirst { it.isDigit() }
+    val negative = first > 0 && t.substring(0, first).trimEnd().endsWith("-")
+    return Format.parsePrice(t.replace("-", " "), Format.decimalPoint())?.let { (a, c) -> (if (negative) -a else a) to c }
 }
 
 /** The payment a draft makes, null when its amount isn't one. Paid in points, it has no currency of its own. */
@@ -353,7 +360,7 @@ internal fun MethodDialog(
     var type by remember { mutableStateOf(initial?.type ?: PaymentMethod.Type.CREDIT_CARD) }
     var adjustment by remember { mutableStateOf(initial?.let { percentText(it.defaultAdjustment) }.orEmpty()) }
     var unit by remember { mutableStateOf(initial?.takeIf { it.isPoints }?.pointsUnit ?: "points") }
-    var value by remember { mutableStateOf(initial?.pointValue?.let { Format.plainAmount(BigDecimal.valueOf(it * 100).setScale(6, RoundingMode.HALF_UP).toDouble()) }.orEmpty()) }
+    var value by remember { mutableStateOf(initial?.pointValue?.let { Format.fieldAmount(BigDecimal.valueOf(it * 100).setScale(6, RoundingMode.HALF_UP).toDouble()) }.orEmpty()) }
     var currency by remember { mutableStateOf(initial?.pointCurrency.orEmpty()) }
     val taken = book.methods.any { it.id != initial?.id && it.type == type && PaymentBook.same(it.name, name) }
     val points = type == PaymentMethod.Type.POINTS
@@ -378,7 +385,13 @@ internal fun MethodDialog(
                     },
                     modifier = Modifier.fillMaxWidth(),
                 )
-                ChipChoice("Type", type, PaymentMethod.Type.ALL) { if (it.isNotEmpty()) type = it }
+                // One saved keeps its kind: its payments' amounts are points, or money, and stay so.
+                val types = when {
+                    initial == null -> PaymentMethod.Type.ALL
+                    initial.isPoints -> listOf(PaymentMethod.Type.POINTS)
+                    else -> PaymentMethod.Type.ALL - PaymentMethod.Type.POINTS
+                }
+                ChipChoice("Type", type, types) { if (it.isNotEmpty()) type = it }
                 AdjustmentField(
                     adjustment, { adjustment = it }, "Fee (+) or cashback (−)",
                     "New payments with it start with this; each can have its own.", Modifier.fillMaxWidth(),
@@ -389,16 +402,15 @@ internal fun MethodDialog(
                         supportingText = { Text("How amounts read: miles, points, Avios…") }, modifier = Modifier.fillMaxWidth(),
                     )
                     Text("100 ${unit.trim().ifEmpty { "points" }} are worth", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = value, onValueChange = { value = it }, label = { Text("Amount") }, singleLine = true,
-                            isError = value.isNotBlank() && (worth == null || worth < 0),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            modifier = Modifier.weight(1f),
-                        )
-                        AutoCompleteField("Currency", currency, { currency = it.substringBefore(" · ") }, currencyOpts, Modifier.weight(1f),
-                            isError = value.isNotBlank() && code == null)
-                    }
+                    // One above the other: side by side in a dialog, the currency's label had no room beside its menu arrow.
+                    OutlinedTextField(
+                        value = value, onValueChange = { value = it }, label = { Text("Amount") }, singleLine = true,
+                        isError = value.isNotBlank() && (worth == null || worth < 0),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    AutoCompleteField("Currency", currency, { currency = it.substringBefore(" · ") }, currencyOpts, Modifier.fillMaxWidth(),
+                        isError = value.isNotBlank() && code == null)
                     Text(
                         "Payments in these points count at this value in your totals. Leave it empty if you don't want them converted.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -461,7 +473,7 @@ internal fun PaymentSettings(vm: ArcternViewModel, book: PaymentBook, currencyOp
     var addPayee by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<Removal?>(null) }
 
-    PanelCard {
+    PanelCard(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Payment methods", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             if (book.methods.isEmpty()) Hint("Cards, accounts, wallets and points or miles programs you pay with. Add them here or while editing a flight's price.")
@@ -469,14 +481,14 @@ internal fun PaymentSettings(vm: ArcternViewModel, book: PaymentBook, currencyOp
                 EntryLine(
                     m.name,
                     listOfNotNull(m.type, if (m.isPoints) Payments.pointsWorth(m) ?: "${m.pointsUnit}, no value set" else null,
-                        m.defaultAdjustment.takeIf { it != 0.0 }?.let { Payments.percent(it) }).joinToString(" · "),
+                        m.defaultAdjustment.takeIf { it != 0.0 }?.let { Payments.percentShown(it) }).joinToString(" · "),
                     onClick = { editMethod = m }, onRemove = { removing = Removal.Method(m) },
                 )
             }
             AddLine("Add a payment method") { addMethod = true }
         }
     }
-    PanelCard {
+    PanelCard(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Payees", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             // Hint("[Ticket airline] and [Operating airline] stand for each flight's own airlines.")
@@ -511,7 +523,8 @@ private fun RemoveDialog(r: Removal, vm: ArcternViewModel, book: PaymentBook, on
         }
     }
     val others: List<Pair<Long, String>> = when (r) {
-        is Removal.Method -> book.methods.filter { it.id != r.id }.map { it.id to methodLabel(it) }
+        // Points into points, money into money: an amount means the same after the merge.
+        is Removal.Method -> book.methods.filter { it.id != r.id && it.isPoints == book.method(r.id)?.isPoints }.map { it.id to methodLabel(it) }
         is Removal.Payee -> book.payees.filter { it.id != r.id }.map { it.id to payeeLabel(it, "[Ticket airline]", "[Operating airline]") }
     }
     val n = uses ?: return
@@ -522,7 +535,11 @@ private fun RemoveDialog(r: Removal, vm: ArcternViewModel, book: PaymentBook, on
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (n == 0) Text("No $usedBy uses this ${r.kind}.")
-                else {
+                else if (others.isEmpty()) {
+                    // Points go only into points, money only into money: with no other of its kind, nothing to merge into.
+                    val kind = if (r is Removal.Method && book.method(r.id)?.isPoints == true) "points program" else r.kind
+                    Text("$n $usedBy${if (n == 1) " uses" else "s use"} this ${r.kind}, and there's no other $kind to move ${if (n == 1) "it" else "them"} to: add one first, or change ${if (n == 1) "that payment" else "those payments"}.")
+                } else {
                     Text("$n $usedBy${if (n == 1) " uses" else "s use"} this ${r.kind}. Choose another to move ${if (n == 1) "it" else "them"} to.")
                     ChoiceMenu("Move to", others.firstOrNull { it.first == into }?.second ?: "—", others, { into = it }, Modifier.fillMaxWidth())
                 }

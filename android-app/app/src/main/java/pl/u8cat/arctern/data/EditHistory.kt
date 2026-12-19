@@ -111,8 +111,13 @@ object EditHistory {
         class Kept(val track: FlightTrack, val original: String?, val preview: TrackPreview?) : Track
     }
 
-    /** One step: [label] says what it did, e.g. "Deleted XQ123". */
-    class Change(val label: String, val before: List<Snapshot>, val after: List<Snapshot>)
+    /**
+     * One step: [label] says what it did, e.g. "Deleted XQ123"; an import's [queued] conflicts, taken off the queue when
+     * it is undone and put back when redone (kept while the app runs).
+     */
+    class Change(val label: String, val before: List<Snapshot>, val after: List<Snapshot>) {
+        var queued: List<pl.u8cat.arctern.util.FlightMerge.Conflict> = emptyList()
+    }
 
     /** What Undo and Redo would do now, and when those steps were made (their 30 minutes run from then). */
     data class State(val undo: String? = null, val undoAt: Long = 0, val redo: String? = null, val redoAt: Long = 0) {
@@ -243,6 +248,8 @@ object EditHistory {
     }
 
     private var expiry: Job? = null
+    private var saving: Job? = null
+    private const val SAVE_DELAY_MS = 2_000L
 
     /** Under [lock]: the state now, and again when its next step leaves the window, so Undo and Redo turn off then. */
     private fun publish() {
@@ -250,6 +257,12 @@ object EditHistory {
         val undo = steps.nextUndo(now)
         val redo = steps.nextRedo(now)
         _state.value = State(undo?.first?.label, undo?.second ?: 0, redo?.first?.label, redo?.second ?: 0)
+        // To the cache a moment after each change, so it outlasts the app being stopped, a crash too.
+        saving?.cancel()
+        saving = scope.launch {
+            delay(SAVE_DELAY_MS)
+            saveSoon()
+        }
         expiry?.cancel()
         val made = listOfNotNull(undo?.second, redo?.second).minOrNull() ?: return
         expiry = scope.launch {

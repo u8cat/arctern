@@ -225,7 +225,8 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            when (val picked = withContext(Dispatchers.IO) { readPicked(context, uri) }) {
+            val read = withContext(Dispatchers.IO) { runCatching { readPicked(context, uri) } }
+            when (val picked = read.getOrElse { e -> Picked.Failed("Couldn't read the file: ${e.message ?: e.javaClass.simpleName}") }) {
                 is Picked.Archive -> pendingBackup = picked.pending
                 is Picked.Failed -> message = picked.reason
                 is Picked.Text -> {
@@ -299,10 +300,10 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
         }
     }
     val saveCsv = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
-        save(uri, "CSV file") { it.write(Csv.serialize(flights).toByteArray(Charsets.UTF_8)) }
+        save(uri, "CSV file") { it.write(Csv.serialize(vm.allFlights()).toByteArray(Charsets.UTF_8)) }
     }
     val saveJson = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        save(uri, "JSON file") { it.write(Csv.toJson(flights).toByteArray(Charsets.UTF_8)) }
+        save(uri, "JSON file") { it.write(Csv.toJson(vm.allFlights()).toByteArray(Charsets.UTF_8)) }
     }
     val saveBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         save(uri, "backup") { vm.writeBackup(it) }
@@ -585,10 +586,10 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                             )
                             val today = LocalDate.now()
                             ExportRow("Save as CSV", filled = true, onSave = { saveCsv.launch("arctern-export-$today.csv") }, shareLabel = "Share as CSV") {
-                                export("arctern-export.csv", Csv.serialize(flights), "text/csv")
+                                export("arctern-export-$today.csv", Csv.serialize(flights), "text/csv")
                             }
                             ExportRow("Save as JSON", filled = false, onSave = { saveJson.launch("arctern-export-$today.json") }, shareLabel = "Share as JSON") {
-                                export("arctern-export.json", Csv.toJson(flights), "application/json")
+                                export("arctern-export-$today.json", Csv.toJson(flights), "application/json")
                             }
                             ExportRow("Save full backup (ZIP)", filled = false, onSave = { saveBackup.launch("arctern-backup-$today.zip") }, shareLabel = "Share full backup") {
                                 exportBackup()
@@ -672,11 +673,7 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                                 )
                                 Text(
                                     "Source code",
-                                    modifier = Modifier.clickable {
-                                        context.startActivity(
-                                            Intent(Intent.ACTION_VIEW, "https://github.com/u8cat/arctern".toUri())
-                                        )
-                                    },
+                                    modifier = Modifier.clickable { openLink(context, "https://github.com/u8cat/arctern") },
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.primary,
                                     fontWeight = FontWeight.Medium,
@@ -735,14 +732,14 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                 val report = vm.importFlights(flights, replace, connectionsKnown = Csv.declaresConnections(pending.text))
                 message = buildString {
                     if (replace) {
-                        append("Replaced logbook with ${report.imported} flights.")
+                        append("Replaced logbook with ${count(report.imported, "flight")}.")
                     } else {
-                        append("Imported ${report.imported} flights: ${report.added} new")
+                        append("Imported ${count(report.imported, "flight")}: ${report.added} new")
                         if (report.merged > 0) append(", ${report.merged} merged with entries you had")
                         if (report.conflicts > 0) append(", ${report.conflicts} to decide")
                         append(".")
                     }
-                    if (report.marked > 0) append(" ${report.marked} are marked as possibly wrong in My Flights.")
+                    if (report.marked > 0) append(" ${report.marked} ${if (report.marked == 1) "is" else "are"} marked as possibly wrong in My Flights.")
                 }
                 if (report.durationMismatches.isNotEmpty()) importReport = report
             }
@@ -813,9 +810,9 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                     else "Added icons for ${airlines(report.icons)}. Airlines that had an icon of yours kept it."
                 } else buildString {
                     if (replace) {
-                        append("Restored ${report.imported} flights")
+                        append("Restored ${count(report.imported, "flight")}")
                     } else {
-                        append("Imported ${report.imported} flights: ${report.added} new")
+                        append("Imported ${count(report.imported, "flight")}: ${report.added} new")
                         if (report.merged > 0) append(", ${report.merged} merged with entries you had")
                         if (report.conflicts > 0) append(", ${report.conflicts} to decide")
                         append(";")
@@ -823,7 +820,7 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                     append(" ${report.tracks} track${if (report.tracks == 1) "" else "s"} attached.")
                     if (report.icons > 0) append(" Icons for ${airlines(report.icons)}.")
                     if (replace && backup.settings) append(" Settings restored.")
-                    if (report.marked > 0) append(" ${report.marked} are marked as possibly wrong in My Flights.")
+                    if (report.marked > 0) append(" ${report.marked} ${if (report.marked == 1) "is" else "are"} marked as possibly wrong in My Flights.")
                 }
             }
         }
@@ -996,7 +993,7 @@ private fun CurrencyRow(selected: String, used: Set<String>, onSelect: (String) 
         }
         if (selected.isNotEmpty() && !Online.isOn(Online.Service.EXCHANGE_RATES)) {
             Text(
-                "Prices in other currencies are converted only with exchange rates: turn them on under Online services.",
+                "Prices in other currencies are converted with the exchange rates that come with the app; turn on Exchange rates under Online services for the latest months.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

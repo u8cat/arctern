@@ -54,6 +54,7 @@ import pl.u8cat.arctern.util.Format
 import pl.u8cat.arctern.util.Milestones
 import pl.u8cat.arctern.util.Stats
 import pl.u8cat.arctern.util.TimeStats
+import kotlin.math.roundToInt
 
 /**
  * Bars with the count above and a label below each (months, weekdays, years). The bars stand on one baseline in an
@@ -273,7 +274,7 @@ internal fun DelayPanel(
                 FinePrint("Add the actual arrival or landing time to your flights to see their delays.")
                 return@Column
             }
-            InfoRow("Average delay", Format.duration(delays.averageLateMinutes.toInt()).let { if (it == "—") "0${Format.UNIT_SPACE}m" else it })
+            InfoRow("Average delay", Format.duration(delays.averageLateMinutes.roundToInt()).let { if (it == "—") "0${Format.UNIT_SPACE}m" else it })
             InfoRow("Total delay", Format.longDuration(delays.totalLateMinutes.toLong()).let { if (it == "—") "0${Format.UNIT_SPACE}m" else it },
                 onClick = opens("Late arrivals", delays.mostDelayed.map { it.flight }))
             InfoRow("On time", "${Format.percent(delays.onTimeShare)} (${delays.onTimeCount} of ${delays.count})",
@@ -319,7 +320,7 @@ internal fun EmissionsPanel(amount: Emissions.Amount, flights: Int) {
                     "and other emissions at altitude")
             FinePrint(
                 "Your share as a passenger, by distance and class, estimated with the UK government's emission factors" +
-                    (if (amount.flights < flights) "; ${flights - amount.flights} flights without a distance are left out" else "") + "."
+                    (if (amount.flights < flights) "; " + (flights - amount.flights).let { n -> if (n == 1) "1 flight without a distance is left out" else "$n flights without a distance are left out" } else "") + "."
             )
         }
     }

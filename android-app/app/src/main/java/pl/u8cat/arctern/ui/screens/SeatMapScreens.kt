@@ -212,7 +212,7 @@ internal fun SeatMapCard(a: Aircraft, map: SeatMap?, mine: List<MySeat>, onOpen:
             SeatMapThumbnail(map, "Seat map of ${a.registration}", mine = yours)
         }
         Spacer(Modifier.height(8.dp))
-        val seats = "${map.total} seats · ${map.seatsText}"
+        val seats = "${count(map.total, "seat")} · ${map.seatsText}"
         Text(
             if (yours.isEmpty()) seats else "$seats · ${yours.size} of yours", style = MaterialTheme.typography.bodyMedium,
             color = colors.onSurfaceVariant,
@@ -281,7 +281,7 @@ internal fun SeatMapList(
                 SeatMapThumbnail(map, "Seat map $title", mine = yours)
             }
             Spacer(Modifier.height(8.dp))
-            val seats = "${map.total} seats · ${map.seatsText}"
+            val seats = "${count(map.total, "seat")} · ${map.seatsText}"
             Text(if (yours.isEmpty()) seats else "$seats · ${yours.size} of yours", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
         }
     }
@@ -416,28 +416,46 @@ internal fun SeatMapPage(mapId: Long?, new: SeatMap?, onBack: () -> Unit, vm: Ar
     var id by rememberSaveable { mutableStateOf(mapId) }
     var screen by rememberSaveable { mutableStateOf(if (mapId == null) PageScreen.START else PageScreen.VIEW) }
     var draft by rememberSaveable { mutableStateOf<String?>(null) }
-    // The map as saved, until the list of maps has it.
+    // The map as saved, until the list of maps has it; whether the map was there once (an id from before the list is
+    // read, as from a file just added or after the app was gone, waits for it; a deleted one leaves).
     var saved by remember { mutableStateOf<SeatMap?>(null) }
+    var seen by remember { mutableStateOf(false) }
     val stored = id?.let { i -> maps.firstOrNull { it.id == i } ?: saved?.takeIf { it.id == i } }
     val users = all.filter { it.seatMapId != null && it.seatMapId == stored?.id }
     // Of the type of an aircraft using it when it has none (maps from before types): kept so once saved.
     val map = stored?.let { it.copy(typeCode = SeatMaps.typeOf(it, users, flights, ref)) }
+    LaunchedEffect(stored != null) { if (stored != null) seen = true }
     val mine = users.flatMap { mySeats(flights, it.id) }.sortedByDescending { it.flight.flightDate }
+    // A seat of the user's tapped: its flight, over the map.
+    var flightShown by remember { mutableStateOf<Flight?>(null) }
+    val issues by vm.flightIssues.collectAsStateWithLifecycle()
+    val milestones by vm.milestones.collectAsStateWithLifecycle()
+    flightShown?.let { shown ->
+        val f = flights.firstOrNull { it.id == shown.id } ?: shown
+        BackHandler { flightShown = null }
+        FlightDetailScreen(
+            flight = f, onBack = { flightShown = null }, taxi = ref?.taxiTimes, ref = ref, issues = issues[f.id].orEmpty(),
+            milestones = milestones.filter { it.flight.id == f.id }.map { it.text },
+        )
+        return
+    }
     when (screen) {
         PageScreen.VIEW -> if (map != null) {
             SeatMapViewScreen(
                 null, map, SeatMaps.title(map, users.firstOrNull(), flights, ref), mine, all, maps, ref,
+                typeOf = { SeatMaps.typeCode(it, flights, ref) },
                 onBack = onBack,
                 onEdit = { draft = null; screen = PageScreen.EDIT },
                 onUse = { ids -> vm.useSeatMap(ids, map.id) },
                 onRemove = { vm.deleteSeatMap(map.id); onBack() },
                 onRename = { air, name, type -> map.copy(airline = air, name = name, typeCode = type).let { m -> vm.saveSeatMap(null, m); saved = m } },
-                onFlight = null,
+                onFlight = { flightShown = it },
             )
-        } else if (id == null) {
-            // Being saved: its id comes.
-        } else {
+        } else if (id != null && seen) {
             LaunchedEffect(Unit) { onBack() }
+        } else {
+            // Being saved (its id comes), or not read yet.
+            BackHandler(onBack = onBack)
         }
         PageScreen.START -> if (new != null) {
             SeatMapStartScreen(
@@ -489,6 +507,7 @@ internal fun SeatMapViewScreen(
     onRemove: () -> Unit,
     onRename: (airline: String, name: String, typeCode: String) -> Unit,
     onFlight: ((Flight) -> Unit)?,
+    typeOf: (Aircraft) -> String = { it.typeCode },
 ) {
     BackHandler(onBack = onBack)
     val colors = MaterialTheme.colorScheme
@@ -567,7 +586,7 @@ internal fun SeatMapViewScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Pill("${map.total} seats", colors.inverseSurface, colors.inverseOnSurface)
+                Pill("${count(map.total, "seat")}", colors.inverseSurface, colors.inverseOnSurface)
                 for ((cabin, n) in map.counts) {
                     val paint = palette.cabins[cabin] ?: palette.cabins.getValue('Y')
                     Pill("${SeatMap.CABIN_NAMES[cabin]} $n", paint.fill, paint.ink)
@@ -613,10 +632,10 @@ internal fun SeatMapViewScreen(
             }
         }
     }
-    if (sharing) SeatMapShareSheet(a, map, title, yours.map { it.id }.toSet(), all, text, onUse = onUse, onDismiss = { sharing = false })
+    if (sharing) SeatMapShareSheet(a, map, title, yours.map { it.id }.toSet(), all, text, onUse = onUse, onDismiss = { sharing = false }, typeOf = typeOf)
     if (saving) {
         SeatMapShareSheet(
-            a, map, title, yours.map { it.id }.toSet(), all, text, onUse = onUse, onDismiss = { saving = false },
+            a, map, title, yours.map { it.id }.toSet(), all, text, onUse = onUse, onDismiss = { saving = false }, typeOf = typeOf,
             onSave = { picture, marked ->
                 savedMarked = marked
                 val name = SeatMaps.fileName(map, a)
@@ -640,9 +659,9 @@ internal fun SeatMapViewScreen(
             text = {
                 Text(
                     when {
-                        a != null -> "${a.registration} won't use this seat map any more; its seat counts stay. The map stays in Settings, under Seat maps."
+                        a != null -> "${a.registration} won't use this seat map anymore; its seat counts stay. The map stays in Settings, under Seat maps."
                         shared.isEmpty() -> "$title will be deleted."
-                        else -> "$title will be deleted. " + shared.joinToString { it.registration } + " keep their seat counts."
+                        else -> "$title will be deleted. " + shared.joinToString { it.registration } + if (shared.size == 1) " keeps its seat counts." else " keep their seat counts."
                     }
                 )
             },
@@ -781,6 +800,7 @@ private fun SeatMapShareSheet(
     onUse: (List<Long>) -> Unit,
     onDismiss: () -> Unit,
     onSave: ((picture: Boolean, marked: Boolean) -> Unit)? = null,
+    typeOf: (Aircraft) -> String = { it.typeCode },
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -790,7 +810,8 @@ private fun SeatMapShareSheet(
     val kinds = map.places.flatMap { pl -> pl.lines.flatMap { l -> l.items.map { it.kind } } }.toSet() + map.taken.values
     val type = map.typeCode.ifBlank { a?.typeCode.orEmpty() }
     val airline = map.airline.ifBlank { a?.airline.orEmpty() }
-    val others = all.filter { it.id != a?.id && it.seatMapId != map.id && type.isNotBlank() && it.typeCode.equals(type, ignoreCase = true) }
+    // Aircraft of its type, as their details or else their flights give it.
+    val others = all.filter { it.id != a?.id && it.seatMapId != map.id && type.isNotBlank() && typeOf(it).equals(type, ignoreCase = true) }
         .sortedWith(compareBy({ !it.airline.equals(airline, ignoreCase = true) }, { it.registration }))
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
@@ -812,7 +833,7 @@ private fun SeatMapShareSheet(
                     1 -> " · " + has.single()
                     else -> " · " + has.dropLast(1).joinToString(", ") + " and " + has.last()
                 }
-                Text("${map.total} seats · ${map.seatsText}$what", fontSize = 13.sp, color = colors.onSurfaceVariant)
+                Text("${count(map.total, "seat")} · ${map.seatsText}$what", fontSize = 13.sp, color = colors.onSurfaceVariant)
             }
             SheetItem(Icons.AutoMirrored.Outlined.InsertDriveFile, "Seat map file", "Opens in Arctern on any phone, ready to use") {
                 if (onSave != null) {
@@ -911,9 +932,11 @@ internal fun SeatMapStartScreen(
     // others to make three.
     val users = all.filter { it.seatMapId != null }.groupBy { it.seatMapId }
     fun typeOf(m: SeatMap) = m.typeCode.ifBlank { users[m.id]?.firstOrNull { it.typeCode.isNotBlank() }?.typeCode.orEmpty() }
+    // Its label; one from before names by the airline and type of the first aircraft using it.
+    fun nameOf(m: SeatMap) = m.label.ifBlank { users[m.id]?.firstOrNull()?.let(::aircraftKind) ?: "Seat map" }
     val sameType = { m: SeatMap -> a.typeCode.isNotBlank() && typeOf(m).equals(a.typeCode, ignoreCase = true) }
     val sorted = maps.filter { a.seatMapId != it.id }
-        .sortedWith(compareBy({ !sameType(it) }, { !it.airline.equals(airline, ignoreCase = true) }, { it.label.lowercase(Locale.ROOT) }))
+        .sortedWith(compareBy({ !sameType(it) }, { !it.airline.equals(airline, ignoreCase = true) }, { nameOf(it).lowercase(Locale.ROOT) }))
     val others = sorted.filter(sameType).let { same -> if (same.size >= 3) same else sorted.take(3) }
     Scaffold(
         topBar = {
@@ -954,12 +977,12 @@ internal fun SeatMapStartScreen(
             PanelCard(contentPadding = PaddingValues(vertical = 4.dp)) {
                 for (m in others) {
                     val planes = users[m.id].orEmpty()
-                    val name = m.label.ifBlank { planes.firstOrNull()?.let(::aircraftKind) ?: "Seat map" }
+                    val name = nameOf(m)
                     if (onUse != null) {
                         val note = if (planes.isEmpty()) "changes show wherever it's used" else "shared with ${planes.joinToString { it.registration }}: changes show on all"
-                        StartItem(Icons.Outlined.FlightTakeoff, name, "${m.total} seats · $note") { onUse(m.id) }
+                        StartItem(Icons.Outlined.FlightTakeoff, name, "${count(m.total, "seat")} · $note") { onUse(m.id) }
                     } else {
-                        StartItem(Icons.Outlined.ContentCopy, name, "${m.total} seats · a copy of it to change") { pick(m) }
+                        StartItem(Icons.Outlined.ContentCopy, name, "${count(m.total, "seat")} · a copy of it to change") { pick(m) }
                     }
                     HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colors.outlineVariant)
                 }

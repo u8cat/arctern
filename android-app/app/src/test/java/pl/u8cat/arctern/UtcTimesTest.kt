@@ -57,6 +57,32 @@ class UtcTimesTest {
     private val all = ref(cdg, jfk, hkg, nrt, hnl, los)
 
     @Test
+    fun aTimeAcrossADaylightSavingChange_showsAtTheOffsetOfItsOwnInstant() {
+        // Frankfurt: planned 01:30 CEST (+2) on Oct 26, 2025, the night summer time ends at 03:00; left at 02:30Z, which
+        // is 03:30 CET (+1), not 04:30 at the stored +2.
+        val f = Flight(
+            id = "d", flightDate = Format.parseIso("2025-10-26")!!, departureIata = "FRA", arrivalIata = "LHR",
+            depUtc = java.time.Instant.parse("2025-10-25T23:30:00Z").toEpochMilli(), depUtcOffset = 120,
+            actualDepUtc = java.time.Instant.parse("2025-10-26T02:30:00Z").toEpochMilli(),
+        )
+        val before = FlightTimes.zoneFor
+        try {
+            FlightTimes.zoneFor = { _, departure -> java.time.ZoneId.of(if (departure) "Europe/Berlin" else "Europe/London") }
+            val actual = FlightTimes.clock(f, FlightTimes.Kind.ACTUAL_DEPARTURE, inUtc = false)!!
+            assertEquals(3 to 30, actual.hour to actual.minute)
+            assertEquals(60, actual.offsetMinutes)
+            val planned = FlightTimes.clock(f, FlightTimes.Kind.SCHEDULED_DEPARTURE, inUtc = false)!!
+            assertEquals(1 to 30, planned.hour to planned.minute)
+            assertEquals(120, planned.offsetMinutes)
+            // Without the zone (an airport the data hasn't), the offset stored with the flight.
+            FlightTimes.zoneFor = { _, _ -> null }
+            assertEquals(4 to 30, FlightTimes.clock(f, FlightTimes.Kind.ACTUAL_DEPARTURE, inUtc = false)!!.let { it.hour to it.minute })
+        } finally {
+            FlightTimes.zoneFor = before
+        }
+    }
+
+    @Test
     fun localTimesAreStoredInUtc_withEachAirportsOffset() {
         val summer = Enricher.enrich(
             Flight(id = "1", flightDate = day("2026-07-01"), departureIata = "CDG", arrivalIata = "JFK",

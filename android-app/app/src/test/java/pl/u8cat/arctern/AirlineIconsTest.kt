@@ -89,6 +89,8 @@ class AirlineIconsTest {
         // Not an icon: no paths, or a shape with neither fill nor stroke.
         assertTrue(runCatching { AirlineIcons.parseIcon("""{"w":24,"h":24,"paths":[]}""") }.isFailure)
         assertTrue(runCatching { AirlineIcons.parseIcon("""{"w":24,"h":24,"paths":[{"d":"M0 0L1 1Z"}]}""") }.isFailure)
+        // A path that can't be drawn is no icon: it would fail each time a card drew it.
+        assertTrue(runCatching { AirlineIcons.parseIcon("""{"w":10,"h":10,"paths":[{"d":"M0 0 X5 5","fill":"#000000"}]}""") }.isFailure)
     }
 
     @Test

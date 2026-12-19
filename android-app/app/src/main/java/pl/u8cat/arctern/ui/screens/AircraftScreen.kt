@@ -62,6 +62,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -144,6 +145,12 @@ internal fun AircraftScreen(
     val ref by vm.refData.collectAsStateWithLifecycle()
     val key = Aircraft.key(registration)
     val aircraft = all.firstOrNull { it.registration == key }
+    // The map just saved stands in only until the database has the aircraft's map; after that it's never shown
+    // again, so one taken away (here or in the details) stays away.
+    LaunchedEffect(aircraft?.seatMapId, maps) {
+        val id = aircraft?.seatMapId
+        if (saved != null && id != null && maps.any { it.id == id }) saved = null
+    }
     if (editing && aircraft != null) {
         AircraftEditScreen(aircraft, vm, onClose = { editing = false })
         return
@@ -157,6 +164,7 @@ internal fun AircraftScreen(
             SeatScreen.VIEW -> if (seatMap != null) {
                 SeatMapViewScreen(
                     typed, seatMap, SeatMaps.title(seatMap, aircraft, flights, ref), mine, all, maps, ref,
+                    typeOf = { SeatMaps.typeCode(it, flights, ref) },
                     onBack = { seatScreen = SeatScreen.NONE },
                     onEdit = { draft = null; seatScreen = SeatScreen.EDIT },
                     onUse = { ids -> if (seatMap.id != 0L) vm.useSeatMap(ids, seatMap.id) },
@@ -179,7 +187,7 @@ internal fun AircraftScreen(
                 val start = draft?.let { runCatching { SeatMaps.fromJson(JSONObject(it), seatMap?.id ?: 0) }.getOrNull() } ?: seatMap
                 if (start != null) {
                     SeatMapEditor(
-                        typed, start, mine,
+                        typed.copy(typeCode = start.typeCode.ifBlank { typed.typeCode }), start, mine,
                         onSave = { m -> vm.saveSeatMap(aircraft.id, m); saved = m; draft = null; seatScreen = SeatScreen.VIEW },
                         onClose = { draft = null; seatScreen = if (seatMap != null) SeatScreen.VIEW else SeatScreen.START },
                     )
@@ -285,11 +293,11 @@ private fun PhotoHero(a: Aircraft, vm: ArcternViewModel, onPick: () -> Unit) {
  */
 @Composable
 private fun OnlinePhoto(registration: String, photo: Planespotters.Photo, image: ImageBitmap) {
-    val uri = LocalUriHandler.current
+    val context = LocalContext.current
     val ratio = if (photo.width > 0 && photo.height > 0) photo.width.toFloat() / photo.height else 16f / 9f
     Box(
         Modifier.fillMaxWidth().aspectRatio(ratio).background(MaterialTheme.colorScheme.surfaceVariant)
-            .clickable(onClickLabel = "Open the photo on Planespotters.net") { uri.openUri(photo.link) },
+            .clickable(onClickLabel = "Open the photo on Planespotters.net") { openLink(context, photo.link) },
     ) {
         Image(image, contentDescription = "Photo of $registration", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
         Text(
@@ -308,10 +316,10 @@ internal fun jetPhotosUrl(registration: String): String =
 /** A link to more photos of the aircraft on JetPhotos, opened only when tapped. */
 @Composable
 private fun JetPhotosLink(registration: String) {
-    val uri = LocalUriHandler.current
+    val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     Row(
-        Modifier.fillMaxWidth().clickable(onClickLabel = "Open JetPhotos") { uri.openUri(jetPhotosUrl(registration)) }
+        Modifier.fillMaxWidth().clickable(onClickLabel = "Open JetPhotos") { openLink(context, jetPhotosUrl(registration)) }
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -499,7 +507,7 @@ private fun AircraftEditScreen(a: Aircraft, vm: ArcternViewModel, onClose: () ->
                     val markCountry = if (f.country.isBlank() && country.isBlank()) ref?.registrationCountry(a.registration) else null
                     markCountry?.let { country = it }
                     val parts = listOfNotNull(
-                        filled.takeIf { it.isNotEmpty() }?.let { it.joinToString { v -> v.label.lowercase() } + " from ${result.source}" },
+                        filled.takeIf { it.isNotEmpty() }?.let { it.joinToString { v -> v.phrase } + " from ${result.source}" },
                         markCountry?.let { "the country from the registration" },
                     )
                     lookupNote = when {
@@ -526,7 +534,7 @@ private fun AircraftEditScreen(a: Aircraft, vm: ArcternViewModel, onClose: () ->
             confirmButton = {
                 TextButton(onClick = {
                     differing.forEach { it.set(it.found) }
-                    lookupNote = "Took " + differing.joinToString { it.label.lowercase() } + " from $differingSource. Check them, then save."
+                    lookupNote = "Took " + differing.joinToString { it.phrase } + " from $differingSource. Check them, then save."
                     differing = emptyList()
                 }) { Text("Use these") }
             },
@@ -558,7 +566,7 @@ private fun AircraftEditScreen(a: Aircraft, vm: ArcternViewModel, onClose: () ->
                             Spacer(Modifier.width(8.dp))
                             Column {
                                 Text(titleOf(m), style = MaterialTheme.typography.bodyLarge)
-                                Text("${m.total} seats · ${m.seatsText}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("${count(m.total, "seat")} · ${m.seatsText}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }
@@ -658,7 +666,7 @@ private fun AircraftEditScreen(a: Aircraft, vm: ArcternViewModel, onClose: () ->
                         }
                         Column {
                             Text(titleOf(chosen), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-                            Text("${chosen.total} seats · ${chosen.seatsText}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("${count(chosen.total, "seat")} · ${chosen.seatsText}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     } else {
                         Text("None", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -728,7 +736,14 @@ private fun PhotoThumbnail(a: Aircraft, picked: ByteArray?, removed: Boolean, vm
 }
 
 /** A value a lookup found ([found]) next to the editor's ([current]), and how to put it in the editor. */
-private class LookupValue(val label: String, val current: String, val found: String, val set: (String) -> Unit)
+private class LookupValue(val label: String, val current: String, val found: String, val set: (String) -> Unit) {
+    /** How a note names it: "Mode S" as it is, "the build date" for Built, else the label in lower case. */
+    val phrase: String get() = when (label) {
+        "Mode S" -> "Mode S"
+        "Built" -> "the build date"
+        else -> label.lowercase()
+    }
+}
 
 @Composable
 private fun Field(label: String, value: String, onChange: (String) -> Unit, hint: String?, modifier: Modifier = Modifier) {

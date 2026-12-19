@@ -57,6 +57,10 @@ class FlightMergeTest {
         assertEquals("G-XQAB", overridden.registration)
         assertEquals("Spring trip", overridden.notes) // only the existing entry had it
         assertTrue(overridden.confirmed)
+        assertTrue(FlightMerge.override(existing.copy(grouped = true), imported.copy(grouped = false)).grouped) // the trip stays
+        // A time with seconds (from a track) and the same time to the minute (an export) are no conflict.
+        val withSeconds = existing.copy(arrUtc = utc("2024-03-11T10:40:00Z") + 23_000)
+        assertTrue(FlightMerge.plan(listOf(withSeconds), listOf(withSeconds.copy(id = "y", arrUtc = utc("2024-03-11T10:40:00Z")))).conflicts.isEmpty())
 
         val chosen = FlightMerge.choose(existing, imported, setOf(FlightFields.Key.ARRIVAL))
         assertEquals(imported.arrUtc, chosen.arrUtc)

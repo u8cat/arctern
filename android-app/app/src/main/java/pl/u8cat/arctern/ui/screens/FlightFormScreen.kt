@@ -1,5 +1,6 @@
 package pl.u8cat.arctern.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.ColumnScope
@@ -64,6 +65,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
@@ -255,15 +257,22 @@ fun FlightFormScreen(
     book: PaymentBook = Payments.book, // the payment methods and payees
     actions: PaymentActions? = null, // makes new ones from the payments editor
 ) {
-    val today = Calendar.getInstance(TimeZone.getTimeZone("UTC"))
+    // A new flight is on today's date where the user is.
+    val today = java.time.LocalDate.now()
 
-    var flightDate by remember { mutableLongStateOf(editing?.flightDate ?: utcDateMillis(today.get(Calendar.YEAR), today.get(Calendar.MONTH), today.get(Calendar.DAY_OF_MONTH))) }
+    var flightDate by remember { mutableLongStateOf(editing?.flightDate ?: utcDateMillis(today.year, today.monthValue - 1, today.dayOfMonth)) }
     // The flight number as typed: its digits only. The airline's code goes before them (see `designator`).
     var flightDigits by remember { mutableStateOf(editing?.flightNumber?.let { flightDigitsOf(it) } ?: "") }
-    var airline by remember { mutableStateOf(editing?.let { it.airlineName.ifEmpty { it.airlineIata } } ?: "") }
-    var dep by remember { mutableStateOf(editing?.let { Format.code(it.departureIata, it.departureIcao) } ?: "") }
-    var arr by remember { mutableStateOf(editing?.let { Format.code(it.arrivalIata, it.arrivalIcao) } ?: "") }
-    var aircraft by remember { mutableStateOf(editing?.let { it.aircraftName.ifEmpty { it.aircraftType } } ?: "") }
+    // What the airline, airport and aircraft fields start with: left as they are, the flight keeps its codes, names and
+    // what goes with them (read anew only once changed), so a short name ("KLM") isn't taken for a code.
+    val airlineShown = remember(editing) { editing?.let { it.airlineName.ifEmpty { it.airlineIata } } ?: "" }
+    val depShown = remember(editing) { editing?.let { Format.code(it.departureIata, it.departureIcao) } ?: "" }
+    val arrShown = remember(editing) { editing?.let { Format.code(it.arrivalIata, it.arrivalIcao) } ?: "" }
+    val aircraftShown = remember(editing) { editing?.let { it.aircraftName.ifEmpty { it.aircraftType } } ?: "" }
+    var airline by remember { mutableStateOf(airlineShown) }
+    var dep by remember { mutableStateOf(depShown) }
+    var arr by remember { mutableStateOf(arrShown) }
+    var aircraft by remember { mutableStateOf(aircraftShown) }
     var registration by remember { mutableStateOf(editing?.registration ?: "") }
     var seat by remember { mutableStateOf(editing?.seatNumber ?: "") }
     var cabinClass by remember { mutableStateOf(editing?.cabinClass ?: "") }
@@ -285,6 +294,7 @@ fun FlightFormScreen(
             editing?.let { FlightTimes.clock(it, kind, timeInUtc) }?.let { Format.clock24(it.hour, it.minute) } ?: ""
         }.toTypedArray())
     }
+    val timesAtStart = remember { times.toList() }
     var depTerminal by remember { mutableStateOf(editing?.depTerminal ?: "") }
     var depGate by remember { mutableStateOf(editing?.depGate ?: "") }
     var depRunway by remember { mutableStateOf(editing?.depRunway ?: "") }
@@ -298,7 +308,7 @@ fun FlightFormScreen(
     val simplePayment = editing?.payments?.singleOrNull()?.takeIf { !it.hasDetails }
     var advanced by remember { mutableStateOf(editing?.payments.orEmpty().let { it.size > 1 || it.any { p -> p.hasDetails } }) }
     var drafts by remember { mutableStateOf(if (advanced) editing?.payments.orEmpty().map(PaymentDraft::of) else emptyList()) }
-    var price by remember { mutableStateOf(simplePayment?.let { Format.plainAmount(it.amount) } ?: "") }
+    var price by remember { mutableStateOf(simplePayment?.let { Format.fieldAmount(it.amount) } ?: "") }
     var priceCurrency by remember { mutableStateOf(simplePayment?.currency.orEmpty().ifEmpty { Units.currency }) } // else the setting's
     var priceDate by remember { mutableStateOf(simplePayment?.date) }
     var cancelled by remember { mutableStateOf(editing?.cancelled ?: false) }
@@ -314,9 +324,11 @@ fun FlightFormScreen(
             editing?.let { f -> FlightTimes.clock(f, kind, timeInUtc)?.let { f.flightDate + it.dayShift * DAY_MS } }
         }.toTypedArray())
     }
+    val datesAtStart = remember { pickedDates.toList() }
     var datesChecked by remember { mutableStateOf(editing == null) }
     var divertedTo by remember { mutableStateOf(editing?.divertedTo ?: "") }
-    var operatingAirline by remember { mutableStateOf(editing?.let { it.operatingAirlineCode.ifEmpty { it.operatingAirlineName } } ?: "") }
+    val operatingShown = remember(editing) { editing?.let { it.operatingAirlineCode.ifEmpty { it.operatingAirlineName } } ?: "" }
+    var operatingAirline by remember { mutableStateOf(operatingShown) }
     var operatingNumber by remember { mutableStateOf(editing?.operatingFlightNumber ?: "") }
 
     val airportOpts = remember(ref) { ref?.let { airportSuggestions(it) } ?: emptyList() }
@@ -327,7 +339,8 @@ fun FlightFormScreen(
     val keptDesignator = remember(editing) {
         editing?.let { Enricher.designator(it.flightNumber) ?: it.airlineIata.ifEmpty { it.airlineIcao } }.orEmpty()
     }
-    val designator = Csv.extractCode(airline, 2).takeIf { it.length in 2..3 } ?: keptDesignator
+    val designator = if (editing != null && airline == airlineShown) keptDesignator
+    else Csv.extractCode(airline, 2).takeIf { it.length in 2..3 } ?: keptDesignator
     // The price's currency as a code: picked from the list, or typed ("eur"); blank when what is typed isn't one.
     fun currencyCode(): String = priceCurrency.trim().uppercase(Locale.ROOT).takeIf { it.matches(Regex("[A-Z]{3}")) }.orEmpty()
     val planeOpts = remember(ref) { ref?.let { planeSuggestions(it) } ?: emptyList() }
@@ -428,12 +441,44 @@ fun FlightFormScreen(
             divertedTo = Csv.extractCode(divertedTo).ifEmpty { divertedTo.trim().uppercase(Locale.ROOT) },
             operatingAirlineCode = operatingCode,
             operatingAirlineName = if (operatingCode.isEmpty()) operatingAirline.trim() else "",
-            operatingFlightNumber = operatingNumber.trim().uppercase(Locale.ROOT),
+            operatingFlightNumber = operatingNumber.uppercase(Locale.ROOT).filterNot { it.isWhitespace() },
             confirmed = confirmed,
             trackDistance = editing?.trackDistance, // the track stays attached
             scheduledEstimated = estimated,
             grouped = grouped,
-        )
+        ).let { f ->
+            if (editing == null) return@let f
+            var kept = f
+            if (airline == airlineShown) kept = kept.copy(airlineIata = editing.airlineIata, airlineIcao = editing.airlineIcao, airlineName = editing.airlineName)
+            if (dep == depShown) kept = kept.copy(
+                departureIata = editing.departureIata, departureIcao = editing.departureIcao, departureName = editing.departureName,
+                departureCity = editing.departureCity, departureCountry = editing.departureCountry, depUtcOffset = editing.depUtcOffset,
+            )
+            if (arr == arrShown) kept = kept.copy(
+                arrivalIata = editing.arrivalIata, arrivalIcao = editing.arrivalIcao, arrivalName = editing.arrivalName,
+                arrivalCity = editing.arrivalCity, arrivalCountry = editing.arrivalCountry, arrUtcOffset = editing.arrUtcOffset,
+            )
+            if (dep == depShown && arr == arrShown) kept = kept.copy(distance = editing.distance)
+            if (aircraft == aircraftShown) kept = kept.copy(aircraftType = editing.aircraftType, aircraftName = editing.aircraftName)
+            if (operatingAirline == operatingShown) kept = kept.copy(operatingAirlineCode = editing.operatingAirlineCode, operatingAirlineName = editing.operatingAirlineName)
+            // A time left as it was, at an airport left as it was, keeps exactly what it held: its UTC instant, or a local
+            // time still waiting for its airport's zone (read again from its clock it could move by an hour across a
+            // daylight-saving change, or change kind).
+            fun same(kind: FlightTimes.Kind) = flightDate == editing.flightDate &&
+                times[kind.ordinal] == timesAtStart[kind.ordinal] && shownDates[kind.ordinal] == datesAtStart[kind.ordinal] &&
+                (if (kind.departureSide) dep == depShown else arr == arrShown)
+            if (same(FlightTimes.Kind.SCHEDULED_DEPARTURE)) {
+                kept = kept.copy(depUtc = editing.depUtc, depHour = editing.depHour, depMinute = editing.depMinute, depLocalDate = editing.depLocalDate)
+            }
+            if (same(FlightTimes.Kind.SCHEDULED_ARRIVAL)) {
+                kept = kept.copy(arrUtc = editing.arrUtc, arrHour = editing.arrHour, arrMinute = editing.arrMinute, arrLocalDate = editing.arrLocalDate)
+            }
+            if (same(FlightTimes.Kind.ACTUAL_DEPARTURE)) kept = kept.copy(actualDepUtc = editing.actualDepUtc, actualDepLocal = editing.actualDepLocal)
+            if (same(FlightTimes.Kind.ACTUAL_ARRIVAL)) kept = kept.copy(actualArrUtc = editing.actualArrUtc, actualArrLocal = editing.actualArrLocal)
+            if (same(FlightTimes.Kind.TAKEOFF)) kept = kept.copy(takeoffUtc = editing.takeoffUtc, takeoffLocal = editing.takeoffLocal)
+            if (same(FlightTimes.Kind.LANDING)) kept = kept.copy(landingUtc = editing.landingUtc, landingLocal = editing.landingLocal)
+            kept
+        }
         onSave(flight)
     }
 
@@ -444,19 +489,78 @@ fun FlightFormScreen(
     val open = remember { mutableStateListOf<String>() }
     fun toggle(section: String) { if (section in open) open.remove(section) else open.add(section) }
 
-    /** "Frankfurt · UTC+1": an end's airport, and in local time its offset from UTC on the flight date. */
-    fun placeLabel(text: String, fallback: String): String {
+    /**
+     * "Frankfurt · UTC+1": an end's airport, and in local time its offset from UTC: at the first of that side's times
+     * ([departure] side or not; the planned one first) on its date, so a clock-change day shows the offset they have,
+     * else at noon on the flight date.
+     */
+    fun placeLabel(text: String, fallback: String, departure: Boolean? = null): String {
         val code = Csv.extractCode(text)
         val airport = if (code.isEmpty()) null else ref?.let { r -> r.airportOn(code, flightDate) ?: r.airport(code) }
         val city = airport?.city?.ifEmpty { airport.name }.orEmpty().ifEmpty { code.ifEmpty { fallback } }
         if (timeInUtc) return city
         val zone = FlightTimes.zoneOf(airport) ?: return city
-        val offset = zone.rules.getOffset(java.time.Instant.ofEpochMilli(flightDate + DAY_MS / 2)).totalSeconds / 60
+        val at = departure?.let { side ->
+            FlightTimes.Kind.entries.filter { it.departureSide == side }
+                .sortedBy { if (it == FlightTimes.Kind.SCHEDULED_DEPARTURE || it == FlightTimes.Kind.SCHEDULED_ARRIVAL) 0 else 1 }
+                .firstNotNullOfOrNull { k ->
+                    val c = parseClock(times[k.ordinal]) ?: return@firstNotNullOfOrNull null
+                    val d = shownDates[k.ordinal] ?: return@firstNotNullOfOrNull null
+                    java.time.LocalDateTime.of(java.time.LocalDate.ofEpochDay(Math.floorDiv(d, DAY_MS)), java.time.LocalTime.of(c / 60, c % 60))
+                }
+        }
+        // atZone: a clock the clocks skipped is read an hour later, as it is saved ([skippedNote]), with that hour's offset.
+        val offset = (if (at != null) at.atZone(zone).offset else zone.rules.getOffset(java.time.Instant.ofEpochMilli(flightDate + DAY_MS / 2)))
+            .totalSeconds / 60
         return "$city · ${utcLabel(offset)}"
+    }
+
+    /**
+     * A local time that the clocks skipped on its day (they went forward), said as it will be saved: an hour later,
+     * as the airport's clocks read then. Null for a time that exists, or in UTC.
+     */
+    fun skippedNote(kind: FlightTimes.Kind): String? {
+        if (timeInUtc) return null
+        val c = parseClock(times[kind.ordinal]) ?: return null
+        val d = shownDates[kind.ordinal] ?: return null
+        val code = Csv.extractCode(if (kind.departureSide) dep else arr)
+        val airport = if (code.isEmpty()) null else ref?.let { r -> r.airportOn(code, flightDate) ?: r.airport(code) }
+        val zone = FlightTimes.zoneOf(airport) ?: return null
+        val local = java.time.LocalDateTime.of(java.time.LocalDate.ofEpochDay(Math.floorDiv(d, DAY_MS)), java.time.LocalTime.of(c / 60, c % 60))
+        if (zone.rules.getValidOffsets(local).isNotEmpty()) return null
+        val saved = local.atZone(zone).toLocalTime()
+        return "${timeTitles.getValue(kind)}: there was no ${Format.time(c / 60, c % 60)} there that day, as the clocks went forward. " +
+            "It's saved as ${Format.time(saved.hour, saved.minute)}."
     }
 
     /** Days after the flight date of the time of [kind] (0 without a date). */
     fun dayOf(kind: FlightTimes.Kind): Int = shownDates[kind.ordinal]?.let { Math.floorDiv(it - shownFlightDate, DAY_MS).toInt() } ?: 0
+
+    // What the form holds, to tell a change before leaving: taken once the stored dates have settled (datesChecked).
+    val formNow = listOf(
+        flightDate, flightDigits, airline, dep, arr, aircraft, registration, seat, cabinClass, seatType, flightReason, notes,
+        dataSource, confirmed, times.toList(), shownDates, depTerminal, depGate, depRunway, arrTerminal, arrGate, arrRunway,
+        baggageBelt, booking, advanced, drafts, price, priceCurrency, priceDate, cancelled, estimated, divertedTo,
+        operatingAirline, operatingNumber,
+    )
+    var formAtStart by remember { mutableStateOf<List<Any?>?>(null) }
+    LaunchedEffect(datesChecked) { if (datesChecked && formAtStart == null) formAtStart = formNow }
+    var leaving by remember { mutableStateOf(false) }
+    // Read when leaving, not captured: Back's handler can be one from an earlier composition, which saw the form unchanged.
+    val changed = rememberUpdatedState(formAtStart.let { it != null && it != formNow })
+    fun leave() {
+        if (changed.value) leaving = true else onCancel()
+    }
+    BackHandler { leave() }
+    if (leaving) {
+        AlertDialog(
+            onDismissRequest = { leaving = false },
+            title = { Text("Discard the changes?") },
+            text = { Text(if (editing == null) "This flight won't be added." else "The flight stays as it was.") },
+            confirmButton = { TextButton(onClick = { leaving = false; onCancel() }) { Text("Discard") } },
+            dismissButton = { TextButton(onClick = { leaving = false }) { Text("Keep editing") } },
+        )
+    }
 
     pickingDate?.let { target ->
         DateDialog(
@@ -483,14 +587,24 @@ fun FlightFormScreen(
         )
     }
 
-    val canSave = Csv.extractCode(dep).isNotBlank() && Csv.extractCode(arr).isNotBlank() &&
-        (!advanced || drafts.none { adjustmentError(it.adjustment) }) // no cashback over 100 %
+    // A price, currency or payment that can't be read isn't dropped quietly: the field says so, and Save waits.
+    val currencyBad = { c: String -> c.isNotBlank() && !c.trim().matches(Regex("[A-Za-z]{3}")) }
+    val paymentsOk = when {
+        grouped -> true
+        advanced -> drafts.none { d ->
+            adjustmentError(d.adjustment) || // no cashback over 100 %
+                (d.amount.isNotBlank() && parseAmount(d.amount) == null) ||
+                (book.method(d.method)?.isPoints != true && currencyBad(d.currency))
+        }
+        else -> (price.isBlank() || parseAmount(price) != null) && (priceCurrency.isBlank() || currencyCode().isNotEmpty())
+    }
+    val canSave = Csv.extractCode(dep).isNotBlank() && Csv.extractCode(arr).isNotBlank() && paymentsOk
     Scaffold(
         topBar = {
             ScreenTopBar(
                 title = if (editing == null) "Add flight" else "Edit flight",
                 navigationIcon = {
-                    IconButton(onClick = onCancel) { Icon(Icons.Default.Close, contentDescription = "Close without saving") }
+                    IconButton(onClick = ::leave) { Icon(Icons.Default.Close, contentDescription = "Close without saving") }
                 },
                 actions = {
                     Button(onClick = { save() }, enabled = canSave, modifier = Modifier.padding(end = 8.dp)) { Text("Save") }
@@ -542,13 +656,16 @@ fun FlightFormScreen(
                     false to listOf(FlightTimes.Kind.SCHEDULED_ARRIVAL, FlightTimes.Kind.ACTUAL_ARRIVAL, FlightTimes.Kind.LANDING),
                 )) {
                     Text(
-                        placeLabel(if (side) dep else arr, if (side) "Departure" else "Arrival"),
+                        placeLabel(if (side) dep else arr, if (side) "Departure" else "Arrival", departure = side),
                         style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         kinds.forEach { kind ->
                             TimeSlot(timeLabels.getValue(kind), times[kind.ordinal], dayOf(kind), onClick = { pickingTime = kind }, Modifier.weight(1f))
                         }
+                    }
+                    kinds.mapNotNull { skippedNote(it) }.forEach { note ->
+                        Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 CheckRow("Planned times are estimates", estimated, { estimated = it },
@@ -1005,7 +1122,17 @@ internal fun DateDialog(initial: Long, onPicked: (Long) -> Unit, onDismiss: () -
         onDismissRequest = onDismiss,
         confirmButton = { TextButton(onClick = { state.selectedDateMillis?.let(onPicked); onDismiss() }) { Text("OK") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    ) { DatePicker(state) }
+    ) {
+        DatePicker(
+            state,
+            // The date picked as the app writes dates (the picker's own heading follows the phone's language instead).
+            headline = {
+                state.selectedDateMillis?.let {
+                    Text(Format.date(it), style = MaterialTheme.typography.headlineLarge, modifier = Modifier.padding(start = 24.dp, end = 12.dp, bottom = 12.dp))
+                }
+            },
+        )
+    }
 }
 
 /** One of [options] as buttons; a tap on the chosen one clears it. A value from elsewhere shows as an option too. */

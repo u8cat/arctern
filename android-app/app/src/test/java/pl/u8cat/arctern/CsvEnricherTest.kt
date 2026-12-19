@@ -434,5 +434,21 @@ class CsvEnricherTest {
         assertEquals(at0855, dep("2025-01-01 10:55:00 +0200"))
         assertEquals(at0855, dep("2025-01-01T05:55-03"))
         assertEquals(at0855, dep("2025-01-01T08:55Z"))
+        // A 12-hour clock, with its date (a file in UTC).
+        fun depUtc(cell: String) = Csv.parseFlights("Date,From,To,Departure time\n2025-01-01,LHR,SIN,$cell\n", timesAreUtc = true).single().depUtc
+        val at2055 = java.time.Instant.parse("2025-01-01T20:55:00Z").toEpochMilli()
+        assertEquals(at2055, depUtc("2025-01-01 08:55 PM"))
+        assertEquals(at2055, depUtc("2025-01-01 20:55"))
+        assertEquals(java.time.Instant.parse("2025-01-01T00:10:00Z").toEpochMilli(), depUtc("2025-01-01 12:10 a.m."))
+        // Dates are a real yyyy-MM-dd at the start, or none: the row is skipped.
+        assertEquals(null, Format.parseIso("2026-02-30"))
+        assertEquals(null, Format.parseIso("05-27-2026"))
+        assertEquals(null, Format.parseIso("2026-13-01"))
+        assertEquals(Format.parseIso("2026-05-27"), Format.parseIso("2026-05-27 08:55"))
+        assertEquals("2026-05-27", Format.iso(Format.parseIso("2026-05-27")!!))
+        assertEquals(0, Csv.parseFlights("Date,From,To\n27-05-2026,LHR,SIN\n").size)
+        // An airline known only by its ICAO code keeps it in the export: "(/LFH)" is read back.
+        val icaoOnly = Csv.parseFlights("Date,From,To\n2025-01-01,LHR,SIN\n").single().copy(airlineIcao = "LFH")
+        assertEquals("LFH", Csv.parseFlights(Csv.serialize(listOf(icaoOnly))).single().airlineIcao)
     }
 }

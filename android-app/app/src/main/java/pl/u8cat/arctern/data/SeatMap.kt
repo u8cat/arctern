@@ -119,7 +119,7 @@ data class SeatMap(
     /** The decks with rows: [MAIN], and [UPPER] on a double-decker. */
     val decks: List<Int> get() = sections.map { it.deck }.distinct().sorted()
 
-    fun sectionsOf(deck: Int): List<Section> = sections.filter { it.deck == deck }
+    fun sectionsOf(deck: Int): List<Section> = sections.filter { it.deck == deck }.sortedBy { it.first } // front to back, as drawn
     fun rowsOf(deck: Int): List<Int> = sectionsOf(deck).flatMap { it.first..it.last }
     fun wingOf(deck: Int): IntRange? = if (deck == MAIN) wing else upperWing
 
@@ -377,6 +377,25 @@ data class SeatMap(
             val all = blocks.joinToString("")
             if (all.length > 12 || all.toSet().size != all.length) return null
             return blocks.joinToString(" ")
+        }
+
+        /**
+         * Why [text] can't be seat letters ([parseLetters]), for the user: "Each letter only once: A repeats"; null when it
+         * can.
+         */
+        fun lettersProblem(text: String): String? {
+            if (parseLetters(text) != null) return null
+            val blocks = text.uppercase(Locale.ROOT).split(Regex("[\\s\\-|/]+")).filter { it.isNotEmpty() }
+            val all = blocks.joinToString("")
+            val repeated = all.groupingBy { it }.eachCount().filterValues { it > 1 }.keys.sorted()
+            return when {
+                blocks.isEmpty() -> "Type the letters, a space for each aisle: ABC DEF"
+                all.any { it !in 'A'..'Z' } -> "Only letters A to Z, a space for each aisle: ABC DEF"
+                repeated.isNotEmpty() -> "Each letter only once: " + repeated.joinToString(", ") + if (repeated.size == 1) " repeats" else " repeat"
+                blocks.size > 4 -> "${blocks.size} blocks of seats: 4 at most"
+                blocks.any { it.length > 5 } -> "5 seats to a block at most"
+                else -> "${all.length} seats across: 12 at most"
+            }
         }
 
         /** The usual letters of each layout, for the editor's choices: 2-2 "AC DF", 3-3 "ABC DEF", … */

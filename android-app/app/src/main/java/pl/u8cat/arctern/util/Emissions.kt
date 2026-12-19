@@ -93,8 +93,8 @@ object Emissions {
     /** One passenger's share of the flight's emissions; null without a distance. */
     fun of(f: Flight): Amount? {
         if (f.cancelled || f.distance <= 0) return null
-        val k = factor(f.distance, f.cabinClass)
         val km = if (f.trackDistance != null) f.distance / UPLIFT else f.distance // a track's distance is the route flown
+        val k = factor(km, f.cabinClass) // the band too, by the distance the factors apply to
         return Amount(k.co2 * km, k.ch4 * km, k.n2o * km, k.withNonCo2 * km, 1)
     }
 

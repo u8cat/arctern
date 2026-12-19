@@ -120,8 +120,10 @@ object SeatMaps {
             }
         })
         put("marks", JSONArray().apply {
-            // A seat's marks, or the kind standing in its place.
-            val keys = m.marks.mapValues { (_, set) -> set.sortedBy { it.ordinal }.map { it.key } } + m.taken.mapValues { listOf(it.value.key) }
+            // A seat's marks, and the kind standing in its place (the marks kept for when the seat is put back).
+            val keys = (m.marks.keys + m.taken.keys).associateWith { seat ->
+                m.marksOf(seat).sortedBy { it.ordinal }.map { it.key } + listOfNotNull(m.taken[seat]?.key)
+            }
             keys.entries.sortedWith(compareBy({ SeatMap.parseSeat(it.key)?.first ?: 0 }, { it.key })).forEach { (seat, list) ->
                 put(JSONObject().put("seat", seat).put("marks", JSONArray(list)))
             }

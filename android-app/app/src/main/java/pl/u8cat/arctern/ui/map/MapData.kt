@@ -26,8 +26,8 @@ internal class MapAirport(
     val flightList: List<Flight>,
 )
 
-/** A pair of airports' route as tapped on the map: both ends' codes and how it was used. */
-internal data class MapRoute(val from: String, val to: String, val use: RouteColors.Use)
+/** A pair of airports' route as tapped on the map: both ends' codes, how it was used, and its flights either way. */
+internal data class MapRoute(val from: String, val to: String, val use: RouteColors.Use, val flightList: List<Flight> = emptyList())
 
 /** What the map draws, as GeoJSON for [MapStyle]'s sources. Longitudes and latitudes in degrees. */
 internal object MapData {
@@ -59,12 +59,19 @@ internal object MapData {
      * [dark] or light map, width (wider for more flights) and opacity (fainter as routes get many); `from`/`to`
      * codes, `flown` and `upcoming` for a tap.
      */
+    /** The [routes]' flights on the airport pair numbered [k] in the routes' GeoJSON ([routes]), either way. */
+    fun flightsOn(routes: List<FlightRoute>, k: Int): List<Flight> {
+        val key = RouteColors.uses(routes).keys.elementAtOrNull(k) ?: return emptyList()
+        return routes.filter { RouteColors.pairKey(it.depLat to it.depLon, it.arrLat to it.arrLon) == key }.mapNotNull { it.flight }
+    }
+
     fun routes(routes: List<FlightRoute>, airports: List<MapAirport>, dark: Boolean): String {
         val codes = airports.associate { (it.lat to it.lon) to it.code }
         val uses = RouteColors.uses(routes)
         val opacity = (0.9 * sqrt(60.0 / maxOf(uses.size, 1))).coerceIn(0.35, 0.9)
         val features = JSONArray()
-        for ((key, use) in uses) {
+        for ((k, entry) in uses.entries.withIndex()) {
+            val (key, use) = entry
             val (a, b) = key
             val band = use.band
             features.put(
@@ -75,6 +82,7 @@ internal object MapData {
                         .put("color", hex(band.color(dark)))
                         .put("width", 1.2 + maxOf(band.ordinal, 1) * 0.35)
                         .put("opacity", opacity)
+                        .put("k", k) // which pair, to find its flights when tapped ([flightsOn])
                         .put("from", codes[a] ?: "?")
                         .put("to", codes[b] ?: "?")
                         .put("flown", use.flown)

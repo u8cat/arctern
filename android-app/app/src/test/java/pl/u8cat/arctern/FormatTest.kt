@@ -6,6 +6,7 @@ import pl.u8cat.arctern.data.PaymentBook
 import pl.u8cat.arctern.util.Format
 import pl.u8cat.arctern.util.Units
 import pl.u8cat.arctern.util.NumberStyle
+import pl.u8cat.arctern.ui.screens.parseAmount
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -90,6 +91,19 @@ class FormatTest {
         assertEquals(899.0 to "CNY", Format.parsePrice("899 RMB"))
         assertEquals(36.4 to "USD", Format.parsePrice("36.40 usd"))
         assertEquals(89.0 to "EUR", Format.parsePrice("€89"))
+        // Grouped by spaces or apostrophes; "0," a decimal point; a lone separator read in the user's style.
+        assertEquals(1234.5 to "", Format.parsePrice("1 234,50"))
+        assertEquals(1234.5 to "", Format.parsePrice("1\u202F234,50"))
+        assertEquals(1234.5 to "", Format.parsePrice("1’234.50"))
+        assertEquals(0.125 to "", Format.parsePrice("0,125"))
+        assertEquals(1234.0 to "", Format.parsePrice("1.234", decimal = ','))
+        assertEquals(1.234 to "", Format.parsePrice("1,234", decimal = ','))
+        assertEquals(12.5 to "", Format.parsePrice("12.5", decimal = ','))
+        assertEquals(1234.0 to "USD", Format.parsePrice("1234 usd"))
+        // A minus right before the number, after a currency too: money back.
+        assertEquals(-35.0 to "EUR", parseAmount("EUR -35"))
+        assertEquals(-412.0 to "", parseAmount("−412"))
+        assertEquals(899.0 to "CNY", parseAmount("CNY 899"))
         assertEquals(null, Format.parsePrice("free"))
         assertEquals(null, Format.parsePrice(""))
         assertEquals("1234.5", Format.plainAmount(1234.50))

@@ -30,6 +30,12 @@ class TrackPreviewTest {
     }
 
     @Test
+    fun aTrackWithNaNAltitudes_skipsThem() {
+        val p = TrackPreview.of(List(50) { Tracks.Point(50.0, 8.5 + it * 0.01, alt = if (it % 2 == 0) Double.NaN else 1000.0 + it) })
+        assertEquals(1049.0, p.maxAltitude!!, 1e-9)
+    }
+
+    @Test
     fun aTrackWithoutAltitudes_hasJustItsCount() {
         val p = TrackPreview.of(List(50) { Tracks.Point(50.0, 8.5 + it * 0.01) })
         assertEquals(50, p.points)

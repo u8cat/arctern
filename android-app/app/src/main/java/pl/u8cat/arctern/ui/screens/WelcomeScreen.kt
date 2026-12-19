@@ -134,7 +134,8 @@ private val servicesSaver = listSaver<Set<Online.Service>, String>(
     restore = { names -> names.mapNotNull { n -> Online.Service.entries.find { it.name == n } }.toSet() },
 )
 
-private fun count(n: Int, what: String) = "$n $what${if (n == 1) "" else "s"}"
+/** "1 flight", "2 flights". */
+internal fun count(n: Int, what: String) = "$n $what${if (n == 1) "" else "s"}"
 
 /**
  * Shown once, before the app. The first page asks whether the user is new or has an Arctern backup; restoring one ends

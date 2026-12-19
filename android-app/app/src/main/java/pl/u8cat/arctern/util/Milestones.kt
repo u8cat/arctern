@@ -66,7 +66,7 @@ object Milestones {
             val airline = CardSettings.airline(f, codeshare)
             if (airline.isNotEmpty() && airlines.add(airline) && !first) out += Milestone(f, Kind.NEW_AIRLINE, "First flight with $airline")
             val type = f.aircraftName.ifEmpty { f.aircraftType }
-            if (type.isNotEmpty() && aircraft.add(type) && !first) out += Milestone(f, Kind.NEW_AIRCRAFT, "First flight on a $type")
+            if (type.isNotEmpty() && aircraft.add(type) && !first) out += Milestone(f, Kind.NEW_AIRCRAFT, "First $type flight")
             val cabin = f.cabinClass.trim()
             if (cabin.isNotEmpty() && classes.add(cabin.lowercase(Locale.ROOT)) && !first) out += Milestone(f, Kind.NEW_CLASS, "First time in $cabin")
             val tail = f.registration.trim().uppercase(Locale.ROOT)

@@ -290,13 +290,16 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
 
     /** Undoes the newest edit of the last 30 minutes; [onDone] gets it, or null when there was none. */
     fun undo(onDone: (EditHistory.Change?) -> Unit = {}) {
-        viewModelScope.launch { onDone(EditHistory.undo(repo)) }
+        viewModelScope.launch { onDone(EditHistory.undo(repo)?.also { ImportQueue.removeAll(it.queued) }) }
     }
 
     /** Redoes the edit undone last; [onDone] gets it, or null when there was none. */
     fun redo(onDone: (EditHistory.Change?) -> Unit = {}) {
-        viewModelScope.launch { onDone(EditHistory.redo(repo)) }
+        viewModelScope.launch { onDone(EditHistory.redo(repo)?.also { ImportQueue.add(it.queued) }) }
     }
+
+    /** Every flight as stored now (not the screen's copy, which may not be read yet). */
+    suspend fun allFlights(): List<Flight> = repo.getAll()
 
     /** A flight in a few characters, for the edit history: its flight number, else its route. */
     private fun short(f: Flight): String = CardSettings.shown(f).flightNumber.ifEmpty {
@@ -463,7 +466,7 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
      */
     suspend fun updateFromFlightera(flightId: String): OnlineUpdate = viewModelScope.async {
         val stored = repo.getAll().find { it.id == flightId } ?: return@async OnlineUpdate(failed = "This flight is no longer in the logbook.")
-        val number = stored.flightNumber.replace(" ", "")
+        val number = Flightera.code(stored.flightNumber)
         if (number.isEmpty()) return@async OnlineUpdate(failed = "Add the flight number first: Flightera finds a flight by its number and date.")
         val day = Format.date(stored.flightDate)
         val none = "Flightera has no flight $number on $day."
@@ -474,7 +477,9 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
             is Flightera.Answer.Ok -> answer.json
             is Flightera.Answer.Failed -> return@async OnlineUpdate(failed = answer.message)
         }
-        val legs = runCatching { Flightera.parseLegs(json) }.getOrDefault(emptyList())
+        val legs = runCatching { Flightera.parseLegs(json) }.getOrElse {
+            return@async OnlineUpdate(failed = "Flightera's answer for $number on $day couldn't be read.")
+        }
         if (legs.isEmpty()) return@async OnlineUpdate(failed = none)
         val leg = Flightera.pick(legs, stored) ?: return@async OnlineUpdate(
             failed = "Flightera's $number on $day flew " + legs.joinToString(" and ") {
@@ -618,7 +623,12 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
                 importNow(parsed, replace = true, ref, connectionsKnown).first.also { EditHistory.clear() } // a new logbook
             } else {
                 val count = if (parsed.size == 1) "1 flight" else "${parsed.size} flights"
-                EditHistory.record(repo, "Imported $count") { importNow(parsed, replace = false, ref, connectionsKnown).first }.first
+                var queued = emptyList<FlightMerge.Conflict>()
+                val (report, change) = EditHistory.record(repo, "Imported $count") {
+                    importNow(parsed, replace = false, ref, connectionsKnown).let { (report, plan) -> queued = plan.conflicts; report }
+                }
+                change?.queued = queued // undone, the import's questions go too
+                report
             }
         }.await()
 
@@ -739,11 +749,12 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         if (replace) {
             val flights = if (archive.connectionsKnown) archive.flights else Groups.applyRule(archive.flights)
             // A backup from before 0.1.4 has prices but no payment methods or aircraft: those of the user's are kept.
-            if (archive.book.methods.isEmpty() && archive.book.payees.none { !it.builtIn } && archive.aircraft.isEmpty()) {
+            if (!archive.hasBook) {
                 repo.replaceAll(repo.adopt(flights, archive.book))
             } else {
                 repo.replaceLogbook(flights, archive.book, archive.aircraft, archive.seatMaps)
                 for (a in archive.aircraft) if (a.photo.isNotEmpty()) withContext(Dispatchers.IO) { archive.photo(a) }?.let { repo.setPhoto(a.id, it, a.photoCredit) }
+                repo.deleteBareAircraft() // after the photos, which keep an aircraft of nothing else
             }
             resolvePendingTimes(ref) // codes, names and times brought up to date now, not at the next start
             restoreStep { copy(flightsDone = true) }
@@ -842,16 +853,19 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private suspend fun settle(conflict: FlightMerge.Conflict, choice: FlightMerge.Choice, track: ImportQueue.Track?) {
-        when (choice) {
-            FlightMerge.Choice.KEEP_EXISTING -> saveResolved(FlightMerge.keepExisting(conflict.existing, conflict.imported))
-            FlightMerge.Choice.OVERRIDE -> saveResolved(FlightMerge.override(conflict.existing, conflict.imported))
-            FlightMerge.Choice.KEEP_BOTH -> repo.add(conflict.imported)
+        // The flight as it is now, not as it was when the file came (it may have been edited, or deleted, since).
+        val existing = repo.get(conflict.existing.id)
+        val target = when {
+            choice == FlightMerge.Choice.KEEP_BOTH || existing == null && choice == FlightMerge.Choice.OVERRIDE -> {
+                repo.add(conflict.imported)
+                conflict.imported.id
+            }
+            existing == null -> null // kept as it was: gone
+            choice == FlightMerge.Choice.KEEP_EXISTING -> existing.id.also { saveResolved(FlightMerge.keepExisting(existing, conflict.imported)) }
+            else -> existing.id.also { saveResolved(FlightMerge.override(existing, conflict.imported)) }
         }
         // A backup's track for this flight goes with the imported entry if both are kept, else onto the existing one.
-        track?.let {
-            val target = if (choice == FlightMerge.Choice.KEEP_BOTH) conflict.imported.id else conflict.existing.id
-            restoreTrack(target, it.name, it.text, onlyIfNone = true, ensureRef())
-        }
+        if (target != null) track?.let { restoreTrack(target, it.name, it.text, onlyIfNone = true, ensureRef()) }
     }
 
     /** Settles a queued conflict with the user's per-field choice from the conflict screen. */
@@ -865,8 +879,9 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private suspend fun settle(conflict: FlightMerge.Conflict, fromImported: Set<FlightFields.Key>, track: ImportQueue.Track?) {
-        saveResolved(FlightMerge.choose(conflict.existing, conflict.imported, fromImported))
-        track?.let { restoreTrack(conflict.existing.id, it.name, it.text, onlyIfNone = true, ensureRef()) }
+        val existing = repo.get(conflict.existing.id) ?: return // deleted since: nothing to choose for
+        saveResolved(FlightMerge.choose(existing, conflict.imported, fromImported))
+        track?.let { restoreTrack(existing.id, it.name, it.text, onlyIfNone = true, ensureRef()) }
     }
 
     private suspend fun saveResolved(flight: Flight) = repo.update(Enricher.enrich(flight, ensureRef()))

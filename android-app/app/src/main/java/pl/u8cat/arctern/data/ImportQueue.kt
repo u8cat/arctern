@@ -59,6 +59,14 @@ object ImportQueue {
         saveSoon()
     }
 
+    /** Takes [conflicts] off the queue: the import that brought them was undone. */
+    fun removeAll(conflicts: List<FlightMerge.Conflict>) {
+        if (conflicts.isEmpty()) return
+        val gone = conflicts.toSet()
+        synchronized(this) { _conflicts.update { it.filterNot { c -> c in gone } } }
+        saveSoon()
+    }
+
     fun addTrack(flightId: String, track: Track) {
         synchronized(this) { tracks[flightId] = track }
         saveSoon()

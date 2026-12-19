@@ -121,7 +121,7 @@ internal object Legal {
             val ids = members.flatMap { it.licenses }.distinct()
             val text = members.firstNotNullOfOrNull { ownTexts[it.id] } ?: ids.firstNotNullOfOrNull { texts[it] }
             val link = ids.firstNotNullOfOrNull { licenses.optJSONObject(it)?.optString("url")?.takeIf { u -> u.isNotBlank() } }
-            return Notice(name, ids.joinToString(", ") { licenseName(it) }.ifEmpty { "Licence not stated" }, text, about, link)
+            return Notice(name, ids.joinToString(", ") { licenseName(it) }.ifEmpty { "License not stated" }, text, about, link)
         }
         val groups = libs.groupBy { it.owner to it.licenses }
         val out = mutableListOf<Notice>()
@@ -149,7 +149,7 @@ internal object Legal {
             "HYG star database", "CC BY-SA 4.0", null,
             "The stars behind the globe: positions and magnitudes of the stars to magnitude 6.5 from the HYG " +
                 "database v4.4 by David Nash (astronexus), cut down and converted. That star data is shared under " +
-                "the same licence.",
+                "the same license.",
             link = "https://creativecommons.org/licenses/by-sa/4.0/",
         ),
         Notice(
@@ -173,7 +173,7 @@ internal object Legal {
                 "National Bank of Kazakhstan and, for the Colombian peso, the Superintendencia Financiera de Colombia " +
                 "(TRM, from datos.gov.co, CC BY-SA 4.0). Arctern averages them by month, combines them with other " +
                 "sources and converts them to US dollars, so they differ from the published figures. These rates are " +
-                "shared under the same licence.",
+                "shared under the same license.",
             link = "https://creativecommons.org/licenses/by-sa/4.0/",
         ),
         Notice(
@@ -206,6 +206,15 @@ internal object Legal {
         }
 
     private val ITEM = Regex("^(\\d+\\.|[a-z]\\)|\\([a-z0-9]+\\))\\s")
+}
+
+/** Opens [url] in a browser; says so when the phone has none, rather than crashing. */
+internal fun openLink(context: android.content.Context, url: String) {
+    try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
+    } catch (e: android.content.ActivityNotFoundException) {
+        android.widget.Toast.makeText(context, "No app on this phone opens web links.", android.widget.Toast.LENGTH_LONG).show()
+    }
 }
 
 /** Legal information: Arctern's licence in a box at the top, then a page for each third-party licence. */
@@ -334,9 +343,9 @@ private fun NoticePage(notice: Legal.Notice, modifier: Modifier) {
             )
             notice.link?.let { url ->
                 Text(
-                    "Read the licence online",
+                    "Read the license online",
                     modifier = Modifier
-                        .clickable { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }
+                        .clickable { openLink(context, url) }
                         .padding(top = 4.dp),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.primary,
