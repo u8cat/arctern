@@ -1,0 +1,6 @@
+- Seat maps: draw a cabin from above, deck by deck, with its rows, exits, galleys, lavatories and more; see the seats you sat in; share or save it as a file or a picture
+- Aircraft keep their seats per cabin
+- Optional: aircraft photos from Planespotters.net, aircraft details from adsbdb.com, flight and aircraft data from Flightera with your own key
+- Tap a route on the map to list its flights
+- Times right across clock changes; prices read in your number format
+- Many fixes
