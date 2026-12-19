@@ -34,6 +34,9 @@ class SeatPlan(val map: SeatMap, val width: Float, rowGaps: Boolean = false, val
     /** An item of a line, over units [from] to [to]. */
     class ItemBox(val kind: SeatMap.Kind, val from: Int, val to: Int, val box: Box)
 
+    /** An exit door in the [left] or right wall beside a seat of [row], from [y], [h] high. */
+    class Door(val row: Int, val left: Boolean, val y: Float, val h: Float)
+
     /** A line of a place, from [y], [h] high: its items and doors. */
     class LineBox(val y: Float, val h: Float, val doorLeft: Boolean, val doorRight: Boolean, val items: List<ItemBox>)
 
@@ -78,6 +81,9 @@ class SeatPlan(val map: SeatMap, val width: Float, rowGaps: Boolean = false, val
      * seat, reaching under the seat beside it ([TABLE_REACH]) on either side so that the two join, as a seat's console.
      */
     val standing = mutableListOf<ItemBox>()
+
+    /** Exit doors beside seats ([SeatMap.Mark.EXIT]), in the wall beside each, as long as the seat. */
+    val doors = mutableListOf<Door>()
     val spots = mutableListOf<Spot>()
     val sections = mutableListOf<SectionBox>()
     val runs = mutableListOf<Run>()
@@ -151,7 +157,10 @@ class SeatPlan(val map: SeatMap, val width: Float, rowGaps: Boolean = false, val
                 }
                 val units = s.units
                 a.units.forEachIndexed { u, span ->
-                    units[u]?.let { l -> seats += Seat(r, l, s.cabin, Box(span.left, y + off(u), a.w, a.h), labelled = r == lettered[l]) }
+                    units[u]?.let { l ->
+                        seats += Seat(r, l, s.cabin, Box(span.left, y + off(u), a.w, a.h), labelled = r == lettered[l])
+                        if ((u == 0 || u == units.lastIndex) && SeatMap.Mark.EXIT in map.marksOf(SeatMap.seat(r, l))) doors += Door(r, u == 0, y + off(u), a.h)
+                    }
                 }
                 // What stands in this row's seats' places, by kind over neighbouring seats of a block; a side table
                 // alone, joined to the seat beside it.

@@ -85,6 +85,9 @@ class SeatMapTest {
         assertEquals(mapOf('C' to 12, 'Y' to 149), a320.counts)
         assertEquals(161, a320.total)
         assertEquals("C12 Y149", a320.seatsText)
+        // Blocked seats aren't sold: not counted (a missing one only once).
+        val blocked = a320.withMark("2A", Mark.BLOCKED, true).withMark("20B", Mark.BLOCKED, true).withMark("29D", Mark.BLOCKED, true)
+        assertEquals("C11 Y148", blocked.seatsText)
         assertFalse(a320.hasSeat(29, 'D'))
         assertTrue(a320.hasSeat(29, 'E'))
         assertFalse(a320.hasSeat(13, 'A'))
@@ -478,6 +481,106 @@ class SeatMapTest {
         assertEquals(4, plan.wings.size)
         assertTrue(SeatPlan(a320.copy(wing = null), 358f).wings.isEmpty())
         assertTrue(SeatPlan(a320.copy(wing = 13..13), 358f).wings.isEmpty()) // no row 13
+    }
+
+    @Test
+    fun exitsBesideSeats_makeAnExitRow_andAreDrawnInTheirWall() {
+        // Overwing exits beside rows 11 and 12 rather than before them; 12A's seat taken away for the exit.
+        val exit = setOf(Mark.EXIT)
+        val m = a320.copy(
+            places = a320.places.filter { it.before != 11 && it.before != 12 },
+            marks = mapOf("11A" to exit, "11F" to exit, "12A" to setOf(Mark.EXIT, Mark.MISSING), "12F" to setOf(Mark.EXIT, Mark.NO_RECLINE), "11B" to exit),
+        ).normalized()
+        assertEquals(setOf("11A", "11F", "12A", "12F"), m.marks.keys) // an exit beside 11B, a middle seat, goes
+        assertTrue(m.atWall(4, 'A'))
+        assertTrue(m.atWall(2, 'F'))
+        assertFalse(m.atWall(2, 'C'))
+        assertTrue(m.exitBeside(11))
+        assertTrue(m.exitBeside(12))
+        assertFalse(m.exitBeside(10))
+        assertFalse(m.exitBefore(12))
+        assertTrue(m.hasExits)
+        assertFalse(m.copy(places = emptyList(), marks = emptyMap()).hasExits)
+        assertEquals("Middle · exit row", m.describe(11, 'B'))
+        assertEquals("Window · exit row, doesn't recline", m.describe(12, 'F'))
+        assertEquals("Window · exit row, not a seat on this map", m.describe(12, 'A'))
+        // Kept through files, backups' JSON and the database's marks.
+        assertEquals(m, SeatMaps.fromJson(SeatMaps.toJson(m)))
+        assertEquals(setOf(Mark.EXIT, Mark.MISSING), SeatMapWithParts(SeatMapRow(), emptyList(), emptyList(), emptyList(), listOf(SeatMarkRow(0, "12A", "exit"), SeatMarkRow(0, "12A", "missing"))).toSeatMap().marksOf("12A"))
+        // A door in the left wall beside 11A and 12A (missing or not), in the right beside 11F and 12F, as long as the seat.
+        val plan = SeatPlan(m, 358f)
+        assertEquals(listOf(true, false, true, false), plan.doors.map { it.left })
+        val seat11 = plan.seats.first { it.id == "11A" }.box
+        assertEquals(seat11.y, plan.doors.first().y, 0.01f)
+        assertEquals(seat11.h, plan.doors.first().h, 0.01f)
+        assertTrue(SeatPlan(a320, 358f).doors.isEmpty())
+    }
+
+    @Test
+    fun exitsBesideSeats_edgeCases() {
+        val exit = setOf(Mark.EXIT)
+        // Letters edited after the exit was set: F is no longer by the wall, G was never marked.
+        val base = SeatMap(sections = listOf(Section('Y', 10, 14, "ABC DEF")), marks = mapOf("12F" to exit))
+        val wider = base.copy(sections = listOf(Section('Y', 10, 14, "ABC DEFG")))
+        assertFalse(wider.exitBeside(12))
+        assertTrue(SeatPlan(wider, 358f).doors.isEmpty())
+        assertTrue(wider.normalized().marks.isEmpty())
+        // …and the marked letter gone altogether.
+        val narrower = SeatMap(sections = listOf(Section('Y', 10, 14, "ABC DE")), marks = mapOf("12F" to exit))
+        assertTrue(narrower.normalized().marks.isEmpty())
+        // A one-seat row: its seat is by the wall, the door in the left wall.
+        val single = SeatMap(sections = listOf(Section('C', 1, 3, "A")), marks = mapOf("2A" to exit)).normalized()
+        assertTrue(single.atWall(2, 'A'))
+        assertTrue(single.exitBeside(2))
+        assertEquals(listOf(true), SeatPlan(single, 358f).doors.map { it.left })
+        // An exit beside a lavatory standing in a seat's place: kept, drawn, and the row is still an exit row.
+        val lav = SeatMap(sections = listOf(Section('Y', 20, 25, "AC DEFG HK")))
+            .withTaken("24A", Kind.LAVATORY).withMark("24A", Mark.EXIT, true).normalized()
+        assertEquals(setOf(Mark.EXIT), lav.marksOf("24A"))
+        assertEquals(Kind.LAVATORY, lav.taken["24A"])
+        assertTrue(lav.exitBeside(24))
+        assertEquals("Aisle · exit row", lav.describe(24, 'D'))
+        assertEquals(1, SeatPlan(lav, 358f).doors.size)
+        // Taking the lavatory away again keeps the exit; so does marking the seat missing and back.
+        val back = lav.withTaken("24A", null)
+        assertEquals(setOf(Mark.EXIT), back.marksOf("24A"))
+        assertEquals(setOf(Mark.EXIT), back.withMark("24A", Mark.MISSING, true).withMark("24A", Mark.MISSING, false).marksOf("24A"))
+        // A block half a row back: the door sits beside its seat, as low as the seat.
+        val staggered = SeatMap(sections = listOf(Section('Y', 30, 34, "AC DEFG HK", halfBack = setOf(0, 2))), marks = mapOf("31A" to exit, "31K" to exit))
+        val sp = SeatPlan(staggered, 358f)
+        for (d in sp.doors) {
+            val seat = sp.seats.first { it.id == if (d.left) "31A" else "31K" }.box
+            assertEquals(seat.y, d.y, 0.01f)
+        }
+        assertTrue(sp.doors.first().y > sp.seats.first { it.id == "31D" }.box.y)
+        // The upper deck's exits are drawn on the upper deck only.
+        val decks = twoDecks.copy(marks = mapOf("3A" to exit, "3K" to exit)).normalized()
+        assertTrue(SeatPlan(decks, 358f).doors.isEmpty())
+        assertEquals(2, SeatPlan(decks, 358f, deck = UPPER).doors.size)
+        assertEquals("Window and aisle · business · upper deck · exit row", decks.describe(3, 'A'))
+        // Files: exits on a middle seat, on a skipped row's seat, and a lower-case seat.
+        val json = JSONObject(
+            """{"sections": [{"cabin": "Y", "rows": [10, 12], "seats": "ABC DEF"}, {"cabin": "Y", "rows": [14, 15], "seats": "ABC DEF"}],
+               "marks": [{"seat": "11B", "marks": ["exit"]}, {"seat": "13A", "marks": ["exit"]}, {"seat": "14a", "marks": ["exit"]}]}"""
+        )
+        assertEquals(mapOf("14A" to exit), SeatMaps.fromJson(json)!!.marks)
+        // Only exits beside seats: the map still has exits.
+        assertTrue(SeatMaps.fromJson(json)!!.hasExits)
+        // Both kinds on one row: an exit row with extra legroom.
+        val both = a320.copy(marks = mapOf("11A" to exit)).normalized()
+        assertEquals("Window · exit row, extra legroom, behind an exit", both.describe(11, 'A'))
+        // Backups keep them.
+        runBlocking {
+            val scratch = File("build/tmp/backup-test").apply { mkdirs() }
+            val file = File.createTempFile("exits", ".zip", scratch)
+            try {
+                val m = lav.copy(id = 3)
+                file.outputStream().use { Backup.write(it, emptyList(), emptyList(), "test", seatMaps = listOf(m)) }
+                Backup.open(file).use { assertEquals(listOf(m.normalized()), it.seatMaps) }
+            } finally {
+                file.delete()
+            }
+        }
     }
 
     @Test

@@ -151,6 +151,10 @@ internal fun AircraftScreen(
         val id = aircraft?.seatMapId
         if (saved != null && id != null && maps.any { it.id == id }) saved = null
     }
+    // Where the page is scrolled to, kept while the details' editor or a seat map screen shows instead.
+    val scroll = rememberScrollState()
+    // Where its seat map's view is scrolled to, kept while the map's editor shows instead.
+    val mapScroll = rememberScrollState()
     if (editing && aircraft != null) {
         AircraftEditScreen(aircraft, vm, onClose = { editing = false })
         return
@@ -171,6 +175,7 @@ internal fun AircraftScreen(
                     onRemove = { vm.removeSeatMap(aircraft.id); saved = null; seatScreen = SeatScreen.NONE },
                     onRename = { air, name, type -> seatMap.copy(airline = air, name = name, typeCode = type).let { m -> vm.saveSeatMap(aircraft.id, m); saved = m } },
                     onFlight = onFlight,
+                    scroll = mapScroll,
                 )
                 return
             }
@@ -220,7 +225,7 @@ internal fun AircraftScreen(
         },
         contentWindowInsets = WindowInsets(0),
     ) { pad ->
-        Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState())) {
+        Column(Modifier.fillMaxSize().padding(pad).verticalScroll(scroll)) {
             if (aircraft == null) {
                 Text(
                     "This aircraft isn't saved yet: save the flight first.", color = MaterialTheme.colorScheme.onSurfaceVariant,

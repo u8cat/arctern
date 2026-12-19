@@ -637,15 +637,18 @@ private fun RowsPanel(
         }
     }
     val exits = (s.first..s.last).filter { map.exitBefore(it) }
+    val beside = (s.first..s.last).filter { map.exitBeside(it) }
+    fun rows(where: String, list: List<Int>) = when (list.size) {
+        0 -> null
+        1 -> "$where row ${list.single()}"
+        else -> "$where rows " + list.dropLast(1).joinToString(", ") + " and ${list.last()}"
+    }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.weight(1f)) {
             Text("Exits", fontSize = 15.sp)
             Text(
-                when (exits.size) {
-                    0 -> "None before these rows"
-                    1 -> "Before row ${exits.single()}"
-                    else -> "Before rows " + exits.dropLast(1).joinToString(", ") + " and ${exits.last()}"
-                },
+                listOfNotNull(rows("Before", exits), rows(if (exits.isEmpty()) "Beside" else "beside", beside)).joinToString("; ")
+                    .ifEmpty { "None before or beside these rows" },
                 fontSize = 12.sp, color = colors.onSurfaceVariant,
             )
         }
@@ -699,7 +702,8 @@ private fun SeatPanel(map: SeatMap, row: Int, letter: Char, mine: List<MySeat>, 
         Column(Modifier.weight(1f)) {
             Text(standing?.label ?: if (missing) "No seat here" else map.positionText(position, marks), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
             // What a seat there would be like: nothing to say where something else stands.
-            val why = if (standing != null) emptyList() else map.aheadText(row, letter) + listOfNotNull("beside the wing".takeIf { window && map.besideWing(row) })
+            val why = if (standing != null) emptyList() else listOfNotNull("exit row".takeIf { map.exitBeside(row) }) + map.aheadText(row, letter) +
+                listOfNotNull("beside the wing".takeIf { window && map.besideWing(row) })
             val detail = listOfNotNull(
                 SeatMap.CABIN_NAMES[s.cabin], "upper deck".takeIf { s.deck == SeatMap.UPPER }, why.joinToString(", ").takeIf { it.isNotEmpty() },
                 own?.let { "your seat on " + it.flight.flightNumber.ifBlank { pl.u8cat.arctern.util.Format.date(it.flight.flightDate) } },
@@ -707,9 +711,11 @@ private fun SeatPanel(map: SeatMap, row: Int, letter: Char, mine: List<MySeat>, 
             Text(detail.joinToString(" · "), fontSize = 13.sp, color = colors.onSurfaceVariant)
         }
     }
-    if (!missing) {
+    // An exit beside a seat's place at a wall, whether a seat is there or not.
+    val choices = if (missing) listOfNotNull(SeatMap.Mark.EXIT.takeIf { map.atWall(row, letter) })
+    else listOfNotNull(SeatMap.Mark.NO_WINDOW.takeIf { window }, SeatMap.Mark.NO_RECLINE, SeatMap.Mark.BLOCKED, SeatMap.Mark.EXIT.takeIf { map.atWall(row, letter) })
+    if (choices.isNotEmpty()) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val choices = listOfNotNull(SeatMap.Mark.NO_WINDOW.takeIf { window }, SeatMap.Mark.NO_RECLINE, SeatMap.Mark.BLOCKED)
             for (m in choices) FilterChip(selected = m in marks, onClick = { onMap(map.withMark(id, m, m !in marks)) }, label = { Text(m.label) })
         }
     }

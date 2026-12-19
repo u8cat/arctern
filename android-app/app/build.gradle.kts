@@ -30,8 +30,8 @@ android {
         applicationId = "pl.u8cat.arctern"
         minSdk = 26
         targetSdk = 36
-        versionCode = 105
-        versionName = "0.1.5"
+        versionCode = 106
+        versionName = "0.1.6"
         // No 32-bit x86: hardly any such device runs Android 8 or later; x86-64 stays for Chromebooks and the emulator.
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")

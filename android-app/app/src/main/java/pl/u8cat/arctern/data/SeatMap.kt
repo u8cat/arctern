@@ -17,11 +17,11 @@ import java.util.Locale
  * A seat map (DB v5), as the user drew it: [sections] of rows, front to back on their deck, each one cabin
  * with the same seats across ([Section.letters]: the blocks between aisles, "ABC DEF"); what stands at the front of a
  * deck, before a row or at its back ([places]: lines across the cabin of lavatories, galleys and more, with exit doors);
- * seats marked ([marks], by seat, "12F"); seat places something else stands in ([taken]: stairs where rows' middle seats
- * would be); the rows the wing spans on each deck ([wing], [upperWing]); what it is called ([airline] and [name]:
- * "Emirates Airline" "A388A", together its [label]); and the aircraft type it is of ([typeCode]). Row numbers
- * are the map's own across both decks and may skip one (no row 13): a section ends before the gap. A map stands on its
- * own: any number of the user's aircraft use it ([Aircraft.seatMapId]), none too.
+ * seats marked ([marks], by seat, "12F", exit doors beside seats among them); seat places something else stands in
+ * ([taken]: stairs where rows' middle seats would be); the rows the wing spans on each deck ([wing], [upperWing]); what
+ * it is called ([airline] and [name]: "Emirates Airline" "A388A", together its [label]); and the aircraft type it is of
+ * ([typeCode]). Row numbers are the map's own across both decks and may skip one (no row 13): a section ends before the
+ * gap. A map stands on its own: any number of the user's aircraft use it ([Aircraft.seatMapId]), none too.
  */
 data class SeatMap(
     val id: Long = 0,
@@ -102,9 +102,10 @@ data class SeatMap(
     /** What stands [before] a row of [deck] ([FRONT], a row number, or [BACK]): its [lines], front to back. */
     data class Place(val deck: Int, val before: Int, val lines: List<Line>)
 
+    /** What a seat is marked; [EXIT], an exit door in the wall beside it, only on a seat at either wall ([atWall]). */
     enum class Mark(val key: String, val label: String) {
         MISSING("missing", "No seat here"), NO_WINDOW("noWindow", "No window"), NO_RECLINE("noRecline", "Doesn't recline"),
-        BLOCKED("blocked", "Blocked");
+        BLOCKED("blocked", "Blocked"), EXIT("exit", "Exit beside it");
 
         companion object {
             fun of(key: String) = entries.firstOrNull { it.key == key }
@@ -150,13 +151,16 @@ data class SeatMap(
         letter != ' ' && section(row)?.letters?.contains(letter) == true && Mark.MISSING !in marksOf(seat(row, letter)) &&
             seat(row, letter) !in taken
 
-    /** Seats per cabin, those marked missing or taken left out. */
+    /** Seats per cabin, those marked missing, blocked (not sold) or taken left out. */
     val counts: Map<Char, Int>
         get() {
             val out = LinkedHashMap<Char, Int>()
             for (s in sections) {
                 var n = s.rowCount * s.across
-                for (r in s.first..s.last) for (l in s.letters) if (l != ' ' && (Mark.MISSING in marksOf(seat(r, l)) || seat(r, l) in taken)) n--
+                for (r in s.first..s.last) for (l in s.letters) {
+                    val m = marksOf(seat(r, l))
+                    if (l != ' ' && (Mark.MISSING in m || Mark.BLOCKED in m || seat(r, l) in taken)) n--
+                }
                 out[s.cabin] = (out[s.cabin] ?: 0) + n
             }
             return Aircraft.CABINS.filter { (out[it] ?: 0) > 0 }.associateWith { out.getValue(it) }
@@ -172,6 +176,21 @@ data class SeatMap(
         val s = section(row) ?: return false
         return row != sectionsOf(s.deck).first().first && place(s.deck, row)?.lines?.any { it.doors } == true
     }
+
+    /** Whether [letter] is the first or the last of [row]'s letters: its seat's place is by the left or the right wall. */
+    fun atWall(row: Int, letter: Char): Boolean {
+        val letters = section(row)?.letters?.filter { it != ' ' } ?: return false
+        return letters.isNotEmpty() && (letter == letters.first() || letter == letters.last())
+    }
+
+    /** Whether an exit door is in a wall beside [row] ([Mark.EXIT] on a seat at either wall): an exit row. */
+    fun exitBeside(row: Int): Boolean {
+        val letters = section(row)?.letters?.filter { it != ' ' } ?: return false
+        return letters.isNotEmpty() && listOf(letters.first(), letters.last()).any { Mark.EXIT in marksOf(seat(row, it)) }
+    }
+
+    /** Whether the map has exit doors: in a line of a place, or beside a seat. */
+    val hasExits: Boolean get() = places.any { p -> p.lines.any { it.doors } } || marks.values.any { Mark.EXIT in it }
 
     /**
      * What [row][letter] faces: the nearest monument in front of it in the place ahead, past bassinets; none when the
@@ -235,7 +254,7 @@ data class SeatMap(
         val parts = mutableListOf(positionText(position, marks))
         if (s.cabin != 'Y') parts += CABIN_NAMES.getValue(s.cabin).lowercase(Locale.ROOT)
         if (s.deck == UPPER) parts += "upper deck"
-        val notes = aheadText(row, letter).toMutableList()
+        val notes = (listOfNotNull("exit row".takeIf { exitBeside(row) }) + aheadText(row, letter)).toMutableList()
         if (Mark.NO_RECLINE in marks) notes += "doesn't recline"
         if (Mark.BLOCKED in marks) notes += "blocked"
         if (Mark.MISSING in marks || seat(row, letter) in taken) notes += "not a seat on this map"
@@ -271,8 +290,8 @@ data class SeatMap(
     /**
      * Sections by deck, in row order; places only at the front or back of a deck with rows, or before a row there is
      * (one before a deck's first row is at its front, unless the front has one; one before a row takes the row's deck),
-     * each with at least one line, its items within the units across and apart; marks only of seats there are; each
-     * wing within its deck's rows (gone without any).
+     * each with at least one line, its items within the units across and apart; marks only of seats there are, an exit
+     * only beside a seat at a wall; each wing within its deck's rows (gone without any).
      */
     fun normalized(): SeatMap {
         // Blocks half a row back only among those there are; a name without spaces around it.
@@ -294,8 +313,9 @@ data class SeatMap(
         fun there(seat: String) = parseSeat(seat)?.let { (r, l) -> sorted.any { r in it && l in it.letters } } == true
         val inPlace = taken.filter { (seat, kind) -> kind.monument && there(seat) }
         val seats = marks.mapNotNull { (seat, set) ->
-            // A seat's place something stands in is no seat, missing or not.
-            val left = if (seat in inPlace) set - Mark.MISSING else set
+            // A seat's place something stands in is no seat, missing or not; an exit only beside a seat at a wall.
+            val walled = if (parseSeat(seat)?.let { (r, l) -> m.atWall(r, l) } == true) set else set - Mark.EXIT
+            val left = if (seat in inPlace) walled - Mark.MISSING else walled
             (seat to left).takeIf { left.isNotEmpty() && there(seat) }
         }.toMap()
         fun within(range: IntRange?, deck: Int): IntRange? = range?.let {

@@ -237,6 +237,17 @@ private fun DrawScope.exitSign(x: Float, y: Float, p: SeatPalette, text: TextMea
 }
 
 /**
+ * A small "EXIT" sign for a door beside a seat, centred on [cy]: its right edge at [right], or its left edge at [left].
+ */
+private fun DrawScope.smallExitSign(cy: Float, p: SeatPalette, text: TextMeasurer, left: Float? = null, right: Float? = null) {
+    val t = text.fixed("EXIT", 7f, p.onExit, bold = true)
+    val w = t.size.width + 6f
+    val x = left ?: ((right ?: 0f) - w)
+    drawRoundRect(p.exit, Offset(x, cy - 6f), Size(w, 12f), CornerRadius(3f))
+    drawText(t, topLeft = Offset(x + 3f, cy - t.size.height / 2f))
+}
+
+/**
  * What stands in a line or a seat's place: a box in its kind's colour (none for a bassinet) with its pictogram; a side
  * table a plain board, its end under the seat it belongs to hidden by that seat, drawn after it.
  */
@@ -309,14 +320,23 @@ internal fun DrawScope.drawSeatPlan(plan: SeatPlan, p: SeatPalette, text: TextMe
     drawRoundRect(p.cockpit, Offset(mid - 7f, cy), Size(14f, 9f), CornerRadius(2.5f))
     rotate(-14f, Offset(mid - 17f, cy + 8.5f)) { drawRoundRect(p.cockpit, Offset(mid - 25f, cy + 4f), Size(16f, 9f), CornerRadius(3f)) }
     rotate(14f, Offset(mid + 17f, cy + 8.5f)) { drawRoundRect(p.cockpit, Offset(mid + 9f, cy + 4f), Size(16f, 9f), CornerRadius(3f)) }
-    // Each cabin's rows: a bar at the right edge, named when there is room.
+    // Each cabin's rows: a bar at the right edge, named when there is room, the name clear of the exit signs in the right
+    // wall (as near the run's middle as it fits; left out where it can't).
+    val signs = plan.placed.flatMap { pb -> pb.lines.filter { it.doorRight }.map { (it.y + it.h / 2f - 8f) to (it.y + it.h / 2f + 8f) } } +
+        plan.doors.filter { !it.left }.map { (it.y + it.h / 2f - 6f) to (it.y + it.h / 2f + 6f) }
     for (run in plan.runs) {
         val ink = p.cabinInk[run.cabin] ?: p.label
         drawRoundRect(ink, Offset(w - 10f, run.top), Size(3f, run.bottom - run.top), CornerRadius(1.5f))
         if (run.bottom - run.top > 60f) {
             val t = text.fixed(SeatMap.CABIN_NAMES[run.cabin].orEmpty(), 11f, ink)
-            if (t.size.width < run.bottom - run.top) {
-                val c = Offset(w - 20f, (run.top + run.bottom) / 2f)
+            val half = t.size.width / 2f + 3f
+            // The signs reach the name only where the frame leaves them too little room beside the fuselage.
+            val near = if (plan.fx + plan.fw + 6f + 34f > w - 20f - t.size.height / 2f) signs else emptyList()
+            fun clear(y: Float) = y - half >= run.top && y + half <= run.bottom && near.none { (a, b) -> y - half < b && y + half > a }
+            val middle = (run.top + run.bottom) / 2f
+            val at = (listOf(middle) + near.flatMap { (a, b) -> listOf(a - half, b + half) }).filter(::clear).minByOrNull { kotlin.math.abs(it - middle) }
+            if (at != null) {
+                val c = Offset(w - 20f, at)
                 rotate(90f, c) { drawText(t, topLeft = Offset(c.x - t.size.width / 2f, c.y - t.size.height / 2f)) }
             }
         }
@@ -397,17 +417,26 @@ internal fun DrawScope.drawSeatPlan(plan: SeatPlan, p: SeatPalette, text: TextMe
         drawText(t, topLeft = Offset(x + 9f, s.y + 2f + (18f - t.size.height) / 2f))
     }
     // The places' lines: what stands in them, and exit doors as frames in the walls with the signs outside.
+    fun frame(left: Boolean, y: Float, h: Float) =
+        drawRoundRect(p.exit, Offset(if (left) plan.fx - 1f else plan.fx + plan.fw - 5f, y + 2f), Size(6f, h - 4f), CornerRadius(2f))
     for (pb in plan.placed) for (line in pb.lines) {
         line.items.forEach { item(it, p) }
         val signY = line.y + line.h / 2f - 8f
         if (line.doorLeft) {
-            drawRoundRect(p.exit, Offset(plan.fx - 1f, line.y + 2f), Size(6f, line.h - 4f), CornerRadius(2f))
+            frame(true, line.y, line.h)
             exitSign(plan.fx - 44f, signY, p, text)
         }
         if (line.doorRight) {
-            drawRoundRect(p.exit, Offset(plan.fx + plan.fw - 5f, line.y + 2f), Size(6f, line.h - 4f), CornerRadius(2f))
+            frame(false, line.y, line.h)
             exitSign(plan.fx + plan.fw + 6f, signY, p, text)
         }
+    }
+    // Doors beside seats the same, as long as the seat, with small signs: on the left beyond the row's number.
+    for (d in plan.doors) {
+        frame(d.left, d.y, d.h)
+        val cy = d.y + d.h / 2f
+        if (d.left) smallExitSign(cy, p, text, right = plan.fx - 8f - text.fixed(d.row.toString(), 10f, p.label).size.width - 3f)
+        else smallExitSign(cy, p, text, left = plan.fx + plan.fw + 6f)
     }
     picked?.let { pb ->
         drawRoundRect(
@@ -543,6 +572,10 @@ private fun DrawScope.drawThumbnail(map: SeatMap, w: Float, h: Float, p: SeatPal
                 drawRect(p.exit, Offset(rx - 5f, top + fh - 1f), Size(3f, 5f))
             }
             val s = map.section(r) ?: continue
+            // Exits beside the row's seats at the walls: the right wall's at the top.
+            val walls = s.letters.filter { it != ' ' }
+            if (SeatMap.Mark.EXIT in map.marksOf(SeatMap.seat(r, walls.last()))) drawRect(p.exit, Offset(rx, top - 4f), Size(3f, 5f))
+            if (SeatMap.Mark.EXIT in map.marksOf(SeatMap.seat(r, walls.first()))) drawRect(p.exit, Offset(rx, top + fh - 1f), Size(3f, 5f))
             val big = s.cabin == 'C' || s.cabin == 'F'
             val blocks = s.blocks
             val across = s.across

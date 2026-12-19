@@ -216,6 +216,8 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
     var message by remember { mutableStateOf<String?>(null) }
     // null: the top level; Backup & Restore when the welcome screen asks to import
     var page by rememberSaveable { mutableStateOf(if (openImport) SettingsPage.BACKUP else null) }
+    // Where the page is scrolled to, kept while a screen of its own (a seat map, a conflict, legal information) shows instead.
+    val scroll = rememberScrollState()
     var themeMenu by remember { mutableStateOf(false) }
     var confirmReset by remember { mutableStateOf(false) }
     val versionName = remember {
@@ -363,7 +365,7 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
             modifier = Modifier
                 .fillMaxSize()
                 .padding(pad)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scroll)
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {

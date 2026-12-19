@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -428,6 +429,8 @@ internal fun SeatMapPage(mapId: Long?, new: SeatMap?, onBack: () -> Unit, vm: Ar
     val mine = users.flatMap { mySeats(flights, it.id) }.sortedByDescending { it.flight.flightDate }
     // A seat of the user's tapped: its flight, over the map.
     var flightShown by remember { mutableStateOf<Flight?>(null) }
+    // Where the map's view is scrolled to, kept while its editor or a seat's flight shows instead.
+    val viewScroll = rememberScrollState()
     val issues by vm.flightIssues.collectAsStateWithLifecycle()
     val milestones by vm.milestones.collectAsStateWithLifecycle()
     flightShown?.let { shown ->
@@ -450,6 +453,7 @@ internal fun SeatMapPage(mapId: Long?, new: SeatMap?, onBack: () -> Unit, vm: Ar
                 onRemove = { vm.deleteSeatMap(map.id); onBack() },
                 onRename = { air, name, type -> map.copy(airline = air, name = name, typeCode = type).let { m -> vm.saveSeatMap(null, m); saved = m } },
                 onFlight = { flightShown = it },
+                scroll = viewScroll,
             )
         } else if (id != null && seen) {
             LaunchedEffect(Unit) { onBack() }
@@ -508,6 +512,7 @@ internal fun SeatMapViewScreen(
     onRename: (airline: String, name: String, typeCode: String) -> Unit,
     onFlight: ((Flight) -> Unit)?,
     typeOf: (Aircraft) -> String = { it.typeCode },
+    scroll: ScrollState = rememberScrollState(),
 ) {
     BackHandler(onBack = onBack)
     val colors = MaterialTheme.colorScheme
@@ -582,7 +587,7 @@ internal fun SeatMapViewScreen(
         contentWindowInsets = WindowInsets(0),
     ) { pad ->
         Column(
-            Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
+            Modifier.fillMaxSize().padding(pad).verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -612,7 +617,7 @@ internal fun SeatMapViewScreen(
                     },
                 )
             }
-            Legend(palette, map.places.flatMap { pl -> pl.lines.flatMap { l -> l.items.map { it.kind } } }.toSet() + map.taken.values, map.places.any { pl -> pl.lines.any { it.doors } })
+            Legend(palette, map.places.flatMap { pl -> pl.lines.flatMap { l -> l.items.map { it.kind } } }.toSet() + map.taken.values, map.hasExits)
             PanelCard(contentPadding = PaddingValues(start = 8.dp, top = 16.dp, end = 8.dp, bottom = 8.dp)) {
                 Text(
                     "Your seats on it", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
@@ -821,7 +826,7 @@ private fun SeatMapShareSheet(
                 Text(title, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                 val has = listOfNotNull(
                     "two decks".takeIf { map.decks.size > 1 },
-                    "exits".takeIf { map.places.any { pl -> pl.lines.any { it.doors } } },
+                    "exits".takeIf { map.hasExits },
                     "galleys".takeIf { SeatMap.Kind.GALLEY in kinds },
                     "lavatories".takeIf { SeatMap.Kind.LAVATORY in kinds || SeatMap.Kind.ACCESSIBLE in kinds },
                     "showers".takeIf { SeatMap.Kind.SHOWER in kinds },
