@@ -9,6 +9,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Accessible
 import androidx.compose.material.icons.filled.Checkroom
 import androidx.compose.material.icons.filled.Crib
+import androidx.compose.material.icons.filled.Curtains
+import androidx.compose.material.icons.filled.EventSeat
+import androidx.compose.material.icons.filled.Fastfood
+import androidx.compose.material.icons.filled.HorizontalRule
 import androidx.compose.material.icons.filled.LocalBar
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Shower
@@ -22,17 +26,22 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas as BitmapCanvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.PaintingStyle
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -54,7 +63,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import pl.u8cat.arctern.data.SeatMap
 import pl.u8cat.arctern.ui.isAppInDarkTheme
+import pl.u8cat.arctern.util.SeatMaps
 import pl.u8cat.arctern.util.SeatPlan
+import kotlin.math.max
 import kotlin.math.min
 
 /** A cabin's seat colours: [fill], [edge] and the letter's [ink]. */
@@ -86,6 +97,15 @@ internal class SeatPalette(
     val onCloset: Color,
     val bar: Color,
     val onBar: Color,
+    val snackBar: Color,
+    val onSnackBar: Color,
+    /** A box with no pictogram ([SeatMap.Kind.OTHER]). */
+    val other: Color,
+    /** A partition's line, and a curtain's (dashed). */
+    val partition: Color,
+    /** A jump seat, and its edge. */
+    val jumpSeat: Color,
+    val onJumpSeat: Color,
     /** A seat's side table. */
     val table: Color,
     val onTable: Color,
@@ -113,6 +133,10 @@ private val LightSeats = SeatPalette(
     galley = Color(0xFF475569), onGalley = Color(0xFFF8FAFC),
     closet = Color(0xFF94A3B8), onCloset = Color(0xFF1E293B),
     bar = Color(0xFFBE185D), onBar = Color(0xFFFDF2F8),
+    snackBar = Color(0xFF4D7C0F), onSnackBar = Color(0xFFF7FEE7),
+    other = Color(0xFF6B6560),
+    partition = Color(0xFF475569),
+    jumpSeat = Color(0xFFE2E8F0), onJumpSeat = Color(0xFF64748B),
     table = Color(0xFFE2C196), onTable = Color(0xFF7C4A1E),
     bassinet = Color(0xFF0F766E),
     select = Color(0xFF2563EB), selectFill = Color(0x1A2563EB), place = Color(0xFFD97706),
@@ -135,6 +159,10 @@ private val DarkSeats = SeatPalette(
     galley = Color(0xFF64748B), onGalley = Color(0xFFF8FAFC),
     closet = Color(0xFF475569), onCloset = Color(0xFFE2E8F0),
     bar = Color(0xFF9D174D), onBar = Color(0xFFFCE7F3),
+    snackBar = Color(0xFF3F6212), onSnackBar = Color(0xFFECFCCB),
+    other = Color(0xFF6B6560),
+    partition = Color(0xFFA8B4C4),
+    jumpSeat = Color(0xFF475569), onJumpSeat = Color(0xFFA8B4C4),
     table = Color(0xFF6B4A2B), onTable = Color(0xFFF3DDC0),
     bassinet = Color(0xFF5EEAD4),
     select = Color(0xFF60A5FA), selectFill = Color(0x2660A5FA), place = Color(0xFFF59E0B),
@@ -145,15 +173,20 @@ private val DarkSeats = SeatPalette(
 @Composable
 internal fun seatPalette(): SeatPalette = if (isAppInDarkTheme()) DarkSeats else LightSeats
 
-/** The pictogram of what stands in a place. */
-internal fun kindIcon(kind: SeatMap.Kind): ImageVector = when (kind) {
+/** The pictogram of what stands in a place; none for [SeatMap.Kind.OTHER], a plain box. */
+internal fun kindIcon(kind: SeatMap.Kind): ImageVector? = when (kind) {
     SeatMap.Kind.LAVATORY -> Icons.Filled.Wc
     SeatMap.Kind.ACCESSIBLE -> Icons.AutoMirrored.Filled.Accessible
     SeatMap.Kind.SHOWER -> Icons.Filled.Shower
     SeatMap.Kind.GALLEY -> Icons.Filled.Restaurant
     SeatMap.Kind.CLOSET -> Icons.Filled.Checkroom
     SeatMap.Kind.BAR -> Icons.Filled.LocalBar
+    SeatMap.Kind.SNACK_BAR -> Icons.Filled.Fastfood
     SeatMap.Kind.STAIRS -> Icons.Filled.Stairs
+    SeatMap.Kind.OTHER -> null
+    SeatMap.Kind.PARTITION -> Icons.Filled.HorizontalRule
+    SeatMap.Kind.CURTAIN -> Icons.Filled.Curtains
+    SeatMap.Kind.JUMP_SEAT -> Icons.Filled.EventSeat
     SeatMap.Kind.TABLE -> Icons.Filled.TableRestaurant
     SeatMap.Kind.BASSINET -> Icons.Filled.Crib
 }
@@ -164,7 +197,11 @@ internal fun kindColors(kind: SeatMap.Kind, p: SeatPalette): Pair<Color, Color> 
     SeatMap.Kind.GALLEY -> p.galley to p.onGalley
     SeatMap.Kind.CLOSET -> p.closet to p.onCloset
     SeatMap.Kind.BAR -> p.bar to p.onBar
+    SeatMap.Kind.SNACK_BAR -> p.snackBar to p.onSnackBar
     SeatMap.Kind.STAIRS -> p.body to p.label
+    SeatMap.Kind.OTHER -> p.other to p.other
+    SeatMap.Kind.PARTITION, SeatMap.Kind.CURTAIN -> Color.Transparent to p.partition
+    SeatMap.Kind.JUMP_SEAT -> p.jumpSeat to p.onJumpSeat
     SeatMap.Kind.TABLE -> p.table to p.onTable
     SeatMap.Kind.BASSINET -> Color.Transparent to p.bassinet
 }
@@ -179,7 +216,7 @@ private val glyphs: Map<SeatMap.Kind, List<Path>> by lazy {
                 is VectorGroup -> walk(n)
             }
         }
-        walk(kindIcon(kind).root)
+        kindIcon(kind)?.let { walk(it.root) }
         out
     }
 }
@@ -193,23 +230,23 @@ private fun DrawScope.glyph(kind: SeatMap.Kind, cx: Float, cy: Float, size: Floa
     }
 }
 
-/** What the drawing shows beyond the map: the user's seats, and the editor's picks and places. */
+/** What the drawing shows beyond the map: the user's seats, and the editor's picks. */
 internal class SeatPlanMarks(
     val mine: Set<String> = emptySet(),
-    val section: Int? = null,
+    /** A seat picked to read about it. */
     val seat: String? = null,
-    /** Where places can be, for the editor to pick one. */
-    val spots: Boolean = false,
-    /** The place picked in the editor (before a row, or the front or back). */
-    val place: Int? = null,
-    /** Units [Cells.from] to [Cells.to] of the picked place's line [Cells.line]. */
-    val cells: Cells? = null,
-    /** Seats marked as missing as dashed outlines, for the editor (otherwise they aren't drawn). */
-    val missing: Boolean = false,
+    /** The seats picked in the editor. */
+    val picked: Set<String> = emptySet(),
+    /** The facility picked in the editor (by index in the deck's). */
+    val facility: Int? = null,
+    /** Cells picked in the editor for something new: a box, a line, or the first cell of two taps. */
+    val cells: SeatMap.Cells? = null,
+    /** The deck's grid, for the editor: each metre, and with [fine] each 10 cm. */
+    val grid: Boolean = false,
+    val fine: Boolean = false,
+    /** The door picked in the editor. */
+    val door: SeatMap.Door? = null,
 )
-
-/** Units [from] to [to] of a place's [line]. */
-internal data class Cells(val line: Int, val from: Int, val to: Int)
 
 /** Text in the drawing at a fixed size (dp, not following the font scale: it has to fit the seats). */
 private fun TextMeasurer.fixed(text: String, size: Float, color: Color, bold: Boolean = false): TextLayoutResult =
@@ -247,41 +284,93 @@ private fun DrawScope.smallExitSign(cy: Float, p: SeatPalette, text: TextMeasure
     drawText(t, topLeft = Offset(x + 3f, cy - t.size.height / 2f))
 }
 
+/** [rects] as one outline. */
+private fun union(rects: List<SeatPlan.Box>): Path =
+    rects.map { r -> Path().apply { addRect(Rect(r.x, r.y, r.right, r.bottom)) } }.reduce { a, b -> Path.combine(PathOperation.Union, a, b) }
+
+/** [path] filled, or stroked [stroke] wide, its corners rounded [radius]. */
+private fun DrawScope.rounded(path: Path, color: Color, radius: Float, stroke: Float? = null) = drawIntoCanvas { c ->
+    c.drawPath(path, Paint().apply {
+        this.color = color
+        pathEffect = PathEffect.cornerPathEffect(radius)
+        if (stroke != null) {
+            style = PaintingStyle.Stroke
+            strokeWidth = stroke
+        }
+    })
+}
+
 /**
- * What stands in a line or a seat's place: a box in its kind's colour (none for a bassinet) with its pictogram; a side
- * table a plain board, its end under the seat it belongs to hidden by that seat, drawn after it.
+ * A facility: its shape in its kind's colour (none for a bassinet) with its pictogram; a side table a plain board, its
+ * end under the seat it belongs to hidden by that seat, drawn after it.
  */
-private fun DrawScope.item(it: SeatPlan.ItemBox, p: SeatPalette) {
-    val b = it.box
+private fun DrawScope.shape(it: SeatPlan.Shape, p: SeatPalette) {
     val (fill, ink) = kindColors(it.kind, p)
-    val cx = b.x + b.w / 2f
-    val cy = b.y + b.h / 2f
+    val i = it.icon
+    val cx = i.x + i.w / 2f
+    val cy = i.y + i.h / 2f
     if (it.kind == SeatMap.Kind.BASSINET) {
-        glyph(it.kind, cx, cy, min(14f, b.h), ink)
+        glyph(it.kind, cx, cy, min(14f, i.h - 3f), ink)
         return
     }
+    if (it.kind.thin) {
+        // Along its cells' edges: a partition a thin wall, a curtain dashed finely enough to show across a narrow aisle.
+        val dash = PathEffect.dashPathEffect(floatArrayOf(3f, 2f))
+        for (r in it.rects) {
+            val across = r.h == 0f
+            if (it.kind == SeatMap.Kind.PARTITION) {
+                if (across) drawRoundRect(ink, Offset(r.x + 1f, r.y - 1.5f), Size(r.w - 2f, 3f), CornerRadius(1.5f))
+                else drawRoundRect(ink, Offset(r.x - 1.5f, r.y + 1f), Size(3f, r.h - 2f), CornerRadius(1.5f))
+            } else {
+                if (across) drawLine(ink, Offset(r.x + 1f, r.y), Offset(r.right - 1f, r.y), strokeWidth = 2f, pathEffect = dash)
+                else drawLine(ink, Offset(r.x, r.y + 1f), Offset(r.x, r.bottom - 1f), strokeWidth = 2f, pathEffect = dash)
+            }
+        }
+        return
+    }
+    if (it.kind == SeatMap.Kind.JUMP_SEAT) {
+        // A small fold-down seat in the middle of each of its boxes.
+        for (r in it.rects) {
+            val w = min(r.w * 0.6f, 14f)
+            val h = min(r.h * 0.7f, 12f)
+            val seat = roundRect(r.x + (r.w - w) / 2f, r.y + (r.h - h) / 2f, w, h, 3f, 2f)
+            drawPath(seat, fill)
+            clipPath(seat) { drawRect(p.shade, Offset(r.x, r.y + (r.h + h) / 2f - h * 0.3f), Size(r.w, h * 0.3f)) }
+            drawPath(seat, ink, style = Stroke(1f))
+        }
+        return
+    }
+    val b = it.rects.first()
     if (it.kind == SeatMap.Kind.TABLE) {
         drawRoundRect(fill, Offset(b.x, b.y + 1f), Size(b.w, b.h - 2f), CornerRadius(3f))
         drawRoundRect(ink.copy(alpha = 0.35f), Offset(b.x + 0.5f, b.y + 1.5f), Size(b.w - 1f, b.h - 3f), CornerRadius(3f), style = Stroke(1f))
         return
     }
-    drawRoundRect(fill, Offset(b.x, b.y), Size(b.w, b.h), CornerRadius(5f))
+    // One box, or the outline of the boxes together.
+    val outline = if (it.rects.size > 1) union(it.rects) else null
+    if (outline == null) drawRoundRect(fill, Offset(b.x, b.y), Size(b.w, b.h), CornerRadius(5f)) else rounded(outline, fill, 5f)
+    fun edge(color: Color) =
+        if (outline == null) drawRoundRect(color, Offset(b.x + 0.5f, b.y + 0.5f), Size(b.w - 1f, b.h - 1f), CornerRadius(5f), style = Stroke(1f))
+        else rounded(outline, color, 5f, stroke = 1f)
     when (it.kind) {
-        SeatMap.Kind.LAVATORY, SeatMap.Kind.ACCESSIBLE, SeatMap.Kind.SHOWER ->
-            drawRoundRect(p.lavatory.edge, Offset(b.x + 0.5f, b.y + 0.5f), Size(b.w - 1f, b.h - 1f), CornerRadius(5f), style = Stroke(1f))
+        SeatMap.Kind.LAVATORY, SeatMap.Kind.ACCESSIBLE, SeatMap.Kind.SHOWER -> edge(p.lavatory.edge)
         SeatMap.Kind.STAIRS -> {
-            // Steps across the box under its outline.
-            var sy = b.y + 4f
-            while (sy < b.bottom - 2f) {
-                drawLine(p.outline.copy(alpha = 0.5f), Offset(b.x + 3f, sy), Offset(b.right - 3f, sy), strokeWidth = 1f)
-                sy += 4f
+            // Steps across the shape under its outline.
+            val all = it.bounds
+            fun steps() {
+                var sy = all.y + 4f
+                while (sy < all.bottom - 2f) {
+                    drawLine(p.outline.copy(alpha = 0.5f), Offset(all.x + 3f, sy), Offset(all.right - 3f, sy), strokeWidth = 1f)
+                    sy += 4f
+                }
             }
-            drawRoundRect(p.outline, Offset(b.x + 0.5f, b.y + 0.5f), Size(b.w - 1f, b.h - 1f), CornerRadius(5f), style = Stroke(1f))
+            if (outline == null) steps() else clipPath(outline) { steps() }
+            edge(p.outline)
         }
         else -> Unit
     }
-    val size = min(16f, min(b.h - 8f, b.w - 6f))
-    if (size >= 8f) {
+    val size = min(16f, min(i.h - 8f, i.w - 6f))
+    if (size >= 8f && kindIcon(it.kind) != null) {
         if (it.kind == SeatMap.Kind.STAIRS) drawCircle(p.body, size * 0.62f, Offset(cx, cy))
         glyph(it.kind, cx, cy, size, ink)
     }
@@ -293,13 +382,13 @@ private fun DrawScope.item(it: SeatPlan.ItemBox, p: SeatPalette) {
  * their exit doors, and what [marks] adds.
  */
 internal fun DrawScope.drawSeatPlan(plan: SeatPlan, p: SeatPalette, text: TextMeasurer, marks: SeatPlanMarks = SeatPlanMarks()) {
-    val map = plan.map
     val w = plan.width
     plan.wings.forEachIndexed { i, pts -> drawPath(path(pts), if (i < 2) p.wing else p.flap) }
     plan.tailplane.forEach { drawPath(path(it), p.wing) }
     val b = plan.body
     val back = if (plan.roundBack) CornerRadius(plan.fw / 2f, plan.tail) else CornerRadius(plan.fw * 0.22f, plan.tail)
-    val bodyPath = Path().apply {
+    // Where the cabin narrows into the tail, its outline as laid out; else a box with a round nose and back.
+    val bodyPath = plan.outline?.let { path(it) } ?: Path().apply {
         addRoundRect(
             RoundRect(
                 b.x, b.y, b.right, b.bottom,
@@ -310,20 +399,28 @@ internal fun DrawScope.drawSeatPlan(plan: SeatPlan, p: SeatPalette, text: TextMe
     }
     drawPath(bodyPath, p.body)
     drawPath(bodyPath, p.outline, style = Stroke(3f))
-    // The windows down both walls, and the cockpit's.
+    // The windows down both walls (coming in with them where the cabin narrows), and the cockpit's.
     val dashes = PathEffect.dashPathEffect(floatArrayOf(6f, 11f))
-    for (x in listOf(plan.fx + 8.5f, plan.fx + plan.fw - 8.5f)) {
-        drawLine(p.window, Offset(x, plan.windowTop), Offset(x, plan.cabinEnd), strokeWidth = 3f, pathEffect = dashes)
+    for (left in listOf(true, false)) {
+        fun x(y: Float) = if (left) plan.fx + 8.5f + plan.inset(y) else plan.fx + plan.fw - 8.5f - plan.inset(y)
+        val wall = Path().apply {
+            var y = plan.windowTop
+            moveTo(x(y), y)
+            while (y < plan.cabinEnd) {
+                y = if (plan.narrows) min(y + 4f, plan.cabinEnd) else plan.cabinEnd
+                lineTo(x(y), y)
+            }
+        }
+        drawPath(wall, p.window, style = Stroke(3f, pathEffect = dashes))
     }
     val mid = plan.fx + plan.fw / 2f
     val cy = plan.cockpitY
     drawRoundRect(p.cockpit, Offset(mid - 7f, cy), Size(14f, 9f), CornerRadius(2.5f))
     rotate(-14f, Offset(mid - 17f, cy + 8.5f)) { drawRoundRect(p.cockpit, Offset(mid - 25f, cy + 4f), Size(16f, 9f), CornerRadius(3f)) }
     rotate(14f, Offset(mid + 17f, cy + 8.5f)) { drawRoundRect(p.cockpit, Offset(mid + 9f, cy + 4f), Size(16f, 9f), CornerRadius(3f)) }
-    // Each cabin's rows: a bar at the right edge, named when there is room, the name clear of the exit signs in the right
+    // Each cabin's seats: a bar at the right edge, named when there is room, the name clear of the exit signs in the right
     // wall (as near the run's middle as it fits; left out where it can't).
-    val signs = plan.placed.flatMap { pb -> pb.lines.filter { it.doorRight }.map { (it.y + it.h / 2f - 8f) to (it.y + it.h / 2f + 8f) } } +
-        plan.doors.filter { !it.left }.map { (it.y + it.h / 2f - 6f) to (it.y + it.h / 2f + 6f) }
+    val signs = plan.doors.filter { it.right }.map { (it.y + it.h / 2f - 8f) to (it.y + it.h / 2f + 8f) }
     for (run in plan.runs) {
         val ink = p.cabinInk[run.cabin] ?: p.label
         drawRoundRect(ink, Offset(w - 10f, run.top), Size(3f, run.bottom - run.top), CornerRadius(1.5f))
@@ -341,125 +438,116 @@ internal fun DrawScope.drawSeatPlan(plan: SeatPlan, p: SeatPalette, text: TextMe
             }
         }
     }
-    // The section or place picked in the editor.
-    marks.section?.let { k ->
-        plan.sections.firstOrNull { it.index == k }?.let { s ->
-            drawRoundRect(p.selectFill, Offset(plan.fx - 4f, s.top - 5f), Size(plan.fw + 8f, s.bottom - s.top + 10f), CornerRadius(12f))
+    // For the editor: a line each metre from the deck's front and left wall, and zoomed in each 10 cm.
+    if (marks.grid) {
+        val faint = p.outline.copy(alpha = 0.16f)
+        val strong = p.outline.copy(alpha = 0.4f)
+        val c = SeatMap.CELL
+        for (i in 0..plan.cells.width step 10) {
+            if (i % 100 == 0 || marks.fine) drawLine(if (i % 100 == 0) strong else faint, Offset(plan.x(i), plan.y(0)), Offset(plan.x(i), plan.y(plan.cells.length)), strokeWidth = if (i % 100 == 0) 0.7f else 0.4f)
         }
-    }
-    val picked = marks.place?.let { before -> plan.placed.firstOrNull { it.before == before } }
-    picked?.let { pb -> drawRoundRect(p.selectFill, Offset(plan.fx - 4f, pb.top - 1f), Size(plan.fw + 8f, pb.bottom - pb.top + 2f), CornerRadius(10f)) }
-    if (marks.spots) {
-        val dash = PathEffect.dashPathEffect(floatArrayOf(5f, 4f))
-        for (spot in plan.spots) {
-            if (plan.placed.any { it.before == spot.before }) continue
-            val on = spot.before == marks.place
-            drawLine(
-                if (on) p.select else p.place, Offset(plan.fx + 8f, spot.lineY), Offset(plan.fx + plan.fw - 8f, spot.lineY),
-                strokeWidth = if (on) 3f else 2f, pathEffect = if (on) null else dash,
-            )
+        for (j in 0..plan.cells.length step 10) {
+            if (j % 100 == 0 || marks.fine) drawLine(if (j % 100 == 0) strong else faint, Offset(plan.x(0), plan.y(j)), Offset(plan.x(plan.cells.width), plan.y(j)), strokeWidth = if (j % 100 == 0) 0.7f else 0.4f)
         }
+        drawRect(strong, Offset(plan.x(0), plan.y(0)), Size(plan.cells.width * c, plan.cells.length * c), style = Stroke(1f))
     }
-    // What stands in seats' places, where those seats would be.
-    plan.standing.forEach { item(it, p) }
-    // The seats, each a cushion with its back's shadow; each column's first seat lettered, and the user's seats.
+    // What stands in the cabin; where it narrows, cut along the walls.
+    val walls = if (!plan.narrows) null else {
+        val mid = plan.fx + plan.fw / 2f
+        val edge = mutableListOf<SeatPlan.Point>()
+        var y = 0f
+        while (y < plan.height) {
+            edge += SeatPlan.Point(min(plan.fx + plan.inset(y) + 1.5f, mid), y)
+            y += 4f
+        }
+        edge += SeatPlan.Point(min(plan.fx + plan.inset(plan.height) + 1.5f, mid), plan.height)
+        path(edge + edge.reversed().map { SeatPlan.Point(2 * plan.fx + plan.fw - it.x, it.y) })
+    }
+    if (walls == null) plan.shapes.forEach { shape(it, p) } else clipPath(walls) { plan.shapes.forEach { shape(it, p) } }
+    // The seats, each a cushion with its back's shadow; each column's first seat lettered, and the user's seats. A turned
+    // seat (toward an aisle, or round to face backward) turns about its middle, smaller where it would reach out of its
+    // cells; its letter stays upright.
     for (s in plan.seats) {
         val id = s.id
-        val missing = SeatMap.Mark.MISSING in map.marksOf(id)
         val box = s.box
         val top = min(box.w * 0.39f, 12f)
         val bottom = min(box.w * 0.22f, 7f)
         val shape = roundRect(box.x, box.y, box.w, box.h, top, bottom)
-        if (id in map.taken) {
-            if (marks.seat == id) drawPath(roundRect(box.x - 3f, box.y - 3f, box.w + 6f, box.h + 6f, top + 3f, bottom + 3f), p.select, style = Stroke(2.5f))
-            continue
-        }
-        if (missing) {
-            if (marks.missing) drawPath(shape, p.outline, style = Stroke(1.5f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(3f, 3f))))
-            continue
-        }
+        val center = Offset(box.x + box.w / 2f, box.y + box.h / 2f)
+        val a = Math.toRadians(s.turn.toDouble())
+        val cos = kotlin.math.abs(kotlin.math.cos(a)).toFloat()
+        val sin = kotlin.math.abs(kotlin.math.sin(a)).toFloat()
+        val fit = minOf(1f, s.cells.w / (box.w * cos + box.h * sin), s.cells.h / (box.w * sin + box.h * cos))
+        val turned = s.turn % 360f != 0f
+        fun turned(block: DrawScope.() -> Unit) = if (!turned) block() else withTransform({ rotate(s.turn, center); scale(fit, fit, center) }, block)
         val own = id in marks.mine
-        val blocked = SeatMap.Mark.BLOCKED in map.marksOf(id)
-        val paint = when {
-            own -> p.mine
-            else -> p.cabins[s.cabin] ?: p.cabins.getValue('Y')
+        val blocked = s.seat.blocked
+        val paint = if (own) p.mine else p.cabins[s.cabin] ?: p.cabins.getValue('Y')
+        val letter = s.labelled || own
+        val picked = marks.seat == id || id in marks.picked
+        turned {
+            if (own) drawPath(roundRect(box.x - 3f, box.y - 3f, box.w + 6f, box.h + 6f, top + 3f, bottom + 3f), p.glow)
+            drawPath(shape, if (blocked && !own) p.blocked else paint.fill)
+            clipPath(shape) {
+                drawRect(p.shade, Offset(box.x, box.bottom - box.h * 0.25f), Size(box.w, box.h * 0.25f))
+                drawRect(p.shade.copy(alpha = p.shade.alpha * 0.4f), Offset(box.x, box.y), Size(2f, box.h))
+                drawRect(p.shade.copy(alpha = p.shade.alpha * 0.4f), Offset(box.right - 2f, box.y), Size(2f, box.h))
+            }
+            drawPath(shape, paint.edge, style = Stroke(1f))
+            if (blocked) {
+                // Below the letter, when it has one.
+                val from = box.y + if (letter && !turned) min(12f, box.h * 0.45f) else 4f
+                drawLine(paint.edge, Offset(box.x + 4f, from), Offset(box.right - 4f, box.bottom - 6f), strokeWidth = 1.2f)
+                drawLine(paint.edge, Offset(box.right - 4f, from), Offset(box.x + 4f, box.bottom - 6f), strokeWidth = 1.2f)
+            }
+            if (picked) drawPath(roundRect(box.x - 3f, box.y - 3f, box.w + 6f, box.h + 6f, top + 3f, bottom + 3f), p.select, style = Stroke(2.5f))
         }
-        if (own) drawPath(roundRect(box.x - 3f, box.y - 3f, box.w + 6f, box.h + 6f, top + 3f, bottom + 3f), p.glow)
-        drawPath(shape, if (blocked && !own) p.blocked else paint.fill)
-        clipPath(shape) {
-            drawRect(p.shade, Offset(box.x, box.bottom - box.h * 0.25f), Size(box.w, box.h * 0.25f))
-            drawRect(p.shade.copy(alpha = p.shade.alpha * 0.4f), Offset(box.x, box.y), Size(2f, box.h))
-            drawRect(p.shade.copy(alpha = p.shade.alpha * 0.4f), Offset(box.right - 2f, box.y), Size(2f, box.h))
-        }
-        drawPath(shape, paint.edge, style = Stroke(1f))
-        if (blocked) {
-            drawLine(paint.edge, Offset(box.x + 4f, box.y + 4f), Offset(box.right - 4f, box.bottom - 6f), strokeWidth = 1.2f)
-            drawLine(paint.edge, Offset(box.right - 4f, box.y + 4f), Offset(box.x + 4f, box.bottom - 6f), strokeWidth = 1.2f)
-        }
-        if (s.labelled || own) {
+        if (letter) {
             val t = text.fixed(s.letter.toString(), min(11f, box.w * 0.45f), paint.ink, bold = true)
-            drawText(t, topLeft = Offset(box.x + (box.w - t.size.width) / 2f, box.y + 1.5f))
-        }
-        if (marks.seat == id) {
-            drawPath(roundRect(box.x - 3f, box.y - 3f, box.w + 6f, box.h + 6f, top + 3f, bottom + 3f), p.select, style = Stroke(2.5f))
+            // Upright: at the cushion's front edge, or in the middle of a turned seat.
+            val y = if (!turned) box.y + 1.5f else center.y - t.size.height / 2f
+            drawText(t, topLeft = Offset(center.x - t.size.width / 2f, y))
         }
     }
-    for (r in plan.rowLabels) {
+    // Row numbers front to back; one that would overlap the one before it (staggered blocks' rows close together) goes
+    // left of it.
+    var lastBottom = Float.NEGATIVE_INFINITY
+    var lastLeft = 0f
+    for (r in plan.rowLabels.sortedBy { it.centerY }) {
         val t = text.fixed(r.row.toString(), 10f, p.label)
-        drawText(t, topLeft = Offset(r.right - t.size.width, r.centerY - t.size.height / 2f))
+        val top = r.centerY - t.size.height / 2f
+        val right = if (top < lastBottom - 1f) lastLeft - 4f else r.right
+        drawText(t, topLeft = Offset(right - t.size.width, top))
+        lastBottom = top + t.size.height
+        lastLeft = right - t.size.width
     }
-    for (s in plan.skips) {
-        val label = if (s.from == s.to) "No row ${s.from}" else "No rows ${s.from}–${s.to}"
-        val t = text.fixed(label, 10f, p.label)
-        val pw = t.size.width + 18f
-        val x = plan.fx + (plan.fw - pw) / 2f
-        drawRoundRect(p.outline, Offset(x, s.y + 2f), Size(pw, 18f), CornerRadius(9f), style = Stroke(1f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(3f, 2f))))
-        drawText(t, topLeft = Offset(x + 9f, s.y + 2f + (18f - t.size.height) / 2f))
-    }
-    // The places' lines: what stands in them, and exit doors as frames in the walls with the signs outside.
-    fun frame(left: Boolean, y: Float, h: Float) =
-        drawRoundRect(p.exit, Offset(if (left) plan.fx - 1f else plan.fx + plan.fw - 5f, y + 2f), Size(6f, h - 4f), CornerRadius(2f))
-    for (pb in plan.placed) for (line in pb.lines) {
-        line.items.forEach { item(it, p) }
-        val signY = line.y + line.h / 2f - 8f
-        if (line.doorLeft) {
-            frame(true, line.y, line.h)
-            exitSign(plan.fx - 44f, signY, p, text)
-        }
-        if (line.doorRight) {
-            frame(false, line.y, line.h)
-            exitSign(plan.fx + plan.fw + 6f, signY, p, text)
-        }
-    }
-    // Doors beside seats the same, as long as the seat, with small signs: on the left beyond the row's number.
+    // Exit doors as frames in the walls with the signs outside: a small one beside seats (on the left beyond the row's
+    // number), else a big one.
     for (d in plan.doors) {
-        frame(d.left, d.y, d.h)
         val cy = d.y + d.h / 2f
-        if (d.left) smallExitSign(cy, p, text, right = plan.fx - 8f - text.fixed(d.row.toString(), 10f, p.label).size.width - 3f)
-        else smallExitSign(cy, p, text, left = plan.fx + plan.fw + 6f)
+        val inset = plan.inset(cy)
+        val left = !d.right
+        val picked = marks.door?.let { it.right == d.right && plan.y(it.y) == d.y } == true
+        drawRoundRect(if (picked) p.select else p.exit, Offset(if (left) plan.fx - 1f + inset else plan.fx + plan.fw - 5f - inset, d.y + 2f), Size(6f, (d.h - 4f).coerceAtLeast(2f)), CornerRadius(2f))
+        if (d.beside) {
+            if (left) smallExitSign(cy, p, text, right = plan.fx - 8f - (d.row?.let { text.fixed(it.toString(), 10f, p.label).size.width.toFloat() } ?: 0f) - 3f)
+            else smallExitSign(cy, p, text, left = plan.fx + plan.fw + 6f - inset)
+        } else exitSign(if (left) plan.fx - 44f + inset else plan.fx + plan.fw + 6f - inset, cy - 8f, p, text)
     }
-    picked?.let { pb ->
-        drawRoundRect(
-            p.select, Offset(plan.fx - 4f, pb.top - 1f), Size(plan.fw + 8f, pb.bottom - pb.top + 2f), CornerRadius(10f),
-            style = Stroke(2f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(7f, 5f))),
-        )
-        marks.cells?.let { c ->
-            val line = pb.lines.getOrNull(c.line)
-            val from = pb.units.getOrNull(c.from)
-            val to = pb.units.getOrNull(c.to)
-            if (line != null && from != null && to != null) {
-                drawRoundRect(p.select, Offset(from.left - 1f, line.y), Size(to.right - from.left + 2f, line.h), CornerRadius(5f), style = Stroke(2.5f))
-            }
+    // The facility picked in the editor, and the cells picked for something new.
+    marks.facility?.let { f ->
+        for (s in plan.shapes.filter { it.index == f }) {
+            val o = s.rects.map { SeatPlan.Box(it.x - 2f, it.y - 2f, it.w + 4f, it.h + 4f) }
+            if (o.size == 1) drawRoundRect(p.select, Offset(o[0].x, o[0].y), Size(o[0].w, o[0].h), CornerRadius(6f), style = Stroke(2.5f))
+            else rounded(union(o), p.select, 6f, stroke = 2.5f)
         }
     }
-    marks.section?.let { k ->
-        plan.sections.firstOrNull { it.index == k }?.let { s ->
-            val dash = PathEffect.dashPathEffect(floatArrayOf(7f, 5f))
-            drawRoundRect(p.select, Offset(plan.fx - 4f, s.top - 5f), Size(plan.fw + 8f, s.bottom - s.top + 10f), CornerRadius(12f), style = Stroke(3f, pathEffect = dash))
-            for (y in listOf(s.top - 4f, s.bottom + 5f)) {
-                drawCircle(p.body, 9f, Offset(mid, y))
-                drawCircle(p.select, 6f, Offset(mid, y))
-            }
+    marks.cells?.let { c ->
+        val b = plan.box(c)
+        if (c.line) drawLine(p.select, Offset(b.x, b.y), Offset(b.right, b.bottom), strokeWidth = 3f)
+        else {
+            drawRect(p.selectFill, Offset(b.x, b.y), Size(b.w, b.h))
+            drawRect(p.select, Offset(b.x, b.y), Size(b.w, b.h), style = Stroke(2f))
         }
     }
 }
@@ -492,9 +580,10 @@ internal fun SeatPlanCanvas(
 }
 
 /**
- * [map] small and sideways, nose at the left, its seats as dots (the user's, [mine], in their colour) and exits as ticks
- * beside the fuselage; a double-decker's upper deck above its main deck, as long as its rows: for the aircraft page, new
- * maps' choices and sharing.
+ * [map] small and sideways, nose at the left: its cabins filling the fuselage between the nose and the tail cone (a
+ * double-decker's upper deck above its main deck, at the same scale), seats as dots (the user's, [mine], in their
+ * colour), what stands in the cabin muted, exits as ticks beside the fuselage, and only the roots of the wing and the
+ * tailplane, cut straight: for the aircraft page, new maps' choices and sharing.
  */
 @Composable
 internal fun SeatMapThumbnail(map: SeatMap, description: String, modifier: Modifier = Modifier, mine: Set<String> = emptySet()) {
@@ -511,21 +600,16 @@ internal fun SeatMapThumbnail(map: SeatMap, description: String, modifier: Modif
 
 private fun DrawScope.drawThumbnail(map: SeatMap, w: Float, h: Float, p: SeatPalette, mine: Set<String>) {
     val decks = map.decks
-    if (decks.isEmpty()) return
-    // Where each row's seats go, places taking a little room before theirs; one step for both decks.
-    fun gap(r: Int) = if (map.exitBefore(r)) 5f else if (map.placeAhead(r) != null && r != map.rowsOf(map.section(r)!!.deck).first()) 3f else 0f
-    val longest = decks.maxOf { d -> map.rowsOf(d).size }
-    val extra = decks.maxOf { d -> map.rowsOf(d).sumOf { gap(it).toDouble() }.toFloat() }
-    val step = min(8f, (w - 70f - extra) / longest)
+    // The nose, the cabins at one scale (the longer deck fills the room up to the tail cone), the tail.
+    val nose = 26f
+    val tailCone = 40f
+    val x0 = 2f + nose
+    val longest = decks.maxOf { map.deck(it)?.length ?: 1 }.coerceAtLeast(1)
+    val step = (w - 2f - tailCone - x0) / longest
+    val shape = map.wingShape ?: SeatMaps.shapeOf(map.typeCode)?.wing ?: SeatMaps.USUAL_WING
+    fun slope(degrees: Float) = kotlin.math.tan(Math.toRadians(degrees.toDouble())).toFloat()
     for (deck in decks) {
-        val rows = map.rowsOf(deck)
-        val xs = HashMap<Int, Float>()
-        var x = 30f
-        for (r in rows) {
-            x += gap(r)
-            xs[r] = x
-            x += step
-        }
+        val d = map.deck(deck) ?: continue
         val main = deck == SeatMap.MAIN
         val (mid, fh) = when {
             !main -> 22f to 26f
@@ -533,73 +617,64 @@ private fun DrawScope.drawThumbnail(map: SeatMap, w: Float, h: Float, p: SeatPal
             else -> h / 2f to 32f
         }
         val top = mid - fh / 2f
-        if (main) {
-            map.wing?.let { range ->
-                val inside = rows.filter { it in range }
-                if (inside.isNotEmpty()) {
-                    val wx = xs.getValue(inside.first()) - 4f
-                    val ww = (xs.getValue(inside.last()) - xs.getValue(inside.first()) + 10f) / 0.86f
-                    val outer = min(top, 26f)
-                    fun wing(y0: Float, y1: Float, f: (Float) -> Float) = Path().apply {
-                        moveTo(wx, y1); lineTo(wx + 0.86f * ww, y1); lineTo(wx + ww, y0); lineTo(wx + 0.24f * ww, y0)
-                        lineTo(wx + 0.11f * ww, f(0.8f)); lineTo(wx + 0.05f * ww, f(0.88f)); close()
-                    }
-                    drawPath(wing(top - outer, top) { top - outer * it }, p.wing)
-                    drawPath(wing(top + fh + outer, top + fh) { top + fh + outer * it }, p.wing)
-                }
-            }
-            val tx = w - 44f
-            drawPath(Path().apply { moveTo(tx, top); lineTo(tx + 21f, top); lineTo(tx + 30f, top - 18f); lineTo(tx + 11.1f, top - 18f); close() }, p.wing)
-            drawPath(Path().apply { moveTo(tx, top + fh); lineTo(tx + 21f, top + fh); lineTo(tx + 30f, top + fh + 18f); lineTo(tx + 11.1f, top + fh + 18f); close() }, p.wing)
+        val across = (fh - 4f) / d.width.coerceAtLeast(1)
+        // Front to back along, the aircraft's right side (the deck's right) at the top.
+        fun ax(cy: Int) = x0 + cy * step
+        fun ay(cx: Int) = top + 2f + (d.width - cx) * across
+        val cabinEnd = ax(d.length)
+        /** A root of a wing or tailplane from [a] to [b] along the fuselage's edge at [edge], [out] long ([dir] −1 up, 1 down), cut straight. */
+        fun root(a: Float, b: Float, edge: Float, out: Float, dir: Float, sweep: Float, trailing: Float) = Path().apply {
+            val le = a + out * slope(sweep)
+            val te = max(b + out * slope(trailing), le + 2f)
+            moveTo(a, edge)
+            lineTo(b, edge)
+            lineTo(te, edge + dir * out)
+            lineTo(le, edge + dir * out)
+            close()
         }
-        val end = if (main) w - 2f else min(w - 2f, x + 14f)
+        if (main) {
+            d.wing?.let { range ->
+                val a = ax(range.first)
+                val b = ax(range.last + 1)
+                val out = min(10f, top - 2f)
+                drawPath(root(a, b, top, out, -1f, shape.sweep, shape.trailing), p.wing)
+                drawPath(root(a, b, top + fh, out, 1f, shape.sweep, shape.trailing), p.wing)
+            }
+            val ta = w - 2f - tailCone * 0.8f
+            val tb = w - 2f - tailCone * 0.3f
+            drawPath(root(ta, tb, top, 7f, -1f, shape.sweep + 6f, shape.trailing + 6f), p.wing)
+            drawPath(root(ta, tb, top + fh, 7f, 1f, shape.sweep + 6f, shape.trailing + 6f), p.wing)
+        }
+        val end = if (main) w - 2f else min(w - 2f, cabinEnd + 12f)
         val body = Path().apply {
             addRoundRect(
                 RoundRect(
-                    2f, top, end, top + fh, topLeftCornerRadius = CornerRadius(22f, fh / 2f),
+                    2f, top, end, top + fh, topLeftCornerRadius = CornerRadius(nose, fh / 2f),
                     topRightCornerRadius = if (main) CornerRadius(10f, 6f) else CornerRadius(14f, fh / 2f),
                     bottomRightCornerRadius = if (main) CornerRadius(10f, 6f) else CornerRadius(14f, fh / 2f),
-                    bottomLeftCornerRadius = CornerRadius(22f, fh / 2f),
+                    bottomLeftCornerRadius = CornerRadius(nose, fh / 2f),
                 )
             )
         }
         drawPath(body, p.body)
         drawPath(body, p.outline, style = Stroke(2f))
-        for (r in rows) {
-            val rx = xs.getValue(r)
-            if (map.exitBefore(r)) {
-                drawRect(p.exit, Offset(rx - 5f, top - 4f), Size(3f, 5f))
-                drawRect(p.exit, Offset(rx - 5f, top + fh - 1f), Size(3f, 5f))
-            }
-            val s = map.section(r) ?: continue
-            // Exits beside the row's seats at the walls: the right wall's at the top.
-            val walls = s.letters.filter { it != ' ' }
-            if (SeatMap.Mark.EXIT in map.marksOf(SeatMap.seat(r, walls.last()))) drawRect(p.exit, Offset(rx, top - 4f), Size(3f, 5f))
-            if (SeatMap.Mark.EXIT in map.marksOf(SeatMap.seat(r, walls.first()))) drawRect(p.exit, Offset(rx, top + fh - 1f), Size(3f, 5f))
-            val big = s.cabin == 'C' || s.cabin == 'F'
-            val blocks = s.blocks
-            val across = s.across
-            var size = if (big) 4f else 3f
-            var gap = if (big) 2f else 1f
-            var aisle = 4f
-            // Wide rows shrink to fit the fuselage.
-            val colH = across * size + blocks.sumOf { it.length - 1 } * gap + (blocks.size - 1) * aisle
-            val k = min(1f, (fh - 6f) / colH)
-            size *= k; gap *= k; aisle *= k
-            var yy = mid - colH * k / 2f
-            // Nose at the left: the aircraft's right side (the last letters) is at the top.
-            for (block in blocks.reversed()) {
-                for ((i, l) in block.reversed().withIndex()) {
-                    val id = SeatMap.seat(r, l)
-                    if (map.hasSeat(r, l)) {
-                        val own = id in mine
-                        if (own) drawRoundRect(p.glow, Offset(rx - 2f, yy - 2f), Size(size + 4f, size + 4f), CornerRadius(2f))
-                        drawRoundRect(if (own) p.mine.fill else p.cabinInk[s.cabin] ?: p.label, Offset(rx, yy), Size(size, size), CornerRadius(1f))
-                    }
-                    yy += size + if (i < block.lastIndex) gap else 0f
-                }
-                yy += aisle
-            }
+        // What stands in the cabin, muted, so that the seats sit in it as in the drawing.
+        for (f in d.facilities) {
+            if (f.kind.thin || f.kind == SeatMap.Kind.BASSINET) continue
+            val fill = if (f.kind == SeatMap.Kind.STAIRS) p.outline else kindColors(f.kind, p).first
+            for (b in f.boxes) drawRect(fill.copy(alpha = 0.7f), Offset(ax(b.y), ay(b.x + b.w)), Size(b.h * step, b.w * across))
+        }
+        // Exits as ticks beside the fuselage: the right wall's at the top.
+        for (o in d.doors) drawRect(p.exit, Offset(ax(o.y) + (o.h * step - 3f) / 2f, if (o.right) top - 4f else top + fh - 1f), Size(3f, 5f))
+        // Each seat a dot, a little inside its cells.
+        for (s in d.seats) {
+            val own = s.label in mine
+            val sx = ax(s.y) + 0.4f
+            val sw = (s.h * step - 1.2f).coerceAtLeast(1f)
+            val sh = (s.w * across - 0.8f).coerceAtLeast(1f)
+            val sy = ay(s.x + s.w) + 0.4f
+            if (own) drawRoundRect(p.glow, Offset(sx - 2f, sy - 2f), Size(sw + 4f, sh + 4f), CornerRadius(2f))
+            drawRoundRect(if (own) p.mine.fill else p.cabinInk[s.cabin] ?: p.label, Offset(sx, sy), Size(sw, sh), CornerRadius(1f))
         }
     }
 }

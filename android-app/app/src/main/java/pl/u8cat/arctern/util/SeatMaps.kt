@@ -7,8 +7,11 @@ import pl.u8cat.arctern.data.Aircraft
 import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.ReferenceData
 import pl.u8cat.arctern.data.SeatMap
+import pl.u8cat.arctern.legacy.OldJson
+import pl.u8cat.arctern.legacy.OldSeatMap
+import pl.u8cat.arctern.legacy.OldTemplates
+import pl.u8cat.arctern.legacy.Regrid
 import java.util.Locale
-import kotlin.math.ceil
 
 /**
  * Seat maps as JSON (in backups, and as a file to share: [fileText], [readFile]), and the cabins a new one can start
@@ -16,7 +19,8 @@ import kotlin.math.ceil
  */
 object SeatMaps {
     const val FILE_FORMAT = "arctern-seat-map"
-    const val FILE_VERSION = 1
+    /** 2 since 0.1.6, on the grid; files of version 1 (and any without `decks`) are still read, turned onto the grid ([Regrid]). */
+    const val FILE_VERSION = 2
 
     /** Largest seat map file read. */
     const val MAX_FILE_BYTES = 1L shl 20
@@ -75,166 +79,140 @@ object SeatMaps {
         }.ifBlank { a.airlineCode.trim() }
 
     /**
-     * A map as JSON: `airline` and `name` (when named), `typeCode` (when known), `wing` and `upperWing` [first, last] (when drawn), `sections`
-     * [{cabin, rows: [first, last], seats: "ABC DEF", deck: "upper" (on the upper deck only), halfBack: [block, …] (only
-     * with any)}], `places` [{deck: "upper" (only there), before: "front" | row |
-     * "back", lines: [{doors: "left" | "right" | "both" (with any), items: [{kind, across: [from, to]}]}]}], `marks`
-     * [{seat, marks: [key, …]}] (a kind's key for what stands in the seat's place, [SeatMap.taken]).
+     * A map as JSON: `airline` and `name` (when named), `typeCode` (when known), `wingShape` {sweep, trailing} (degrees;
+     * when set), `decks` [{deck: "main" | "upper", width, length (cells), wing: [first, last] (its cells front to back,
+     * when drawn), tail: {from, width} (when set), rows: [{row, cabin, y, size: [w, h], angle (when not 0), facesBack
+     * (true, when so), seats: "A3 B6 C9" (each seat's letter and the cell it starts at across)}], facilities: [{kind,
+     * boxes: [[x, y, w, h], …]}] (with any), doors: [{side: "left" | "right", y, length}] (with any)}], and `marks`
+     * [{seat, marks: [key, …]}] (with any). A row's seats alike in all but where they start across are together.
      */
     fun toJson(m: SeatMap): JSONObject = JSONObject().apply {
         if (m.airline.isNotBlank()) put("airline", m.airline)
         if (m.name.isNotBlank()) put("name", m.name)
         if (m.typeCode.isNotBlank()) put("typeCode", m.typeCode)
-        m.wing?.let { put("wing", JSONArray().put(it.first).put(it.last)) }
-        m.upperWing?.let { put("upperWing", JSONArray().put(it.first).put(it.last)) }
-        put("sections", JSONArray().apply {
-            m.sections.forEach { s ->
-                put(JSONObject().put("cabin", s.cabin.toString()).put("rows", JSONArray().put(s.first).put(s.last)).put("seats", s.letters)
-                    .apply {
-                        if (s.deck == SeatMap.UPPER) put("deck", UPPER)
-                        if (s.halfBack.isNotEmpty()) put("halfBack", JSONArray(s.halfBack.sorted()))
-                    })
-            }
-        })
-        put("places", JSONArray().apply {
-            m.places.forEach { p ->
-                val before: Any = when (p.before) { SeatMap.FRONT -> "front"; SeatMap.BACK -> "back"; else -> p.before }
-                put(JSONObject().apply {
-                    if (p.deck == SeatMap.UPPER) put("deck", UPPER)
-                    put("before", before)
-                    put("lines", JSONArray().apply {
-                        p.lines.forEach { l ->
-                            put(JSONObject().apply {
-                                when {
-                                    l.doorLeft && l.doorRight -> put("doors", "both")
-                                    l.doorLeft -> put("doors", "left")
-                                    l.doorRight -> put("doors", "right")
-                                }
-                                put("items", JSONArray().apply {
-                                    l.items.forEach { put(JSONObject().put("kind", it.kind.key).put("across", JSONArray().put(it.from).put(it.to))) }
-                                })
-                            })
-                        }
-                    })
-                })
-            }
-        })
-        put("marks", JSONArray().apply {
-            // A seat's marks, and the kind standing in its place (the marks kept for when the seat is put back).
-            val keys = (m.marks.keys + m.taken.keys).associateWith { seat ->
-                m.marksOf(seat).sortedBy { it.ordinal }.map { it.key } + listOfNotNull(m.taken[seat]?.key)
-            }
-            keys.entries.sortedWith(compareBy({ SeatMap.parseSeat(it.key)?.first ?: 0 }, { it.key })).forEach { (seat, list) ->
-                put(JSONObject().put("seat", seat).put("marks", JSONArray(list)))
-            }
-        })
+        m.wingShape?.let { put("wingShape", JSONObject().put("sweep", it.sweep.toDouble()).put("trailing", it.trailing.toDouble())) }
+        put(
+            "decks",
+            JSONArray().apply {
+                for (d in m.decks) {
+                    val deck = m.deck(d) ?: continue
+                    put(
+                        JSONObject().apply {
+                            put("deck", if (d == SeatMap.UPPER) UPPER else MAIN)
+                            put("width", deck.width)
+                            put("length", deck.length)
+                            deck.wing?.let { put("wing", JSONArray().put(it.first).put(it.last)) }
+                            deck.nose?.let { put("nose", JSONObject().put("to", it.to).put("width", it.width.toDouble())) }
+                            deck.tail?.let { put("tail", JSONObject().put("from", it.from).put("width", it.width.toDouble())) }
+                            put(
+                                "rows",
+                                JSONArray().apply {
+                                    deck.seats.groupBy { listOf(it.row, it.cabin, it.y, it.w, it.h, it.angle, it.facesBack) }.values.forEach { list ->
+                                        val s = list.first()
+                                        put(
+                                            JSONObject().put("row", s.row).put("cabin", s.cabin.toString()).put("y", s.y).put("size", JSONArray().put(s.w).put(s.h)).apply {
+                                                if (s.angle != 0) put("angle", s.angle)
+                                                if (s.facesBack) put("facesBack", true)
+                                            }.put("seats", list.sortedBy { it.x }.joinToString(" ") { "${it.letter}${it.x}" }),
+                                        )
+                                    }
+                                },
+                            )
+                            if (deck.facilities.isNotEmpty()) put(
+                                "facilities",
+                                JSONArray().apply {
+                                    deck.facilities.forEach { f ->
+                                        put(JSONObject().put("kind", f.kind.key).put("boxes", JSONArray().apply { f.boxes.forEach { b -> put(JSONArray().put(b.x).put(b.y).put(b.w).put(b.h)) } }))
+                                    }
+                                },
+                            )
+                            if (deck.doors.isNotEmpty()) put(
+                                "doors",
+                                JSONArray().apply { deck.doors.forEach { put(JSONObject().put("side", if (it.right) "right" else "left").put("y", it.y).put("length", it.h)) } },
+                            )
+                        },
+                    )
+                }
+            },
+        )
+        val marked = m.seats.filter { it.marks.isNotEmpty() }.sortedWith(compareBy({ it.row }, { it.letter }))
+        if (marked.isNotEmpty()) put("marks", JSONArray().apply { marked.forEach { s -> put(JSONObject().put("seat", s.label).put("marks", JSONArray().apply { s.marks.sortedBy { it.ordinal }.forEach { put(it.key) } })) } })
     }
 
+    private const val MAIN = "main"
     private const val UPPER = "upper"
 
     /**
      * A map from [toJson]'s JSON, with [id]; null when it isn't one this version can use (see [SeatMap.problem]). Kinds,
-     * marks and places it doesn't know are left out. One without `places` but with `features`, as the first 0.1.5 builds
-     * wrote them, has those turned into places ([featurePlaces]).
+     * marks and parts it doesn't know or can't read are left out. One without `decks` (files of version 1, backups of
+     * 0.1.5) is read as it was written ([OldJson]) and put on the grid as it was drawn ([Regrid]).
      */
     fun fromJson(o: JSONObject, id: Long = 0): SeatMap? {
-        fun deck(x: JSONObject) = if (x.optString("deck") == UPPER) SeatMap.UPPER else SeatMap.MAIN
-        fun range(key: String) = o.optJSONArray(key)?.takeIf { it.length() == 2 }?.let { it.optInt(0)..it.optInt(1) }?.takeIf { !it.isEmpty() }
-        val sections = o.optJSONArray("sections") ?: return null
-        val list = (0 until sections.length()).map { i ->
-            val s = sections.optJSONObject(i) ?: return null
-            val rows = s.optJSONArray("rows") ?: return null
-            if (rows.length() != 2) return null
-            val letters = SeatMap.parseLetters(s.optString("seats")) ?: return null
-            val back = s.optJSONArray("halfBack")?.let { a -> (0 until a.length()).map { a.optInt(it, -1) }.filter { it >= 0 }.toSet() }.orEmpty()
-            SeatMap.Section(s.optString("cabin").firstOrNull()?.uppercaseChar() ?: return null, rows.optInt(0), rows.optInt(1), letters, deck(s), back)
-        }
-        val places = o.optJSONArray("places")?.let { a ->
-            (0 until a.length()).mapNotNull { i ->
-                val p = a.optJSONObject(i) ?: return@mapNotNull null
-                val before = before(p.opt("before")) ?: return@mapNotNull null
-                val lines = p.optJSONArray("lines") ?: return@mapNotNull null
-                SeatMap.Place(deck(p), before, (0 until lines.length()).mapNotNull { j ->
-                    val l = lines.optJSONObject(j) ?: return@mapNotNull null
-                    val doors = l.optString("doors")
-                    val items = l.optJSONArray("items")?.let { its ->
-                        (0 until its.length()).mapNotNull { k ->
-                            val item = its.optJSONObject(k) ?: return@mapNotNull null
-                            val kind = SeatMap.Kind.of(item.optString("kind")) ?: return@mapNotNull null
-                            val across = item.optJSONArray("across")?.takeIf { it.length() == 2 } ?: return@mapNotNull null
-                            SeatMap.Item(kind, across.optInt(0), across.optInt(1))
-                        }
-                    }.orEmpty()
-                    SeatMap.Line(items, doorLeft = doors == "left" || doors == "both", doorRight = doors == "right" || doors == "both")
-                })
+        val decks = o.optJSONArray("decks") ?: return OldJson.fromJson(o, id)?.let { runCatching { Regrid.convert(it) }.getOrNull() }?.copy(id = id)
+            ?.takeIf { it.problem() == null }
+        val marks = HashMap<String, Set<SeatMap.Mark>>()
+        o.optJSONArray("marks")?.let { a ->
+            for (i in 0 until a.length()) {
+                val m = a.optJSONObject(i) ?: continue
+                val seat = SeatMap.parseSeat(m.optString("seat"))?.let { (r, l) -> SeatMap.seat(r, l) } ?: continue
+                val keys = m.optJSONArray("marks") ?: continue
+                marks[seat] = (0 until keys.length()).mapNotNull { SeatMap.Mark.of(keys.optString(it)) }.toSet()
             }
-        } ?: featurePlaces(o.optJSONArray("features"), list)
-        val taken = HashMap<String, SeatMap.Kind>()
-        val marks = o.optJSONArray("marks")?.let { a ->
-            (0 until a.length()).mapNotNull { i ->
-                val m = a.optJSONObject(i) ?: return@mapNotNull null
-                val seat = SeatMap.parseSeat(m.optString("seat"))?.let { (r, l) -> SeatMap.seat(r, l) } ?: return@mapNotNull null
-                val keys = m.optJSONArray("marks") ?: return@mapNotNull null
-                (0 until keys.length()).forEach { k -> SeatMap.Kind.of(keys.optString(k))?.takeIf { it.monument }?.let { taken[seat] = it } }
-                seat to (0 until keys.length()).mapNotNull { SeatMap.Mark.of(keys.optString(it)) }.toSet()
-            }.toMap()
-        }.orEmpty()
+        }
+        fun ints(a: JSONArray?, n: Int): List<Int>? = a?.takeIf { it.length() == n }?.let { x -> (0 until n).map { x.optInt(it, Int.MIN_VALUE) } }?.takeIf { Int.MIN_VALUE !in it }
+        var main: SeatMap.Deck? = null
+        var upper: SeatMap.Deck? = null
+        for (i in 0 until decks.length()) {
+            val d = decks.optJSONObject(i) ?: continue
+            val seats = mutableListOf<SeatMap.Seat>()
+            d.optJSONArray("rows")?.let { rows ->
+                for (k in 0 until rows.length()) {
+                    val r = rows.optJSONObject(k) ?: continue
+                    val row = r.optInt("row", -1)
+                    val cabin = r.optString("cabin").firstOrNull()?.uppercaseChar() ?: continue
+                    val size = ints(r.optJSONArray("size"), 2) ?: continue
+                    val y = r.optInt("y", -1)
+                    for (part in r.optString("seats").split(' ').filter { it.length >= 2 }) {
+                        val letter = part[0].uppercaseChar()
+                        val x = part.substring(1).toIntOrNull() ?: continue
+                        seats += SeatMap.Seat(row, letter, cabin, x, y, size[0], size[1], r.optInt("angle", 0), r.optBoolean("facesBack", false), marks[SeatMap.seat(row, letter)].orEmpty())
+                    }
+                }
+            }
+            val facilities = d.optJSONArray("facilities")?.let { a ->
+                (0 until a.length()).mapNotNull { k ->
+                    val f = a.optJSONObject(k) ?: return@mapNotNull null
+                    val kind = SeatMap.Kind.of(f.optString("kind")) ?: return@mapNotNull null
+                    val boxes = f.optJSONArray("boxes") ?: return@mapNotNull null
+                    SeatMap.Facility(kind, (0 until boxes.length()).mapNotNull { b -> ints(boxes.optJSONArray(b), 4)?.let { (x, y, w, h) -> SeatMap.Cells(x, y, w, h) } })
+                }
+            }.orEmpty()
+            val doors = d.optJSONArray("doors")?.let { a ->
+                (0 until a.length()).mapNotNull { k ->
+                    val o2 = a.optJSONObject(k) ?: return@mapNotNull null
+                    val side = o2.optString("side").takeIf { it == "left" || it == "right" } ?: return@mapNotNull null
+                    SeatMap.Door(side == "right", o2.optInt("y", -1), o2.optInt("length", 0))
+                }
+            }.orEmpty()
+            val deck = SeatMap.Deck(
+                d.optInt("width", 0), d.optInt("length", 0), seats, facilities, doors,
+                ints(d.optJSONArray("wing"), 2)?.let { (a, b) -> a..b },
+                d.optJSONObject("tail")?.let { t -> t.optDouble("width").takeIf { !it.isNaN() }?.let { SeatMap.Taper(t.optInt("from", -1), it.toFloat()) } },
+                d.optJSONObject("nose")?.let { n -> n.optDouble("width").takeIf { !it.isNaN() }?.let { SeatMap.Nose(n.optInt("to", -1), it.toFloat()) } },
+            )
+            if (d.optString("deck") == UPPER) { if (upper == null) upper = deck } else if (main == null) main = deck
+        }
         val map = SeatMap(
-            id, list, places, marks.filterValues { it.isNotEmpty() }, range("wing"), range("upperWing"), taken,
+            id, main ?: SeatMap.Deck(), upper,
             airline = o.optString("airline").take(MAX_NAME), name = o.optString("name").take(MAX_NAME),
             typeCode = o.optString("typeCode").take(MAX_TYPE),
-        )
-        if (map.problem() != null) return null
-        return map.normalized()
-    }
-
-    /** A place's `before`: "front", a row or "back"; null when it is none of them. */
-    private fun before(b: Any?): Int? = when (b) {
-        "front" -> SeatMap.FRONT
-        "back" -> SeatMap.BACK
-        is Number -> b.toInt().takeIf { it in 1..SeatMap.MAX_ROW }
-        else -> null
-    }
-
-    /**
-     * The places of a map the first 0.1.5 builds wrote: [features] [{before, kind: "exit" | "galley" | "lavatory"}], all
-     * on the main deck of [sections]. Each place is one line, laid out as those builds drew it: lavatories over the
-     * outer blocks of seats and a galley over the blocks between them, or across when there are none (with two blocks,
-     * a lavatory over the first and a galley over the second; with one, a line for each), and exit doors in both walls.
-     */
-    private fun featurePlaces(features: JSONArray?, sections: List<SeatMap.Section>): List<SeatMap.Place> {
-        if (features == null) return emptyList()
-        val kinds = LinkedHashMap<Int, MutableSet<String>>()
-        for (i in 0 until features.length()) {
-            val f = features.optJSONObject(i) ?: continue
-            kinds.getOrPut(before(f.opt("before")) ?: continue) { mutableSetOf() } += f.optString("kind")
-        }
-        val shape = SeatMap(sections = sections)
-        return kinds.mapNotNull { (before, set) ->
-            val s = shape.sectionFor(SeatMap.MAIN, before) ?: return@mapNotNull null
-            val last = s.blocks.lastIndex
-            val lavatory = "lavatory" in set
-            val galley = "galley" in set
-            // The galley over the blocks between the outer ones, or across.
-            val between = if (last >= 2) span(s, 1, last - 1, SeatMap.Kind.GALLEY) else SeatMap.Item(SeatMap.Kind.GALLEY, 0, s.units.lastIndex)
-            val lines = when {
-                lavatory && galley && last >= 2 -> listOf(line(s, listOf(0, last), SeatMap.Kind.LAVATORY).let { it.copy(items = it.items + between) })
-                lavatory && galley && last == 1 -> listOf(SeatMap.Line(line(s, listOf(0), SeatMap.Kind.LAVATORY).items + line(s, listOf(1), SeatMap.Kind.GALLEY).items))
-                else -> listOfNotNull(
-                    line(s, listOf(0, last), SeatMap.Kind.LAVATORY).takeIf { lavatory },
-                    SeatMap.Line(listOf(between)).takeIf { galley },
-                )
-            }.ifEmpty { if ("exit" in set) listOf(SeatMap.Line()) else return@mapNotNull null }
-            val doors = "exit" in set
-            SeatMap.Place(SeatMap.MAIN, before, lines.mapIndexed { i, l -> if (i == 0 && doors) l.copy(doorLeft = true, doorRight = true) else l })
-        }
-    }
-
-    /** An item of [kind] over [s]'s blocks [first] to [last] (by index), and the aisles between them. */
-    private fun span(s: SeatMap.Section, first: Int, last: Int, kind: SeatMap.Kind): SeatMap.Item {
-        val sizes = s.blocks.map { it.length }
-        fun start(b: Int) = (0 until b).sumOf { sizes[it] + 1 }
-        return SeatMap.Item(kind, start(first), start(last) + sizes[last] - 1)
+            wingShape = o.optJSONObject("wingShape")?.let { w ->
+                val sweep = w.optDouble("sweep")
+                val trailing = w.optDouble("trailing")
+                if (sweep.isNaN() || trailing.isNaN()) null else SeatMap.WingShape(sweep.toFloat(), trailing.toFloat())
+            },
+        ).normalized()
+        return map.takeIf { it.problem() == null }
     }
 
     /**
@@ -344,6 +322,55 @@ object SeatMaps {
     }
 
     /**
+     * How an aircraft type looks from above, as far as a seat map shows it: its wing's edges ([SeatMap.WingShape]); its
+     * main deck's cabin narrowing into the tail over its last [tailLength] metres, to [tailWidth] of its full width at the
+     * cabin's back; and its front in the nose, [noseWidth] of the full width at the cabin's front, the full width
+     * [noseLength] metres behind it; [upper] the same for its upper deck (none without one).
+     */
+    class Shape(
+        val wing: SeatMap.WingShape, val tailLength: Float, val tailWidth: Float, val noseLength: Float, val noseWidth: Float,
+        val upper: Shape? = null,
+    )
+
+    private fun shape(sweep: Float, trailing: Float, tailLength: Float, tailWidth: Float, noseLength: Float, noseWidth: Float) =
+        Shape(SeatMap.WingShape(sweep, trailing), tailLength, tailWidth, noseLength, noseWidth)
+
+    /** The wing of a type without a [Shape]: swept back as most airliners', its trailing edge square to the fuselage. */
+    val USUAL_WING = SeatMap.WingShape(29f, 0f)
+
+    /** By ICAO type code prefix, the first that fits: measured on scale drawings of the types, close relatives alike. */
+    private val SHAPES = listOf(
+        "A318" to shape(28f, 0f, 3.85f, 0.75f, 2.1f, 0.92f), "A319" to shape(28f, 0f, 3.85f, 0.75f, 2.1f, 0.92f),
+        "A32" to shape(28f, 0f, 3.85f, 0.75f, 2.1f, 0.92f), "A19N" to shape(28f, 0f, 3.85f, 0.75f, 2.1f, 0.92f),
+        "A20N" to shape(28f, 0f, 3.85f, 0.75f, 2.1f, 0.92f), "A21N" to shape(28f, 0f, 3.85f, 0.75f, 2.1f, 0.92f),
+        "C919" to shape(28f, 0f, 3.8f, 0.76f, 2.6f, 0.9f),
+        "B73" to shape(28f, 0f, 4.2f, 0.775f, 4.3f, 0.75f), "B37M" to shape(28f, 0f, 4.2f, 0.775f, 4.3f, 0.75f),
+        "B38M" to shape(28f, 0f, 4.2f, 0.775f, 4.3f, 0.75f), "B39M" to shape(28f, 0f, 4.4f, 0.775f, 4.3f, 0.75f),
+        "B3XM" to shape(28f, 0f, 4.4f, 0.775f, 4.3f, 0.75f), "B75" to shape(28f, 0f, 3.75f, 0.78f, 3.2f, 0.84f),
+        "B76" to shape(33f, 0f, 3.55f, 0.755f, 2.5f, 0.75f), "B77" to shape(34f, 0f, 7.4f, 0.65f, 5.75f, 0.65f),
+        "B78" to shape(35f, 5f, 6.5f, 0.68f, 4.8f, 0.76f), "B74" to shape(40f, 5f, 8f, 0.65f, 6f, 0.7f),
+        "MD11" to shape(35f, 5f, 9f, 0.65f, 4.5f, 0.75f), "DC10" to shape(35f, 5f, 9f, 0.65f, 4.5f, 0.75f),
+        "A30" to shape(30f, 5f, 9f, 0.65f, 4.5f, 0.76f), "A31" to shape(30f, 5f, 9f, 0.65f, 4.5f, 0.76f),
+        "A33" to shape(32f, 0f, 10.4f, 0.595f, 5.05f, 0.67f), "A34" to shape(32f, 0f, 10.4f, 0.595f, 5.05f, 0.67f),
+        "A35" to shape(35f, 10f, 6.8f, 0.675f, 5.9f, 0.68f), "A38" to Shape(SeatMap.WingShape(36f, 10f), 6.06f, 0.745f, 7.2f, 0.7f, upper = shape(36f, 10f, 5f, 0.72f, 5.1f, 0.67f)),
+        "E17" to shape(27f, 0f, 2.5f, 0.83f, 2.3f, 0.935f), "E19" to shape(27f, 0f, 2.5f, 0.83f, 2.3f, 0.935f),
+        "E75" to shape(27f, 0f, 2.5f, 0.83f, 2.3f, 0.935f), "E29" to shape(27f, 0f, 2.5f, 0.83f, 2.3f, 0.935f),
+        "BCS" to shape(28f, 0f, 2.4f, 0.83f, 1.8f, 0.9f), "CRJ" to shape(28f, 0f, 0f, 1f, 0f, 1f),
+        "SU95" to shape(27f, 0f, 2.6f, 0.85f, 2f, 0.9f), "AJ27" to shape(27f, 0f, 1.65f, 0.935f, 2f, 0.9f),
+        "MD8" to shape(25f, 0f, 3f, 0.8f, 3f, 0.8f), "MD9" to shape(25f, 0f, 3f, 0.8f, 3f, 0.8f),
+        "DC9" to shape(25f, 0f, 3f, 0.8f, 3f, 0.8f), "B712" to shape(25f, 0f, 1.6f, 0.93f, 2.7f, 0.9f),
+        "AT4" to shape(3f, 0f, 2.2f, 0.85f, 1.5f, 0.9f), "AT7" to shape(3f, 0f, 2.2f, 0.85f, 1.5f, 0.9f),
+        "DH8" to shape(3f, 0f, 2.2f, 0.85f, 1.5f, 0.9f),
+    )
+
+    /** [typeCode]'s [Shape]; null when not known. */
+    fun shapeOf(typeCode: String): Shape? {
+        val code = typeCode.trim().uppercase(Locale.ROOT)
+        if (code.isEmpty()) return null
+        return SHAPES.firstOrNull { code.startsWith(it.first) }?.second
+    }
+
+    /**
      * The usual economy row of [typeCode]'s [deck], which its fuselage is at least as wide as when drawn: an A380's
      * upper deck 2-4-2, a 747's 3-3, none for other upper decks or no type.
      */
@@ -356,6 +383,32 @@ object SeatMaps {
             code.startsWith("B74") -> "ABC DEF"
             else -> null
         }
+    }
+
+    /**
+     * Cabins' widths in metres by ICAO type code prefix, the first that fits: the main deck's, and the upper deck's for a
+     * type with one (from the makers' figures).
+     */
+    private val WIDTHS = listOf(
+        "A38" to (6.54f to 5.80f), "B74" to (6.10f to 3.60f), "B77" to (5.87f to null), "A35" to (5.61f to null),
+        "B78" to (5.49f to null), "A33" to (5.28f to null), "A34" to (5.28f to null), "A30" to (5.28f to null),
+        "A310" to (5.28f to null), "B76" to (4.72f to null), "C919" to (3.90f to null), "A318" to (3.70f to null),
+        "A319" to (3.70f to null), "A31N" to (3.70f to null), "A32" to (3.70f to null), "A20N" to (3.70f to null),
+        "A21N" to (3.70f to null), "B73" to (3.53f to null), "B3" to (3.53f to null), "B75" to (3.53f to null),
+        "BCS" to (3.28f to null), "SU95" to (3.24f to null), "MD8" to (3.14f to null), "MD9" to (3.14f to null),
+        "B712" to (3.14f to null), "AJ27" to (3.14f to null), "E17" to (2.74f to null), "E19" to (2.74f to null),
+        "E29" to (2.74f to null), "E75" to (2.74f to null), "CRJ" to (2.57f to null), "AT4" to (2.57f to null),
+        "AT7" to (2.57f to null), "DH8" to (2.51f to null), "T20" to (3.57f to null), "T21" to (3.57f to null),
+        "F70" to (3.10f to null), "F100" to (3.10f to null), "E13" to (2.10f to null), "E14" to (2.10f to null),
+    )
+
+    /** [typeCode]'s [deck]'s cabin width in cells (cm); null when not known. */
+    fun cabinWidth(typeCode: String, deck: Int): Int? {
+        val code = typeCode.trim().uppercase(Locale.ROOT)
+        if (code.isEmpty()) return null
+        val (main, upper) = WIDTHS.firstOrNull { code.startsWith(it.first) }?.second ?: return null
+        val m = if (deck == SeatMap.MAIN) main else upper ?: return null
+        return kotlin.math.round(m * 100f).toInt()
     }
 
     /** A cabin a new map can start from: what it is ([title], [split]), how it is laid out ([note]), and the [map]. */
@@ -373,79 +426,12 @@ object SeatMaps {
         val upper = if (a.typeCode.trim().uppercase(Locale.ROOT).startsWith("A38")) setOf('C') else emptySet()
         val out = mutableListOf<Template>()
         val counts = Aircraft.seatCounts(a.seats).filterValues { it > 0 }
-        if (counts.isNotEmpty()) build(counts, usual, upper)?.let { out += it }
-        val economy = counts.values.sum().takeIf { it > 0 } ?: (usual.rows * SeatMap.Section('Y', 1, 1, usual.economy).across)
-        build(mapOf('Y' to economy), usual, upper)?.let { t -> if (out.none { it.split == t.split }) out += t }
+        if (counts.isNotEmpty()) OldTemplates.build(counts, usual, upper)?.let { out += it }
+        val economy = counts.values.sum().takeIf { it > 0 } ?: (usual.rows * usual.economy.count { it != ' ' })
+        OldTemplates.build(mapOf('Y' to economy), usual, upper)?.let { t -> if (out.none { it.split == t.split }) out += t }
         return out
     }
 
     /** An empty start: [rows] rows of economy with [a]'s type's usual seats across, nothing else. */
-    fun empty(a: Aircraft, rows: Int = 10): SeatMap = SeatMap(sections = listOf(SeatMap.Section('Y', 1, rows, usual(a.typeCode).economy)))
-
-    /** A line with [kind] over each of [blocks] (by index, [s]'s blocks), and doors in both walls if [doors]. */
-    private fun line(s: SeatMap.Section, blocks: List<Int>, kind: SeatMap.Kind, doors: Boolean = false): SeatMap.Line {
-        val sizes = s.blocks.map { it.length }
-        val items = blocks.distinct().filter { it in sizes.indices }.map { b ->
-            val from = (0 until b).sumOf { sizes[it] + 1 }
-            SeatMap.Item(kind, from, from + sizes[b] - 1)
-        }
-        return SeatMap.Line(items, doors, doors)
-    }
-
-    private fun build(counts: Map<Char, Int>, usual: Usual, upperCabins: Set<Char>): Template? {
-        val sections = mutableListOf<SeatMap.Section>()
-        val marks = HashMap<String, Set<SeatMap.Mark>>()
-        val parts = mutableMapOf<Int, MutableList<String>>()
-        val decks = if (counts.keys.any { it in upperCabins } && counts.keys.any { it !in upperCabins }) listOf(SeatMap.MAIN, SeatMap.UPPER) else listOf(SeatMap.MAIN)
-        var row = 1
-        for (deck in decks) for (cabin in Aircraft.CABINS) {
-            val count = counts[cabin] ?: continue
-            if (decks.size > 1 && (cabin in upperCabins) != (deck == SeatMap.UPPER)) continue
-            val letters = usual.letters(cabin)
-            val across = letters.count { it != ' ' }
-            val rows = ceil(count.toDouble() / across).toInt()
-            if (row + rows > SeatMap.MAX_ROW) return null
-            parts.getOrPut(deck) { mutableListOf() } += "$rows row${if (rows == 1) "" else "s"} of ${SeatMap.Section(cabin, 1, 1, letters).layout}"
-            var left = rows
-            var lastRow = row
-            while (left > 0) {
-                if (row == 13) row++
-                val end = minOf(row + left - 1, if (row < 13) 12 else SeatMap.MAX_ROW)
-                sections += SeatMap.Section(cabin, row, end, letters, deck)
-                left -= end - row + 1
-                lastRow = end
-                row = end + 1
-            }
-            // A part row at the back of the cabin: its last seats aren't there.
-            val spare = rows * across - count
-            letters.filter { it != ' ' }.takeLast(spare).forEach { marks[SeatMap.seat(lastRow, it)] = setOf(SeatMap.Mark.MISSING) }
-        }
-        if (sections.isEmpty()) return null
-        val places = mutableListOf<SeatMap.Place>()
-        val wings = HashMap<Int, IntRange>()
-        for (deck in decks) {
-            val on = sections.filter { it.deck == deck }
-            val front = on.first()
-            val back = on.last()
-            val lastBlock = front.blocks.lastIndex
-            places += SeatMap.Place(deck, SeatMap.FRONT, listOf(line(front, listOf(0), SeatMap.Kind.LAVATORY, doors = true).let { l ->
-                l.copy(items = l.items + line(front, listOf(lastBlock).filter { it > 0 }, SeatMap.Kind.GALLEY).items)
-            }))
-            val galley = SeatMap.Line(listOf(SeatMap.Item(SeatMap.Kind.GALLEY, 0, back.units.lastIndex)), doorLeft = true, doorRight = true)
-            places += SeatMap.Place(deck, SeatMap.BACK, listOf(line(back, listOf(0, back.blocks.lastIndex), SeatMap.Kind.LAVATORY), galley))
-            val all = on.flatMap { it.first..it.last }
-            wings[deck] = all[all.size / 3]..all[(all.size * 3 / 5).coerceAtMost(all.lastIndex)]
-        }
-        val map = SeatMap(sections = sections, places = places, marks = marks, wing = wings[SeatMap.MAIN], upperWing = wings[SeatMap.UPPER]).normalized()
-        val names = counts.keys.map { SeatMap.CABIN_NAMES.getValue(it).lowercase(Locale.ROOT) }
-        val title = when (names.size) {
-            1 -> if (counts.keys.single() == 'Y') "All economy" else "All " + names.single()
-            else -> (names.dropLast(1).joinToString(", ") + " and " + names.last()).replaceFirstChar { it.uppercase() }
-        }
-        val laid = if (decks.size == 1) parts.getValue(SeatMap.MAIN).joinToString(", then ")
-        else decks.joinToString("; ") { SeatMap.DECK_NAMES.getValue(it).lowercase(Locale.ROOT) + ": " + parts.getValue(it).joinToString(", then ") }
-            .replaceFirstChar { it.uppercase() }
-        val note = laid + (if (row > 14) "; no row 13" else "")
-        return Template(title, map.seatsText, note, map)
-    }
+    fun empty(a: Aircraft, rows: Int = 10): SeatMap = Regrid.convert(OldSeatMap(sections = listOf(OldSeatMap.Section('Y', 1, rows, usual(a.typeCode).economy))))
 }

@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.ForeignKey
+import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.PrimaryKey
 import androidx.room.Query
@@ -14,59 +15,153 @@ import kotlinx.coroutines.flow.Flow
 import java.util.Locale
 
 /**
- * A seat map (DB v5), as the user drew it: [sections] of rows, front to back on their deck, each one cabin
- * with the same seats across ([Section.letters]: the blocks between aisles, "ABC DEF"); what stands at the front of a
- * deck, before a row or at its back ([places]: lines across the cabin of lavatories, galleys and more, with exit doors);
- * seats marked ([marks], by seat, "12F", exit doors beside seats among them); seat places something else stands in
- * ([taken]: stairs where rows' middle seats would be); the rows the wing spans on each deck ([wing], [upperWing]); what
- * it is called ([airline] and [name]: "Emirates Airline" "A388A", together its [label]); and the aircraft type it is of
- * ([typeCode]). Row numbers are the map's own across both decks and may skip one (no row 13): a section ends before the
- * gap. A map stands on its own: any number of the user's aircraft use it ([Aircraft.seatMapId]), none too.
+ * A seat map (DB v6), as the user drew it on a grid of cells ([CELL], 1 cm of the real cabin across and front to back
+ * alike): each deck ([main], [upper]) a rectangle of cells between the fuselage's walls ([Deck.width] ×
+ * [Deck.length], its front at the top), with its seats, each on its own ([Seat]: its row number and letter, cabin and
+ * cells), its lavatories, galleys and more ([Deck.facilities], each over boxes of cells; partitions and curtains along
+ * the cells' edges), its exit doors in the walls, the cells the wing's root spans and where its cabin narrows into the
+ * tail; the wing's look ([wingShape]); what it is called ([airline] and [name]: "Emirates Airline" "A388A", together its
+ * [label]); and the aircraft type it is of ([typeCode]). Row numbers are the map's own across both decks; each seat
+ * ("12F") is on one deck. A map stands on its own: any number of the user's aircraft use it ([Aircraft.seatMapId]),
+ * none too.
  */
 data class SeatMap(
     val id: Long = 0,
-    val sections: List<Section> = emptyList(),
-    val places: List<Place> = emptyList(),
-    val marks: Map<String, Set<Mark>> = emptyMap(),
-    val wing: IntRange? = null,
-    val upperWing: IntRange? = null,
-    /** Seat places (by seat, "41D") a monument stands in instead of a seat: no seat there, the kind drawn. */
-    val taken: Map<String, Kind> = emptyMap(),
-    /** The airline whose cabin it is, as the user named it. */
+    val main: Deck = Deck(),
+    val upper: Deck? = null,
+    /** The airline it is a cabin of, as the user calls it; empty when not said. */
     val airline: String = "",
-    /** The user's name for it among the airline's maps, "A388A". */
+    /** The map's name among the airline's: the type and a letter ("A388A"), or the airline's own name for the cabin. */
     val name: String = "",
-    /** The aircraft type it is of, an ICAO type code ("A388"); empty when not known (maps from before types). */
+    /** The ICAO code of the aircraft type it is of ("A388"); empty when not known. */
     val typeCode: String = "",
+    /** How the wing's edges sweep; null for its type's ([pl.u8cat.arctern.util.SeatMaps.shapeOf]). */
+    val wingShape: WingShape? = null,
 ) {
-    /** "Emirates Airline A388A": its airline and name; empty when it has neither (maps from before names). */
+    /** "Emirates Airline A388A": its airline and name; empty when it has neither. */
     val label: String get() = listOf(airline.trim(), name.trim()).filter { it.isNotEmpty() }.joinToString(" ")
 
     /**
-     * Rows [first] to [last] of one [cabin] (F, C, W or Y) on [deck], with [letters] across, blocks split by spaces;
-     * the blocks in [halfBack] (by index) sit half a row back, as the middle pair of staggered first class suites.
+     * One deck: [width] × [length] cells between its walls, front to back, with its [seats], [facilities] and exit
+     * [doors]; the cells its wing's root spans ([wing], front to back) and where its cabin starts narrowing into the
+     * tail ([tail]; null for its type's), and how its front is in the nose ([nose]; null for its type's).
      */
-    data class Section(
-        val cabin: Char,
-        val first: Int,
-        val last: Int,
-        val letters: String,
-        val deck: Int = MAIN,
-        val halfBack: Set<Int> = emptySet(),
+    data class Deck(
+        val width: Int = 370,
+        val length: Int = 1000,
+        val seats: List<Seat> = emptyList(),
+        val facilities: List<Facility> = emptyList(),
+        val doors: List<Door> = emptyList(),
+        val wing: IntRange? = null,
+        val tail: Taper? = null,
+        val nose: Nose? = null,
     ) {
-        val blocks: List<String> get() = letters.split(' ').filter { it.isNotEmpty() }
-        val across: Int get() = letters.count { it != ' ' }
-        val rowCount: Int get() = last - first + 1
+        /** Row numbers on the deck, in order. */
+        val rows: List<Int> get() = seats.map { it.row }.distinct().sorted()
 
-        /** Seats per block, "3-3". */
-        val layout: String get() = blocks.joinToString("-") { it.length.toString() }
+        /** The seat over cell [x], [y], if any. */
+        fun seatAt(x: Int, y: Int): Seat? = seats.firstOrNull { it.cells.contains(x, y) }
 
-        /** What a line across these rows is made of, left to right: each seat's letter, and null for each aisle. */
-        val units: List<Char?> get() = blocks.flatMapIndexed { i, b -> (if (i > 0) listOf(null) else emptyList()) + b.toList() }
-        operator fun contains(row: Int) = row in first..last
+        /** The facility (by index) with a box over cell [x], [y], if any; a line's cells are those it runs along, above or left of it. */
+        fun facilityAt(x: Int, y: Int): Int? = facilities.indexOfLast { f -> f.boxes.any { it.covers(x, y) } }.takeIf { it >= 0 }
+
+        /** Whether a seat or a facility's box (but lines) is over any of [c]'s cells, those of [seats] and facility [facility] aside. */
+        fun taken(c: Cells, seats: Set<String> = emptySet(), facility: Int? = null): Boolean =
+            this.seats.any { it.label !in seats && it.cells.overlaps(c) } ||
+                facilities.withIndex().any { (i, f) -> i != facility && f.boxes.any { it.overlaps(c) } }
+
+        /** Whether [c] is within the deck's cells. */
+        fun inside(c: Cells): Boolean = c.x >= 0 && c.y >= 0 && c.right <= width && c.bottom <= length
     }
 
-    /** What can stand across a line of a [Place]; all but the bassinet are [monument]s, fixed to the floor. */
+    /**
+     * A seat: [row] and [letter] ("12F", [label]), of [cabin] (F, C, W or Y), over [w] × [h] cells from [x], [y] (its
+     * room around it included); turned [angle] degrees clockwise (−60 to 60), and round when it [facesBack]; with its [marks].
+     */
+    data class Seat(
+        val row: Int,
+        val letter: Char,
+        val cabin: Char,
+        val x: Int,
+        val y: Int,
+        val w: Int,
+        val h: Int,
+        val angle: Int = 0,
+        val facesBack: Boolean = false,
+        val marks: Set<Mark> = emptySet(),
+    ) {
+        val label: String get() = seat(row, letter)
+        val cells: Cells get() = Cells(x, y, w, h)
+        val right: Int get() = x + w
+        val bottom: Int get() = y + h
+
+        /** Not sold: not counted among the aircraft's seats. */
+        val blocked: Boolean get() = Mark.BLOCKED in marks
+    }
+
+    /**
+     * [w] × [h] cells from [x], [y]; a [line] along the cells' edges when one of them is 0: across from [x] to [right] at
+     * [y], or down from [y] to [bottom] at [x].
+     */
+    data class Cells(val x: Int, val y: Int, val w: Int, val h: Int) {
+        val right: Int get() = x + w
+        val bottom: Int get() = y + h
+        val line: Boolean get() = w == 0 || h == 0
+
+        /** Whether the two share a cell (lines share none). */
+        fun overlaps(o: Cells): Boolean = !line && !o.line && x < o.right && o.x < right && y < o.bottom && o.y < bottom
+
+        /** Whether cell [cx], [cy] is one of these. */
+        fun contains(cx: Int, cy: Int): Boolean = cx >= x && cx < right && cy >= y && cy < bottom
+
+        /** Whether cell [cx], [cy] is one of these, or one a line runs along (the cells above or left of it). */
+        fun covers(cx: Int, cy: Int): Boolean = when {
+            h == 0 -> cx >= x && cx < right && (cy == y - 1 || cy == y)
+            w == 0 -> cy >= y && cy < bottom && (cx == x - 1 || cx == x)
+            else -> contains(cx, cy)
+        }
+
+        /** Whether the two meet along an edge (side by side or one behind the other), or a line touches or crosses the other. */
+        fun joins(o: Cells): Boolean {
+            val across = x < o.right && o.x < right
+            val down = y < o.bottom && o.y < bottom
+            return when {
+                line || o.line -> x <= o.right && o.x <= right && y <= o.bottom && o.y <= bottom
+                else -> (across && (bottom == o.y || o.bottom == y)) || (down && (right == o.x || o.right == x))
+            }
+        }
+    }
+
+    /**
+     * What stands in the cabin as the user put it there: a [kind] over its [boxes] of cells, joined up, one item however
+     * many: two lavatories side by side are two facilities. A [Kind.thin] one is lines along the cells' edges.
+     */
+    data class Facility(val kind: Kind, val boxes: List<Cells>)
+
+    /** An exit door in the [right] wall (else the left), over cells [y] to `y + h`. */
+    data class Door(val right: Boolean, val y: Int, val h: Int)
+
+    /**
+     * How far back the wing's leading and trailing edges sweep, in degrees: 0 square to the fuselage, less than 0
+     * forward. Most airliners' wings sweep back about 25–35 degrees at the front, their trailing edge square at the root.
+     */
+    data class WingShape(val sweep: Float, val trailing: Float) {
+        fun normalized() = WingShape(sweep.coerceIn(-10f, 60f), trailing.coerceIn(-30f, 45f))
+    }
+
+    /** A deck's cabin narrowing into the tail: from cell [from] (front to back) on, to [width] of its width at its back (0.3 to 1). */
+    data class Taper(val from: Int, val width: Float)
+
+    /**
+     * A deck's front in the nose: its cabin [width] of its full width at its front (0.3 to 1; 1 straight walls), the
+     * walls reaching the full width at cell [to] (front to back).
+     */
+    data class Nose(val to: Int, val width: Float)
+
+    /**
+     * What a [Facility] is; all but the bassinet, the jump seat and the [thin] ones are [monument]s, fixed to the floor;
+     * [OTHER] is a plain box, nothing said.
+     */
     enum class Kind(val key: String, val label: String, val noun: String) {
         LAVATORY("lavatory", "Lavatory", "a lavatory"),
         ACCESSIBLE("accessibleLavatory", "Accessible lavatory", "a lavatory"),
@@ -74,38 +169,28 @@ data class SeatMap(
         GALLEY("galley", "Galley", "a galley"),
         CLOSET("closet", "Closet", "a closet"),
         BAR("bar", "Bar", "a bar"),
+        SNACK_BAR("snackBar", "Snack bar", "a snack bar"),
         STAIRS("stairs", "Stairs", "the stairs"),
+        OTHER("other", "Other", "a wall"),
+        PARTITION("partition", "Partition", "a partition"),
+        CURTAIN("curtain", "Curtain", "a curtain"),
+        JUMP_SEAT("jumpSeat", "Jump seat", "a jump seat"),
         TABLE("table", "Table", "a table"),
         BASSINET("bassinet", "Bassinet", "a bassinet");
 
-        val monument: Boolean get() = this != BASSINET
+        val monument: Boolean get() = this != BASSINET && this != JUMP_SEAT && !thin
 
-        /** Whether it stands in a line of a place; a [TABLE] stands only in a seat's place, beside its seat. */
-        val inLines: Boolean get() = this != TABLE
+        /** A thin wall or a curtain: lines along the cells' edges, taking no room. */
+        val thin: Boolean get() = this == PARTITION || this == CURTAIN
 
         companion object {
             fun of(key: String) = entries.firstOrNull { it.key == key }
         }
     }
 
-    /** A [kind] across units [from] to [to] of a line ([Section.units] of the rows it stands before). */
-    data class Item(val kind: Kind, val from: Int, val to: Int) {
-        fun covers(unit: Int) = unit in from..to
-    }
-
-    /** One line across the cabin: what stands in it ([items], apart and left to right) and exit doors in either wall. */
-    data class Line(val items: List<Item> = emptyList(), val doorLeft: Boolean = false, val doorRight: Boolean = false) {
-        val doors: Boolean get() = doorLeft || doorRight
-        fun at(unit: Int): Item? = items.firstOrNull { it.covers(unit) }
-    }
-
-    /** What stands [before] a row of [deck] ([FRONT], a row number, or [BACK]): its [lines], front to back. */
-    data class Place(val deck: Int, val before: Int, val lines: List<Line>)
-
-    /** What a seat is marked; [EXIT], an exit door in the wall beside it, only on a seat at either wall ([atWall]). */
+    /** What a seat is marked. */
     enum class Mark(val key: String, val label: String) {
-        MISSING("missing", "No seat here"), NO_WINDOW("noWindow", "No window"), NO_RECLINE("noRecline", "Doesn't recline"),
-        BLOCKED("blocked", "Blocked"), EXIT("exit", "Exit beside it");
+        NO_WINDOW("noWindow", "No window"), NO_RECLINE("noRecline", "Doesn't recline"), BLOCKED("blocked", "Blocked");
 
         companion object {
             fun of(key: String) = entries.firstOrNull { it.key == key }
@@ -114,56 +199,31 @@ data class SeatMap(
 
     enum class Position(val label: String) { WINDOW("Window"), AISLE("Aisle"), MIDDLE("Middle"), WINDOW_AISLE("Window and aisle") }
 
-    /** Every row number, deck by deck, front to back. */
-    val rows: List<Int> get() = sections.flatMap { it.first..it.last }
+    /** Its decks: the main deck, and the upper deck when it has one. */
+    val decks: List<Int> get() = if (upper != null) listOf(MAIN, UPPER) else listOf(MAIN)
 
-    /** The decks with rows: [MAIN], and [UPPER] on a double-decker. */
-    val decks: List<Int> get() = sections.map { it.deck }.distinct().sorted()
+    fun deck(d: Int): Deck? = if (d == MAIN) main else upper
 
-    fun sectionsOf(deck: Int): List<Section> = sections.filter { it.deck == deck }.sortedBy { it.first } // front to back, as drawn
-    fun rowsOf(deck: Int): List<Int> = sectionsOf(deck).flatMap { it.first..it.last }
-    fun wingOf(deck: Int): IntRange? = if (deck == MAIN) wing else upperWing
+    /** With deck [d] as [deck] (no upper deck for null). */
+    fun withDeck(d: Int, deck: Deck?): SeatMap = if (d == MAIN) copy(main = deck ?: Deck()) else copy(upper = deck)
 
-    fun section(row: Int): Section? = sections.firstOrNull { row in it }
+    /** Every seat, deck by deck. */
+    val seats: List<Seat> get() = main.seats + upper?.seats.orEmpty()
 
-    fun marksOf(seat: String): Set<Mark> = marks[seat].orEmpty()
+    /** Every facility, deck by deck. */
+    val facilities: List<Facility> get() = main.facilities + upper?.facilities.orEmpty()
 
-    fun place(deck: Int, before: Int): Place? = places.firstOrNull { it.deck == deck && it.before == before }
+    /** Seat [row][letter] and its deck; null when the map hasn't it. */
+    fun find(row: Int, letter: Char): Pair<Int, Seat>? =
+        decks.firstNotNullOfOrNull { d -> deck(d)?.seats?.firstOrNull { it.row == row && it.letter == letter }?.let { d to it } }
 
-    /** The place just before [row]: the front of its deck for the deck's first row. */
-    fun placeAhead(row: Int): Place? {
-        val s = section(row) ?: return null
-        return place(s.deck, if (row == sectionsOf(s.deck).first().first) FRONT else row)
-    }
+    fun hasSeat(row: Int, letter: Char): Boolean = find(row, letter) != null
 
-    /** The section a place [before] a row of [deck] stands across: the row's, or the deck's first or last. */
-    fun sectionFor(deck: Int, before: Int): Section? = when (before) {
-        FRONT -> sectionsOf(deck).firstOrNull()
-        BACK -> sectionsOf(deck).lastOrNull()
-        else -> section(before)
-    }
-
-    /** The units a line of the place [before] a row of [deck] is made of ([Section.units]). */
-    fun unitsFor(deck: Int, before: Int): List<Char?> = sectionFor(deck, before)?.units.orEmpty()
-
-    /** Whether the map has [row][letter] and it isn't marked as missing. */
-    fun hasSeat(row: Int, letter: Char): Boolean =
-        letter != ' ' && section(row)?.letters?.contains(letter) == true && Mark.MISSING !in marksOf(seat(row, letter)) &&
-            seat(row, letter) !in taken
-
-    /** Seats per cabin, those marked missing, blocked (not sold) or taken left out. */
+    /** Seats per cabin, blocked ones (not sold) left out, in [Aircraft.CABINS] order. */
     val counts: Map<Char, Int>
         get() {
-            val out = LinkedHashMap<Char, Int>()
-            for (s in sections) {
-                var n = s.rowCount * s.across
-                for (r in s.first..s.last) for (l in s.letters) {
-                    val m = marksOf(seat(r, l))
-                    if (l != ' ' && (Mark.MISSING in m || Mark.BLOCKED in m || seat(r, l) in taken)) n--
-                }
-                out[s.cabin] = (out[s.cabin] ?: 0) + n
-            }
-            return Aircraft.CABINS.filter { (out[it] ?: 0) > 0 }.associateWith { out.getValue(it) }
+            val n = seats.filter { !it.blocked }.groupingBy { it.cabin }.eachCount()
+            return Aircraft.CABINS.filter { (n[it] ?: 0) > 0 }.associateWith { n.getValue(it) }
         }
 
     val total: Int get() = counts.values.sum()
@@ -171,60 +231,31 @@ data class SeatMap(
     /** The seats as an aircraft keeps them ([Aircraft.seats]): "C12 Y150". */
     val seatsText: String get() = counts.entries.joinToString(" ") { "${it.key}${it.value}" }
 
-    /** Whether exit doors are in the place just before [row] (not the first of its deck: that is the front). */
-    fun exitBefore(row: Int): Boolean {
-        val s = section(row) ?: return false
-        return row != sectionsOf(s.deck).first().first && place(s.deck, row)?.lines?.any { it.doors } == true
-    }
+    /** Whether the map has exit doors. */
+    val hasExits: Boolean get() = decks.any { deck(it)?.doors?.isNotEmpty() == true }
 
-    /** Whether [letter] is the first or the last of [row]'s letters: its seat's place is by the left or the right wall. */
-    fun atWall(row: Int, letter: Char): Boolean {
-        val letters = section(row)?.letters?.filter { it != ' ' } ?: return false
-        return letters.isNotEmpty() && (letter == letters.first() || letter == letters.last())
-    }
+    /** [row]'s seats on deck [d], left to right. */
+    private fun rowOf(d: Deck, row: Int): List<Seat> = d.seats.filter { it.row == row }.sortedBy { it.x }
 
-    /** Whether an exit door is in a wall beside [row] ([Mark.EXIT] on a seat at either wall): an exit row. */
-    fun exitBeside(row: Int): Boolean {
-        val letters = section(row)?.letters?.filter { it != ' ' } ?: return false
-        return letters.isNotEmpty() && listOf(letters.first(), letters.last()).any { Mark.EXIT in marksOf(seat(row, it)) }
-    }
-
-    /** Whether the map has exit doors: in a line of a place, or beside a seat. */
-    val hasExits: Boolean get() = places.any { p -> p.lines.any { it.doors } } || marks.values.any { Mark.EXIT in it }
-
-    /**
-     * What [row][letter] faces: the nearest monument in front of it in the place ahead, past bassinets; none when the
-     * floor in front of it is open in a line between; else what stands in its seat's place in the row ahead ([taken]),
-     * in the same run of rows.
-     */
-    fun facing(row: Int, letter: Char): Kind? {
-        val s = section(row) ?: return null
-        val unit = s.units.indexOf(letter).takeIf { it >= 0 } ?: return null
-        for (line in placeAhead(row)?.lines.orEmpty().asReversed()) {
-            val item = line.at(unit) ?: return null
-            if (item.kind.monument) return item.kind
-        }
-        // A table in the place ahead is a seat's side table, not something to sit behind.
-        return if (row > s.first) taken[seat(row - 1, letter)]?.takeIf { it != Kind.TABLE } else null
-    }
-
-    /** Whether a bassinet hangs in front of [row][letter], in the place ahead. */
-    fun bassinet(row: Int, letter: Char): Boolean {
-        val unit = section(row)?.units?.indexOf(letter)?.takeIf { it >= 0 } ?: return false
-        return placeAhead(row)?.lines?.any { it.at(unit)?.kind == Kind.BASSINET } == true
+    /** Whether the floor between [a] and [b] (left to right) is an aisle: at least 30 cm, nothing standing in it. */
+    private fun aisleBetween(d: Deck, a: Seat, b: Seat): Boolean {
+        if (b.x - a.right < 30) return false
+        val top = minOf(a.y, b.y)
+        val gap = Cells(a.right, top, b.x - a.right, maxOf(a.bottom, b.bottom) - top)
+        return d.facilities.none { f -> !f.kind.thin && f.boxes.any { it.overlaps(gap) } }
     }
 
     /**
-     * Window, aisle or middle, by where [letter] sits in its row, among its block's seats there are (in a staggered or
-     * part row, a seat whose neighbor is missing is by the window or the aisle); null when the row hasn't it.
+     * Window, aisle or middle, by where [letter] sits among [row]'s seats there are: at either end of the row by a
+     * window, beside an aisle (30 cm or more of open floor) or between two seats; null when the map hasn't the seat.
      */
     fun position(row: Int, letter: Char): Position? {
-        val blocks = section(row)?.blocks ?: return null
-        val b = blocks.indexOfFirst { letter in it }.takeIf { it >= 0 } ?: return null
-        val block = blocks[b].filter { it == letter || hasSeat(row, it) }
-        val i = block.indexOf(letter)
-        val window = (b == 0 && i == 0) || (b == blocks.lastIndex && i == block.lastIndex)
-        val aisle = (i == 0 && b > 0) || (i == block.lastIndex && b < blocks.lastIndex)
+        val (d, seat) = find(row, letter) ?: return null
+        val deck = deck(d) ?: return null
+        val list = rowOf(deck, row)
+        val i = list.indexOfFirst { it.letter == letter }
+        val window = i == 0 || i == list.lastIndex
+        val aisle = (i > 0 && aisleBetween(deck, list[i - 1], seat)) || (i < list.lastIndex && aisleBetween(deck, seat, list[i + 1]))
         return when {
             window && aisle -> Position.WINDOW_AISLE
             window -> Position.WINDOW
@@ -233,14 +264,67 @@ data class SeatMap(
         }
     }
 
-    /** Whether the wing is out of [row]'s windows. */
-    fun besideWing(row: Int): Boolean = section(row)?.let { wingOf(it.deck)?.contains(row) } == true
+    /** Whether an exit door is in a wall beside [row]'s seats on its deck: an exit row. */
+    fun exitBeside(row: Int): Boolean {
+        val d = decks.firstOrNull { deck(it)?.seats?.any { s -> s.row == row } == true }?.let { deck(it) } ?: return false
+        val list = rowOf(d, row)
+        val top = list.minOf { it.y }
+        val bottom = list.maxOf { it.bottom }
+        return d.doors.any { it.y < bottom && it.y + it.h > top }
+    }
+
+    /**
+     * What is in front of seat [s] on [d], across its cells: the floor up to the nearest seat or box there (and the
+     * lines and doors it passes): what it faces, a bassinet hanging there, an exit door in its walls, and how deep the
+     * open floor is.
+     */
+    private class Ahead(val facing: Kind?, val bassinet: Boolean, val exit: Boolean, val open: Int, val seatAhead: Boolean)
+
+    private fun ahead(d: Deck, s: Seat): Ahead {
+        fun across(c: Cells) = c.x < s.right && c.right > s.x
+        // The nearest seat or box ahead across the seat's cells (bassinets and lines aside).
+        var stop = 0
+        var what: Kind? = null
+        var seatAhead = false
+        for (o in d.seats) if (o !== s && across(o.cells) && o.bottom <= s.y && o.bottom > stop) {
+            stop = o.bottom
+            seatAhead = true
+        }
+        for (f in d.facilities) if (f.kind != Kind.BASSINET && !f.kind.thin) for (b in f.boxes) {
+            if (!across(b) || b.bottom > s.y) continue
+            if (b.bottom > stop || (b.bottom == stop && seatAhead)) {
+                stop = b.bottom
+                // A side table or a jump seat ahead is nothing to sit behind.
+                what = f.kind.takeIf { it != Kind.TABLE && it != Kind.JUMP_SEAT }
+                seatAhead = false
+            }
+        }
+        val bassinet = d.facilities.any { f -> f.kind == Kind.BASSINET && f.boxes.any { across(it) && it.y >= stop && it.bottom <= s.y } }
+        // A partition or curtain across the floor ahead, the nearest.
+        val line = d.facilities.filter { it.kind.thin }.flatMap { f -> f.boxes.filter { it.h == 0 && across(it) && it.y in stop..s.y }.map { f.kind to it.y } }
+            .maxByOrNull { it.second }
+        val open = s.y - stop
+        val exit = stop > 0 && d.doors.any { it.y < s.y && it.y + it.h > stop }
+        return Ahead(line?.first ?: what?.takeIf { open <= 40 }, bassinet, exit, open, seatAhead)
+    }
+
+    /** Whether the wing is out of seat [row][letter]'s window. */
+    fun besideWing(row: Int, letter: Char): Boolean {
+        val (d, s) = find(row, letter) ?: return false
+        val wing = deck(d)?.wing ?: return false
+        return s.y <= wing.last && s.bottom > wing.first
+    }
 
     /** What is in front of [row][letter]: "behind a lavatory", or "extra legroom, behind an exit"; and a bassinet. */
-    fun aheadText(row: Int, letter: Char): List<String> = listOfNotNull(
-        facing(row, letter)?.let { "behind ${it.noun}" } ?: "extra legroom, behind an exit".takeIf { exitBefore(row) },
-        "bassinet position".takeIf { bassinet(row, letter) },
-    )
+    fun aheadText(row: Int, letter: Char): List<String> {
+        val (d, s) = find(row, letter) ?: return emptyList()
+        val a = ahead(deck(d) ?: return emptyList(), s)
+        return listOfNotNull(
+            a.facing?.let { "behind ${it.noun}" } ?: "extra legroom, behind an exit".takeIf { a.exit && a.open >= 20 }
+                ?: "extra legroom".takeIf { a.seatAhead && a.open >= 20 },
+            "bassinet position".takeIf { a.bassinet },
+        )
+    }
 
     /**
      * What [row][letter] is like, for a list of the user's seats: "Window · business · extra legroom, behind an exit",
@@ -249,15 +333,14 @@ data class SeatMap(
      */
     fun describe(row: Int, letter: Char): String? {
         val position = position(row, letter) ?: return null
-        val s = section(row) ?: return null
-        val marks = marksOf(seat(row, letter))
-        val parts = mutableListOf(positionText(position, marks))
+        val (d, s) = find(row, letter) ?: return null
+        val parts = mutableListOf(positionText(position, s.marks))
         if (s.cabin != 'Y') parts += CABIN_NAMES.getValue(s.cabin).lowercase(Locale.ROOT)
-        if (s.deck == UPPER) parts += "upper deck"
+        if (d == UPPER) parts += "upper deck"
         val notes = (listOfNotNull("exit row".takeIf { exitBeside(row) }) + aheadText(row, letter)).toMutableList()
-        if (Mark.NO_RECLINE in marks) notes += "doesn't recline"
-        if (Mark.BLOCKED in marks) notes += "blocked"
-        if (Mark.MISSING in marks || seat(row, letter) in taken) notes += "not a seat on this map"
+        if (s.facesBack) notes += "faces backward"
+        if (Mark.NO_RECLINE in s.marks) notes += "doesn't recline"
+        if (s.blocked) notes += "blocked"
         if (notes.isNotEmpty()) parts += notes.joinToString(", ")
         return parts.joinToString(" · ")
     }
@@ -267,114 +350,105 @@ data class SeatMap(
         if (Mark.NO_WINDOW in marks && (position == Position.WINDOW || position == Position.WINDOW_AISLE)) position.label + ", no window"
         else position.label
 
-    /** With the place [before] a row of [deck] having [lines]; none takes it away. */
-    fun withPlace(deck: Int, before: Int, lines: List<Line>): SeatMap {
-        val others = places.filterNot { it.deck == deck && it.before == before }
-        return copy(places = if (lines.isEmpty()) others else others + Place(deck, before, lines))
-    }
-
-    /** With [seat] marked [mark] ([on]) or not. */
-    fun withMark(seat: String, mark: Mark, on: Boolean): SeatMap {
-        val now = marksOf(seat).let { if (on) it + mark else it - mark }
-        val next = copy(marks = if (now.isEmpty()) marks - seat else marks + (seat to now))
-        return if (on && mark == Mark.MISSING) next.copy(taken = taken - seat) else next
-    }
-
-    /** With [kind] standing in [seat]'s place (no seat there, so not missing either), or a seat there again (null). */
-    fun withTaken(seat: String, kind: Kind?): SeatMap {
-        if (kind == null) return copy(taken = taken - seat)
-        val left = marksOf(seat) - Mark.MISSING
-        return copy(taken = taken + (seat to kind), marks = if (left.isEmpty()) marks - seat else marks + (seat to left))
-    }
-
     /**
-     * Sections by deck, in row order; places only at the front or back of a deck with rows, or before a row there is
-     * (one before a deck's first row is at its front, unless the front has one; one before a row takes the row's deck),
-     * each with at least one line, its items within the units across and apart; marks only of seats there are, an exit
-     * only beside a seat at a wall; each wing within its deck's rows (gone without any).
+     * As kept: each deck's size within bounds; seats within it, of a cabin, at most [MAX_SEAT] cells each way, turned
+     * −60 to 60 degrees, a seat ("12F") only once on the map (the first), none over another's cells; facilities' boxes
+     * within the deck (lines for thin kinds, else at least a cell each way), none over a seat's or an earlier box's
+     * cells, each facility the parts that join up, those without boxes gone; doors within the walls, those meeting on
+     * one side as one; the wing and the taper within the deck (or gone), the taper's width 0.3 to 1; names trimmed.
      */
     fun normalized(): SeatMap {
-        // Blocks half a row back only among those there are; a name without spaces around it.
-        val sorted = sections.map { s -> s.copy(halfBack = s.halfBack.filter { it in s.blocks.indices }.toSet()) }
-            .sortedWith(compareBy({ it.deck }, { it.first }))
-        val m = copy(sections = sorted)
-        val decks = sorted.map { it.deck }.toSet()
-        val kept = LinkedHashMap<Pair<Int, Int>, Place>()
-        // The front and back first, so that one moved there from before a first row doesn't replace them.
-        for (p in places.sortedBy { if (it.before == FRONT || it.before == BACK) 0 else 1 }) {
-            val key = when (p.before) {
-                FRONT, BACK -> if (p.deck in decks) p.deck to p.before else null
-                else -> m.section(p.before)?.let { s -> s.deck to if (p.before == m.sectionsOf(s.deck).first().first) FRONT else p.before }
-            } ?: continue
-            if (key in kept || p.lines.isEmpty()) continue
-            val units = m.unitsFor(key.first, key.second).size
-            kept[key] = Place(key.first, key.second, p.lines.take(MAX_LINES).map { it.copy(items = tidy(it.items, units)) })
+        val labels = HashSet<String>()
+        fun deck(d: Deck): Deck {
+            val width = d.width.coerceIn(MIN_SIZE, MAX_WIDTH)
+            val length = d.length.coerceIn(MIN_SIZE, MAX_LENGTH)
+            val sized = d.copy(width = width, length = length)
+            val seats = mutableListOf<Seat>()
+            for (s in d.seats) {
+                val t = s.copy(letter = s.letter.uppercaseChar(), angle = s.angle.coerceIn(-60, 60), marks = s.marks)
+                if (t.row !in 1..MAX_ROW || t.letter !in 'A'..'Z' || t.cabin !in Aircraft.CABINS) continue
+                if (t.w !in 1..MAX_SEAT || t.h !in 1..MAX_SEAT || !sized.inside(t.cells)) continue
+                if (t.label in labels || seats.any { it.cells.overlaps(t.cells) }) continue
+                labels += t.label
+                seats += t
+            }
+            val placed = mutableListOf<Cells>()
+            placed += seats.map { it.cells }
+            val things = d.facilities.flatMap { f ->
+                val boxes = f.boxes.filter { b ->
+                    val shape = if (f.kind.thin) b.line && (b.w > 0 || b.h > 0) && b.w >= 0 && b.h >= 0 else b.w > 0 && b.h > 0
+                    val within = b.x >= 0 && b.y >= 0 && b.right <= width && b.bottom <= length
+                    (shape && within && placed.none { it.overlaps(b) }).also { if (it && !b.line) placed += b }
+                }.distinct()
+                parts(boxes).map { Facility(f.kind, it) }
+            }
+            val doors = d.doors.mapNotNull { o ->
+                val y = o.y.coerceIn(0, length - 1)
+                Door(o.right, y, o.h.coerceIn(1, length - y)).takeIf { o.h > 0 }
+            }.sortedWith(compareBy({ it.right }, { it.y })).fold(mutableListOf<Door>()) { out, o ->
+                val last = out.lastOrNull()
+                if (last != null && last.right == o.right && o.y <= last.y + last.h) out[out.lastIndex] = last.copy(h = maxOf(last.h, o.y + o.h - last.y))
+                else out += o
+                out
+            }
+            val wing = d.wing?.let { maxOf(it.first, 0)..minOf(it.last, length - 1) }?.takeIf { !it.isEmpty() }
+            val tail = d.tail?.takeIf { it.from in 0 until length }?.let { Taper(it.from, it.width.coerceIn(0.3f, 1f)) }
+            val nose = d.nose?.takeIf { it.to in 1 until length }?.let { Nose(it.to, it.width.coerceIn(0.3f, 1f)) }
+            return Deck(width, length, seats.sortedWith(compareBy({ it.row }, { it.x }, { it.letter })), things, doors, wing, tail, nose)
         }
-        fun there(seat: String) = parseSeat(seat)?.let { (r, l) -> sorted.any { r in it && l in it.letters } } == true
-        val inPlace = taken.filter { (seat, kind) -> kind.monument && there(seat) }
-        val seats = marks.mapNotNull { (seat, set) ->
-            // A seat's place something stands in is no seat, missing or not; an exit only beside a seat at a wall.
-            val walled = if (parseSeat(seat)?.let { (r, l) -> m.atWall(r, l) } == true) set else set - Mark.EXIT
-            val left = if (seat in inPlace) walled - Mark.MISSING else walled
-            (seat to left).takeIf { left.isNotEmpty() && there(seat) }
-        }.toMap()
-        fun within(range: IntRange?, deck: Int): IntRange? = range?.let {
-            val inside = m.rowsOf(deck).filter { r -> r in it }
-            if (inside.isEmpty()) null else inside.min()..inside.max()
-        }
-        return m.copy(
-            places = kept.values.sortedWith(compareBy({ it.deck }, { it.before })), marks = seats,
-            wing = within(wing, MAIN), upperWing = within(upperWing, UPPER), taken = inPlace,
+        return copy(
+            main = deck(main), upper = upper?.let(::deck), wingShape = wingShape?.normalized(),
             airline = airline.trim(), name = name.trim(), typeCode = typeCode.trim().uppercase(Locale.ROOT),
         )
     }
 
     /** Why the map can't be kept, for the user; null when it can. */
-    fun problem(): String? {
-        if (sections.isEmpty()) return "A seat map needs at least one row."
-        val sorted = sections.sortedBy { it.first }
-        for (s in sorted) {
-            if (s.cabin !in Aircraft.CABINS) return "Rows ${s.first}–${s.last} have no cabin."
-            if (s.first < 1 || s.last > MAX_ROW || s.first > s.last) return "Rows are numbered from 1 to $MAX_ROW."
-            if (parseLetters(s.letters) != s.letters) return "Rows ${s.first}–${s.last}: the seat letters can't be read."
-            if (s.deck != MAIN && s.deck != UPPER) return "Rows ${s.first}–${s.last} are on no deck."
-        }
-        for (i in 1 until sorted.size) {
-            val (a, b) = sorted[i - 1] to sorted[i]
-            if (b.first <= a.last) {
-                val end = minOf(a.last, b.last)
-                val rows = if (b.first == end) "Row ${b.first} is" else "Rows ${b.first}–$end are"
-                return "$rows in two runs of rows: number one of them differently."
-            }
-        }
-        return null
-    }
+    fun problem(): String? = if (seats.isEmpty()) "A seat map needs at least one seat." else null
 
     companion object {
-        /** [Place.before] at the front of a deck, and at its back. */
-        const val FRONT = 0
-        const val BACK = 999
-        const val MAX_ROW = 998
-
         const val MAIN = 0
         const val UPPER = 1
+        const val MAX_ROW = 998
 
-        /** Most lines in one place. */
-        const val MAX_LINES = 8
+        /** A cell of the grid, in dp: 1 cm of the real cabin (at [pl.u8cat.arctern.util.SeatPlan.DP_PER_M]). */
+        const val CELL = 0.32f
+
+        /** A deck's size, in cells: at least, and at most across and front to back. */
+        const val MIN_SIZE = 40
+        const val MAX_WIDTH = 1200
+        const val MAX_LENGTH = 8000
+
+        /** The most cells a seat spans either way (a first-class suite's 2.4 m). */
+        const val MAX_SEAT = 400
+
+        /** A seat's usual cells by cabin, across and front to back (its room around it included): economy 50 cm by an 80 cm pitch. */
+        val FOOTPRINTS = mapOf('F' to (80 to 130), 'C' to (70 to 100), 'W' to (60 to 100), 'Y' to (50 to 80))
+
+        /** An aisle's usual cells, and the room left between the walls and the widest row. */
+        const val AISLE = 50
+        const val SIDE = 10
 
         val CABIN_NAMES = mapOf('F' to "First", 'C' to "Business", 'W' to "Premium economy", 'Y' to "Economy")
         val DECK_NAMES = mapOf(MAIN to "Main deck", UPPER to "Upper deck")
 
         fun seat(row: Int, letter: Char) = "$row$letter"
 
-        /** [items] sorted, each within [units] units across, and those overlapping one before them left out. */
-        fun tidy(items: List<Item>, units: Int): List<Item> {
-            val out = mutableListOf<Item>()
-            for (i in items.sortedBy { it.from }) {
-                val item = i.copy(to = minOf(i.to, units - 1))
-                if (item.from < 0 || item.from > item.to) continue
-                if (out.lastOrNull()?.let { it.to >= item.from } == true) continue
-                out += item
+        fun footprint(cabin: Char): Pair<Int, Int> = FOOTPRINTS[cabin] ?: FOOTPRINTS.getValue('Y')
+
+        /** [boxes] by the parts that join up ([Cells.joins]), each in their order. */
+        fun parts(boxes: List<Cells>): List<List<Cells>> {
+            val left = boxes.toMutableList()
+            val out = mutableListOf<List<Cells>>()
+            while (left.isNotEmpty()) {
+                val part = mutableListOf(left.removeAt(0))
+                var i = 0
+                while (i < part.size) {
+                    val b = part[i++]
+                    val joined = left.filter { it.joins(b) }
+                    left.removeAll(joined)
+                    part += joined
+                }
+                out += boxes.filter { it in part }
             }
             return out
         }
@@ -426,100 +500,124 @@ data class SeatMap(
     }
 }
 
-/** A seat map's row ([SeatMap]): the rows the wing spans on the main deck, and on the upper deck; its airline, name and type. */
+/** A seat map's row ([SeatMap]): its airline, name and type, and its wing's look. */
 @Entity(tableName = "seat_maps")
 data class SeatMapRow(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    val wingFirst: Int? = null,
-    val wingLast: Int? = null,
-    val upperWingFirst: Int? = null,
-    val upperWingLast: Int? = null,
     val airline: String = "",
     val name: String = "",
     val typeCode: String = "",
+    /** [SeatMap.wingShape]: degrees, both or neither. */
+    val wingSweep: Float? = null,
+    val wingTrailing: Float? = null,
 )
 
-/** One [SeatMap.Section] of a map. */
+/** One [SeatMap.Deck] of a map: its size, the cells its wing's root spans, where it narrows into the tail and how its front is in the nose (both or neither of each pair). */
 @Entity(
-    tableName = "seat_sections", primaryKeys = ["mapId", "firstRow"],
+    tableName = "seat_decks", primaryKeys = ["mapId", "deck"],
     foreignKeys = [ForeignKey(entity = SeatMapRow::class, parentColumns = ["id"], childColumns = ["mapId"], onDelete = ForeignKey.CASCADE)],
 )
-data class SeatSectionRow(
+data class SeatDeckRow(
     val mapId: Long,
-    val firstRow: Int,
-    val lastRow: Int,
-    val cabin: String,
-    val letters: String,
     val deck: Int,
-    /** [SeatMap.Section.halfBack] as bits: block i half a row back when bit i is set. */
-    val halfBack: Int = 0,
+    val width: Int,
+    val length: Int,
+    val wingFirst: Int? = null,
+    val wingLast: Int? = null,
+    val tailFrom: Int? = null,
+    val tailWidth: Float? = null,
+    val noseTo: Int? = null,
+    val noseWidth: Float? = null,
 )
 
-/**
- * One [SeatMap.Line] of a map's place before a row of [deck] ([SeatMap.FRONT], [SeatMap.BACK] or a row number), [line]
- * counted from the front, with its doors.
- */
+/** One [SeatMap.Seat] of a map, on [deck]. */
 @Entity(
-    tableName = "seat_lines", primaryKeys = ["mapId", "deck", "beforeRow", "line"],
+    tableName = "seat_seats", primaryKeys = ["mapId", "rowNumber", "letter"],
     foreignKeys = [ForeignKey(entity = SeatMapRow::class, parentColumns = ["id"], childColumns = ["mapId"], onDelete = ForeignKey.CASCADE)],
 )
-data class SeatLineRow(val mapId: Long, val deck: Int, val beforeRow: Int, val line: Int, val doorLeft: Boolean, val doorRight: Boolean)
-
-/** One [SeatMap.Item] of a line, by its kind's key, across units [fromUnit] to [toUnit]. */
-@Entity(
-    tableName = "seat_items", primaryKeys = ["mapId", "deck", "beforeRow", "line", "fromUnit"],
-    foreignKeys = [
-        ForeignKey(
-            entity = SeatLineRow::class, parentColumns = ["mapId", "deck", "beforeRow", "line"],
-            childColumns = ["mapId", "deck", "beforeRow", "line"], onDelete = ForeignKey.CASCADE,
-        ),
-    ],
+data class SeatSeatRow(
+    val mapId: Long,
+    val rowNumber: Int,
+    val letter: String,
+    val deck: Int,
+    val cabin: String,
+    val x: Int,
+    val y: Int,
+    val w: Int,
+    val h: Int,
+    val angle: Int,
+    val facesBack: Boolean,
 )
-data class SeatItemRow(val mapId: Long, val deck: Int, val beforeRow: Int, val line: Int, val fromUnit: Int, val toUnit: Int, val kind: String)
 
-/** One [SeatMap.Mark] of a seat ("12F"), by its key; or the [SeatMap.Kind] key of what stands in its place ([SeatMap.taken]). */
+/** One [SeatMap.Mark] of a seat ("12F"), by its key. */
 @Entity(
     tableName = "seat_marks", primaryKeys = ["mapId", "seat", "mark"],
     foreignKeys = [ForeignKey(entity = SeatMapRow::class, parentColumns = ["id"], childColumns = ["mapId"], onDelete = ForeignKey.CASCADE)],
 )
 data class SeatMarkRow(val mapId: Long, val seat: String, val mark: String)
 
-/**
- * A seat map as read: its row and its parts' rows. A mark that is a monument's [SeatMap.Kind.key] is what stands in the
- * seat's place ([SeatMap.taken]); kinds and marks this version doesn't know are left out.
- */
+/** One [SeatMap.Facility] of a map's [deck], [facility] its place in the map's list (from 0, decks in order), by its kind's key. */
+@Entity(
+    tableName = "seat_facilities", primaryKeys = ["mapId", "facility"],
+    foreignKeys = [ForeignKey(entity = SeatMapRow::class, parentColumns = ["id"], childColumns = ["mapId"], onDelete = ForeignKey.CASCADE)],
+)
+data class SeatFacilityRow(val mapId: Long, val facility: Int, val kind: String, val deck: Int)
+
+/** One box ([SeatMap.Cells]) of a map's [facility]. */
+@Entity(
+    tableName = "seat_boxes", primaryKeys = ["mapId", "facility", "x", "y", "w", "h"],
+    foreignKeys = [
+        ForeignKey(entity = SeatFacilityRow::class, parentColumns = ["mapId", "facility"], childColumns = ["mapId", "facility"], onDelete = ForeignKey.CASCADE),
+    ],
+    indices = [Index(value = ["mapId", "facility"])],
+)
+data class SeatBoxRow(val mapId: Long, val facility: Int, val x: Int, val y: Int, val w: Int, val h: Int)
+
+/** One [SeatMap.Door] of a map's [deck]: [side] 0 left, 1 right. */
+@Entity(
+    tableName = "seat_doors", primaryKeys = ["mapId", "deck", "side", "y"],
+    foreignKeys = [ForeignKey(entity = SeatMapRow::class, parentColumns = ["id"], childColumns = ["mapId"], onDelete = ForeignKey.CASCADE)],
+)
+data class SeatDoorRow(val mapId: Long, val deck: Int, val side: Int, val y: Int, val h: Int)
+
+/** A seat map as read: its row and its parts' rows; kinds and marks this version doesn't know are left out. */
 data class SeatMapWithParts(
     @Embedded val map: SeatMapRow,
-    @Relation(parentColumn = "id", entityColumn = "mapId") val sections: List<SeatSectionRow>,
-    @Relation(parentColumn = "id", entityColumn = "mapId") val lines: List<SeatLineRow>,
-    @Relation(parentColumn = "id", entityColumn = "mapId") val items: List<SeatItemRow>,
+    @Relation(parentColumn = "id", entityColumn = "mapId") val decks: List<SeatDeckRow>,
+    @Relation(parentColumn = "id", entityColumn = "mapId") val seats: List<SeatSeatRow>,
     @Relation(parentColumn = "id", entityColumn = "mapId") val marks: List<SeatMarkRow>,
+    @Relation(parentColumn = "id", entityColumn = "mapId") val facilities: List<SeatFacilityRow>,
+    @Relation(parentColumn = "id", entityColumn = "mapId") val boxes: List<SeatBoxRow>,
+    @Relation(parentColumn = "id", entityColumn = "mapId") val doors: List<SeatDoorRow>,
 ) {
     fun toSeatMap(): SeatMap {
-        val itemsOf = items.groupBy { Triple(it.deck, it.beforeRow, it.line) }
-        val places = lines.groupBy { it.deck to it.beforeRow }.map { (key, rows) ->
-            SeatMap.Place(key.first, key.second, rows.sortedBy { it.line }.map { l ->
-                val its = itemsOf[Triple(l.deck, l.beforeRow, l.line)].orEmpty().mapNotNull { i ->
-                    SeatMap.Kind.of(i.kind)?.let { SeatMap.Item(it, i.fromUnit, i.toUnit) }
-                }
-                SeatMap.Line(its.sortedBy { it.from }, l.doorLeft, l.doorRight)
-            })
+        val marksOf = marks.groupBy { it.seat }.mapValues { (_, rows) -> rows.mapNotNull { SeatMap.Mark.of(it.mark) }.toSet() }
+        val boxesOf = boxes.groupBy { it.facility }
+        fun deck(d: Int): SeatMap.Deck? {
+            val row = decks.firstOrNull { it.deck == d } ?: return null
+            return SeatMap.Deck(
+                row.width, row.length,
+                seats.filter { it.deck == d }.mapNotNull { s ->
+                    val letter = s.letter.firstOrNull() ?: return@mapNotNull null
+                    SeatMap.Seat(s.rowNumber, letter, s.cabin.firstOrNull() ?: 'Y', s.x, s.y, s.w, s.h, s.angle, s.facesBack, marksOf[SeatMap.seat(s.rowNumber, letter)].orEmpty())
+                }.sortedWith(compareBy({ it.row }, { it.x }, { it.letter })),
+                facilities.filter { it.deck == d }.sortedBy { it.facility }.mapNotNull { f ->
+                    SeatMap.Kind.of(f.kind)?.let { kind -> SeatMap.Facility(kind, boxesOf[f.facility].orEmpty().map { SeatMap.Cells(it.x, it.y, it.w, it.h) }.sortedWith(compareBy({ it.y }, { it.x }))) }
+                },
+                doors.filter { it.deck == d }.map { SeatMap.Door(it.side == 1, it.y, it.h) }.sortedWith(compareBy({ it.right }, { it.y })),
+                if (row.wingFirst != null && row.wingLast != null) row.wingFirst..row.wingLast else null,
+                if (row.tailFrom != null && row.tailWidth != null) SeatMap.Taper(row.tailFrom, row.tailWidth) else null,
+                if (row.noseTo != null && row.noseWidth != null) SeatMap.Nose(row.noseTo, row.noseWidth) else null,
+            )
         }
         return SeatMap(
             id = map.id,
-            sections = sections.sortedWith(compareBy({ it.deck }, { it.firstRow }))
-                .map { r ->
-                    val back = (0 until 31).filter { r.halfBack and (1 shl it) != 0 }.toSet()
-                    SeatMap.Section(r.cabin.firstOrNull() ?: 'Y', r.firstRow, r.lastRow, r.letters, r.deck, back)
-                },
-            places = places.sortedWith(compareBy({ it.deck }, { it.before })),
-            marks = marks.groupBy { it.seat }.mapValues { (_, rows) -> rows.mapNotNull { SeatMap.Mark.of(it.mark) }.toSet() }.filterValues { it.isNotEmpty() },
-            taken = marks.mapNotNull { r -> SeatMap.Kind.of(r.mark)?.takeIf { it.monument }?.let { r.seat to it } }.toMap(),
-            wing = if (map.wingFirst != null && map.wingLast != null) map.wingFirst..map.wingLast else null,
-            upperWing = if (map.upperWingFirst != null && map.upperWingLast != null) map.upperWingFirst..map.upperWingLast else null,
+            main = deck(SeatMap.MAIN) ?: SeatMap.Deck(),
+            upper = deck(SeatMap.UPPER),
             airline = map.airline,
             name = map.name,
             typeCode = map.typeCode,
+            wingShape = if (map.wingSweep != null && map.wingTrailing != null) SeatMap.WingShape(map.wingSweep, map.wingTrailing) else null,
         )
     }
 }
@@ -547,26 +645,38 @@ interface SeatMapDao {
     suspend fun updateMap(row: SeatMapRow): Int
 
     @Insert
-    suspend fun insertSections(rows: List<SeatSectionRow>)
+    suspend fun insertDecks(rows: List<SeatDeckRow>)
 
     @Insert
-    suspend fun insertLines(rows: List<SeatLineRow>)
-
-    @Insert
-    suspend fun insertItems(rows: List<SeatItemRow>)
+    suspend fun insertSeats(rows: List<SeatSeatRow>)
 
     @Insert
     suspend fun insertMarks(rows: List<SeatMarkRow>)
 
-    @Query("DELETE FROM seat_sections WHERE mapId = :mapId")
-    suspend fun deleteSections(mapId: Long)
+    @Insert
+    suspend fun insertFacilities(rows: List<SeatFacilityRow>)
 
-    /** The map's lines, and with them their items. */
-    @Query("DELETE FROM seat_lines WHERE mapId = :mapId")
-    suspend fun deleteLines(mapId: Long)
+    @Insert
+    suspend fun insertBoxes(rows: List<SeatBoxRow>)
+
+    @Insert
+    suspend fun insertDoors(rows: List<SeatDoorRow>)
+
+    @Query("DELETE FROM seat_decks WHERE mapId = :mapId")
+    suspend fun deleteDecks(mapId: Long)
+
+    @Query("DELETE FROM seat_seats WHERE mapId = :mapId")
+    suspend fun deleteSeats(mapId: Long)
 
     @Query("DELETE FROM seat_marks WHERE mapId = :mapId")
     suspend fun deleteMarks(mapId: Long)
+
+    /** The map's facilities, and with them their boxes. */
+    @Query("DELETE FROM seat_facilities WHERE mapId = :mapId")
+    suspend fun deleteFacilities(mapId: Long)
+
+    @Query("DELETE FROM seat_doors WHERE mapId = :mapId")
+    suspend fun deleteDoors(mapId: Long)
 
     /** Has [aircraft] use the map [mapId] (null: none). */
     @Query("UPDATE aircraft SET seatMapId = :mapId WHERE id IN (:aircraft)")
@@ -590,19 +700,46 @@ interface SeatMapDao {
     @Transaction
     suspend fun save(map: SeatMap): Long {
         val m = map.normalized()
-        val row = SeatMapRow(m.id, m.wing?.first, m.wing?.last, m.upperWing?.first, m.upperWing?.last, m.airline, m.name, m.typeCode)
+        val row = SeatMapRow(m.id, m.airline, m.name, m.typeCode, m.wingShape?.sweep, m.wingShape?.trailing)
         val id = if (m.id == 0L) insertMap(row) else m.id.also { if (updateMap(row) == 0) insertMap(row) }
-        deleteSections(id)
-        deleteLines(id)
+        deleteDecks(id)
+        deleteSeats(id)
         deleteMarks(id)
-        insertSections(m.sections.map { s -> SeatSectionRow(id, s.first, s.last, s.cabin.toString(), s.letters, s.deck, s.halfBack.sumOf { 1 shl it }) })
-        insertLines(m.places.flatMap { p -> p.lines.mapIndexed { i, l -> SeatLineRow(id, p.deck, p.before, i, l.doorLeft, l.doorRight) } })
-        insertItems(
-            m.places.flatMap { p ->
-                p.lines.flatMapIndexed { i, l -> l.items.map { SeatItemRow(id, p.deck, p.before, i, it.from, it.to, it.kind.key) } }
-            }
-        )
-        insertMarks(m.marks.flatMap { (seat, set) -> set.map { SeatMarkRow(id, seat, it.key) } } + m.taken.map { (seat, kind) -> SeatMarkRow(id, seat, kind.key) })
+        deleteFacilities(id)
+        deleteDoors(id)
+        val rows = SeatMapRows.of(id, m)
+        insertDecks(rows.decks)
+        insertSeats(rows.seats)
+        insertMarks(rows.marks)
+        insertFacilities(rows.facilities)
+        insertBoxes(rows.boxes)
+        insertDoors(rows.doors)
         return id
+    }
+}
+
+/** A map's parts as the rows that keep them ([SeatMapDao.save], and the migration to v6). */
+class SeatMapRows(
+    val decks: List<SeatDeckRow>,
+    val seats: List<SeatSeatRow>,
+    val marks: List<SeatMarkRow>,
+    val facilities: List<SeatFacilityRow>,
+    val boxes: List<SeatBoxRow>,
+    val doors: List<SeatDoorRow>,
+) {
+    companion object {
+        /** [m]'s parts (normalized) as map [id]'s rows. */
+        fun of(id: Long, m: SeatMap): SeatMapRows {
+            val decks = m.decks.mapNotNull { d -> m.deck(d)?.let { d to it } }
+            val facilities = decks.flatMap { (d, deck) -> deck.facilities.map { d to it } }
+            return SeatMapRows(
+                decks.map { (d, deck) -> SeatDeckRow(id, d, deck.width, deck.length, deck.wing?.first, deck.wing?.last, deck.tail?.from, deck.tail?.width, deck.nose?.to, deck.nose?.width) },
+                decks.flatMap { (d, deck) -> deck.seats.map { s -> SeatSeatRow(id, s.row, s.letter.toString(), d, s.cabin.toString(), s.x, s.y, s.w, s.h, s.angle, s.facesBack) } },
+                decks.flatMap { (_, deck) -> deck.seats.flatMap { s -> s.marks.map { SeatMarkRow(id, s.label, it.key) } } },
+                facilities.mapIndexed { i, (d, f) -> SeatFacilityRow(id, i, f.kind.key, d) },
+                facilities.flatMapIndexed { i, (_, f) -> f.boxes.distinct().map { SeatBoxRow(id, i, it.x, it.y, it.w, it.h) } },
+                decks.flatMap { (d, deck) -> deck.doors.map { SeatDoorRow(id, d, if (it.right) 1 else 0, it.y, it.h) } },
+            )
+        }
     }
 }

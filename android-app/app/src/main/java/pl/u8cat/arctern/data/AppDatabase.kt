@@ -7,13 +7,16 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import pl.u8cat.arctern.legacy.OldTables
+import pl.u8cat.arctern.legacy.Sql
 
 @Database(
     entities = [
         Flight::class, FlightTrack::class, PriceRow::class, PaymentMethod::class, Payee::class, Aircraft::class,
-        SeatMapRow::class, SeatSectionRow::class, SeatLineRow::class, SeatItemRow::class, SeatMarkRow::class,
+        SeatMapRow::class, SeatDeckRow::class, SeatSeatRow::class, SeatMarkRow::class, SeatFacilityRow::class, SeatBoxRow::class,
+        SeatDoorRow::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -143,21 +146,73 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v6 (app 0.1.6): seat maps on a grid of cells, each seat on its own: `seat_maps` (now `airline`, `name`,
+         * `typeCode`, `wingSweep`, `wingTrailing`, ids kept), `seat_decks`, `seat_seats`, `seat_marks` (anew),
+         * `seat_facilities` over `seat_boxes`, and `seat_doors`, instead of sections of rows with places between them
+         * (`seat_sections`, `seat_lines`, `seat_items`, dropped): each map turned into today's as it was drawn
+         * ([OldTables.regrid]). The statements are Room's own for this schema.
+         */
+        internal val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                OldTables.regrid(supportSql(db))
+            }
+        }
+
+        private fun supportSql(db: SupportSQLiteDatabase) = object : Sql {
+            override fun exec(sql: String, args: Array<Any?>) = if (args.isEmpty()) db.execSQL(sql) else db.execSQL(sql, args)
+            override fun query(sql: String, args: Array<Any?>) = db.query(sql, args)
+        }
+
+        /**
+         * A v6 database still keeping its seat maps as sections of rows ([OldTables.old]) gets them on the grid as
+         * [MIGRATION_5_6] does; one with them on the grid but its decks without a nose of their own gets the columns for
+         * it; either way Room then checks its schema anew instead of its recorded identity. Any other database is left as
+         * it is.
+         */
+        private fun upgradeV6(context: Context) {
+            val file = context.getDatabasePath("arctern.db")
+            if (!file.exists()) return
+            runCatching {
+                android.database.sqlite.SQLiteDatabase.openDatabase(file.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READWRITE).use { db ->
+                    if (db.version != 6) return@use
+                    val sql = object : Sql {
+                        override fun exec(sql: String, args: Array<Any?>) = if (args.isEmpty()) db.execSQL(sql) else db.execSQL(sql, args)
+                        override fun query(sql: String, args: Array<Any?>) = db.rawQuery(sql, args.map { it?.toString() }.toTypedArray())
+                    }
+                    val decks = sql.columns("seat_decks")
+                    val noseless = decks.isNotEmpty() && "noseTo" !in decks
+                    if (!OldTables.old(sql) && !noseless) return@use
+                    db.beginTransaction()
+                    try {
+                        if (OldTables.old(sql)) OldTables.regrid(sql)
+                        else {
+                            db.execSQL("ALTER TABLE seat_decks ADD COLUMN noseTo INTEGER")
+                            db.execSQL("ALTER TABLE seat_decks ADD COLUMN noseWidth REAL")
+                        }
+                        db.execSQL("DROP TABLE IF EXISTS room_master_table")
+                        db.setTransactionSuccessful()
+                    } finally {
+                        db.endTransaction()
+                    }
+                }
+            }
+        }
+
         fun get(context: Context): AppDatabase =
             instance ?: synchronized(this) {
-                instance ?: Room.databaseBuilder(
-                    context.applicationContext,
-                    AppDatabase::class.java,
-                    "arctern.db"
-                )
-                    .addMigrations(migration1To2(context.applicationContext), MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
-                    .addCallback(object : Callback() {
-                        override fun onCreate(db: SupportSQLiteDatabase) {
-                            Payee.INSERT_BUILT_IN.forEach(db::execSQL)
-                        }
-                    })
-                    .build()
-                    .also { instance = it }
+                instance ?: run {
+                    upgradeV6(context.applicationContext)
+                    Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "arctern.db")
+                        .addMigrations(migration1To2(context.applicationContext), MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                        .addCallback(object : Callback() {
+                            override fun onCreate(db: SupportSQLiteDatabase) {
+                                Payee.INSERT_BUILT_IN.forEach(db::execSQL)
+                            }
+                        })
+                        .build()
+                        .also { instance = it }
+                }
             }
     }
 }

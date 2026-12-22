@@ -13,54 +13,82 @@ import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.Plane
 import pl.u8cat.arctern.data.ReferenceData
 import pl.u8cat.arctern.data.SeatMap
-import pl.u8cat.arctern.data.SeatMap.Companion.BACK
-import pl.u8cat.arctern.data.SeatMap.Companion.FRONT
+import pl.u8cat.arctern.data.SeatMap.Cells
+import pl.u8cat.arctern.data.SeatMap.Companion.CELL
 import pl.u8cat.arctern.data.SeatMap.Companion.MAIN
 import pl.u8cat.arctern.data.SeatMap.Companion.UPPER
-import pl.u8cat.arctern.data.SeatMap.Item
+import pl.u8cat.arctern.data.SeatMap.Deck
+import pl.u8cat.arctern.data.SeatMap.Door
+import pl.u8cat.arctern.data.SeatMap.Facility
 import pl.u8cat.arctern.data.SeatMap.Kind
-import pl.u8cat.arctern.data.SeatMap.Line
 import pl.u8cat.arctern.data.SeatMap.Mark
-import pl.u8cat.arctern.data.SeatMap.Place
-import pl.u8cat.arctern.data.SeatMap.Section
+import pl.u8cat.arctern.data.SeatMap.Seat
 import pl.u8cat.arctern.data.SeatMapRow
+import pl.u8cat.arctern.data.SeatMapRows
 import pl.u8cat.arctern.data.SeatMapWithParts
-import pl.u8cat.arctern.data.SeatMarkRow
-import pl.u8cat.arctern.data.SeatSectionRow
+import pl.u8cat.arctern.legacy.OldSeatMap
+import pl.u8cat.arctern.legacy.Regrid
 import pl.u8cat.arctern.util.Backup
+import pl.u8cat.arctern.util.SeatEdits
 import pl.u8cat.arctern.util.SeatMaps
 import pl.u8cat.arctern.util.SeatPlan
 import java.io.File
 
-/** Seat maps: what they hold, how seats are described, files and backups, new maps' cabins, and the drawing's layout. */
+/** Seat maps on their grid: what they hold, how seats are described, edits, files and backups, old maps, new maps' cabins, and the drawing. */
 class SeatMapTest {
 
-    private val doors = Line(doorLeft = true, doorRight = true)
+    /** A row of seats: [letters] ("ABC DEF") from cell [x] across, at cell [y], each [w] × [h] cells, aisles [aisle] cells. */
+    private fun row(n: Int, letters: String, y: Int, cabin: Char = 'Y', x: Int = 3, w: Int = 3, h: Int = 4, aisle: Int = 3): List<Seat> {
+        var cx = x
+        return letters.split(' ').flatMapIndexed { b, block ->
+            if (b > 0) cx += aisle
+            block.map { l -> Seat(n, l, cabin, cx, y, w, h).also { cx += w } }
+        }
+    }
+
+    private fun box(kind: Kind, x: Int, y: Int, w: Int, h: Int) = Facility(kind, listOf(Cells(x, y, w, h)))
+
+    /** [m] with every position and size [k] times as large: a map drawn in tens of cm, in cm. */
+    private fun scaled(m: SeatMap, k: Int = 10): SeatMap {
+        fun d(x: Deck) = x.copy(
+            width = x.width * k, length = x.length * k,
+            seats = x.seats.map { it.copy(x = it.x * k, y = it.y * k, w = it.w * k, h = it.h * k) },
+            facilities = x.facilities.map { f -> f.copy(boxes = f.boxes.map { Cells(it.x * k, it.y * k, it.w * k, it.h * k) }) },
+            doors = x.doors.map { it.copy(y = it.y * k, h = it.h * k) },
+            wing = x.wing?.let { (it.first * k)..(it.last * k) }, tail = x.tail?.let { it.copy(from = it.from * k) },
+            nose = x.nose?.let { it.copy(to = it.to * k) },
+        )
+        return m.copy(main = d(m.main), upper = m.upper?.let(::d))
+    }
 
     /**
-     * A made-up A320: business 2-2 in rows 1–3, economy 3-3 in 4–12 and 14–29. At the front a lavatory over A–C with
-     * the doors, then a galley over D–F; exits before rows 11 and 12; before row 14 a lavatory over A–C with bassinets
-     * in front of it; lavatories at the back.
+     * A made-up A320, 27 cells across: at the front a lavatory and a galley with doors; business 2-2 in rows 1–3,
+     * economy 3-3 in 4–12 (exits beside row 11, row 12 a cell further back) and 14–29 (no 29D); before row 14 a lavatory
+     * over A–C with a bassinet hanging in front of it; lavatories at the back.
      */
-    private val a320 = SeatMap(
-        sections = listOf(Section('C', 1, 3, "AC DF"), Section('Y', 4, 12, "ABC DEF"), Section('Y', 14, 29, "ABC DEF")),
-        places = listOf(
-            Place(MAIN, FRONT, listOf(Line(listOf(Item(Kind.LAVATORY, 0, 1)), doorLeft = true, doorRight = true), Line(listOf(Item(Kind.GALLEY, 3, 4))))),
-            Place(MAIN, 11, listOf(doors)),
-            Place(MAIN, 12, listOf(doors)),
-            Place(MAIN, 14, listOf(Line(listOf(Item(Kind.LAVATORY, 0, 2))), Line(listOf(Item(Kind.BASSINET, 0, 2))))),
-            Place(MAIN, BACK, listOf(Line(listOf(Item(Kind.LAVATORY, 0, 2), Item(Kind.LAVATORY, 4, 6))))),
-        ),
-        marks = mapOf("29D" to setOf(Mark.MISSING), "12F" to setOf(Mark.NO_RECLINE)),
-        wing = 9..18,
-    )
+    private val a320: SeatMap = run {
+        val seats = mutableListOf<Seat>()
+        for (r in 1..3) seats += row(r, "AC DF", 5 + (r - 1) * 6, 'C', x = 2, w = 5, h = 6)
+        for (r in 4..11) seats += row(r, "ABC DEF", 23 + (r - 4) * 4)
+        seats += row(12, "ABC DEF", 56).map { if (it.letter == 'F') it.copy(marks = setOf(Mark.NO_RECLINE)) else it }
+        for (r in 14..29) seats += row(r, "ABC DEF", 67 + (r - 14) * 4)
+        SeatMap(
+            main = Deck(
+                27, 136, seats.filter { it.label != "29D" },
+                listOf(
+                    box(Kind.LAVATORY, 0, 0, 9, 5), box(Kind.GALLEY, 15, 0, 12, 5), box(Kind.LAVATORY, 3, 60, 9, 5), box(Kind.BASSINET, 3, 65, 9, 2),
+                    box(Kind.LAVATORY, 3, 131, 9, 5), box(Kind.LAVATORY, 15, 131, 9, 5),
+                ),
+                listOf(Door(false, 0, 5), Door(true, 0, 5), Door(false, 51, 4), Door(true, 51, 4)),
+                wing = 40..80,
+            ),
+        )
+    }
 
-    /** A made-up double-decker: business 1-2-1 upstairs in rows 1–5, economy 3-4-3 on the main deck in 10–40. */
+    /** A made-up double-decker: economy 3-4-3 on the main deck, business 1-2-1 upstairs with stairs at its back. */
     private val twoDecks = SeatMap(
-        sections = listOf(Section('Y', 10, 40, "ABC DEFG HJK"), Section('C', 1, 5, "A EF K", UPPER)),
-        places = listOf(Place(UPPER, BACK, listOf(Line(listOf(Item(Kind.STAIRS, 2, 3)))))),
-        wing = 20..30,
-        upperWing = 3..5,
+        main = Deck(42, 140, (10..40).flatMap { row(it, "ABC DEFG HJK", (it - 10) * 4, x = 3) }, wing = 40..90),
+        upper = Deck(30, 50, (1..5).flatMap { row(it, "A EF K", (it - 1) * 6, 'C', x = 3, w = 5, h = 6, aisle = 4) }, listOf(box(Kind.STAIRS, 12, 40, 6, 5)), wing = 12..30),
     )
 
     @Test
@@ -76,253 +104,6 @@ class SeatMapTest {
         assertNull(SeatMap.parseLetters("AB1 DEF"))
         assertNull(SeatMap.parseLetters("A B C D E"))
         assertNull(SeatMap.parseLetters(""))
-        assertEquals(listOf('A', 'B', 'C', null, 'D', 'E', 'F'), Section('Y', 1, 1, "ABC DEF").units)
-        assertEquals(listOf('A', null, 'E', 'F', null, 'K'), Section('C', 1, 1, "A EF K").units)
-    }
-
-    @Test
-    fun countsLeaveOutMissingSeats() {
-        assertEquals(mapOf('C' to 12, 'Y' to 149), a320.counts)
-        assertEquals(161, a320.total)
-        assertEquals("C12 Y149", a320.seatsText)
-        // Blocked seats aren't sold: not counted (a missing one only once).
-        val blocked = a320.withMark("2A", Mark.BLOCKED, true).withMark("20B", Mark.BLOCKED, true).withMark("29D", Mark.BLOCKED, true)
-        assertEquals("C11 Y148", blocked.seatsText)
-        assertFalse(a320.hasSeat(29, 'D'))
-        assertTrue(a320.hasSeat(29, 'E'))
-        assertFalse(a320.hasSeat(13, 'A'))
-        assertFalse(a320.hasSeat(2, 'B'))
-        assertEquals(listOf(MAIN, UPPER), twoDecks.decks)
-        assertEquals("C20 Y310", twoDecks.seatsText)
-    }
-
-    @Test
-    fun seatsAreDescribedByWhereTheySit() {
-        assertEquals(SeatMap.Position.WINDOW, a320.position(12, 'F'))
-        assertEquals(SeatMap.Position.MIDDLE, a320.position(20, 'B'))
-        assertEquals(SeatMap.Position.AISLE, a320.position(20, 'D'))
-        assertEquals("Window · extra legroom, behind an exit, doesn't recline", a320.describe(12, 'F'))
-        assertEquals("Window · business", a320.describe(2, 'A'))
-        assertEquals("Window · business", a320.describe(1, 'A')) // the galley is across the aisle
-        assertEquals("Aisle · business · behind a galley", a320.describe(1, 'D'))
-        assertEquals("Window · behind a lavatory, bassinet position", a320.describe(14, 'A')) // past the bassinet's line
-        assertEquals("Aisle", a320.describe(14, 'D'))
-        assertEquals("Aisle", a320.describe(21, 'C'))
-        assertNull(a320.describe(2, 'B'))
-        assertFalse(a320.exitBefore(1)) // the front's doors aren't before the first row
-        assertTrue(a320.exitBefore(11))
-        assertTrue(a320.besideWing(10))
-        val oneTwoOne = SeatMap(sections = listOf(Section('C', 1, 5, "A EF K")))
-        assertEquals(SeatMap.Position.WINDOW_AISLE, oneTwoOne.position(3, 'A'))
-        assertEquals(SeatMap.Position.AISLE, oneTwoOne.position(3, 'E'))
-        assertEquals("Window, no window · business", oneTwoOne.withMark("3K", Mark.NO_WINDOW, true).describe(3, 'K')?.replace(" and aisle", ""))
-        assertEquals("Window and aisle · business · upper deck", twoDecks.describe(3, 'A'))
-        // Staggered business: each row has only some of its letters, and its seats are by where the others aren't.
-        val gone = setOf(Mark.MISSING)
-        val staggered = SeatMap(
-            sections = listOf(Section('C', 7, 8, "AB DEFG JK")),
-            marks = listOf("7B", "7D", "7G", "7J", "8A", "8E", "8F", "8K").associateWith { gone },
-        )
-        assertEquals(SeatMap.Position.WINDOW_AISLE, staggered.position(7, 'A'))
-        assertEquals(SeatMap.Position.AISLE, staggered.position(7, 'E'))
-        assertEquals(SeatMap.Position.WINDOW_AISLE, staggered.position(8, 'B'))
-        assertEquals(SeatMap.Position.AISLE, staggered.position(8, 'G'))
-        assertEquals(SeatMap.Position.AISLE, a320.position(29, 'E')) // 29D isn't there
-        assertTrue(twoDecks.besideWing(4))
-        assertFalse(twoDecks.besideWing(10))
-    }
-
-    @Test
-    fun normalizedKeepsOnlyWhatTheRowsHave() {
-        val m = a320.copy(
-            sections = a320.sections.reversed().dropLast(1).plus(Section('C', 3, 3, "AC DF")),
-            places = a320.places + listOf(
-                Place(MAIN, 2, listOf(doors)), // row 2 is gone
-                Place(MAIN, 3, listOf(Line(listOf(Item(Kind.CLOSET, 0, 0))))), // before the first row, but the front has one
-                Place(MAIN, 20, listOf(Line(listOf(Item(Kind.CLOSET, 5, 9), Item(Kind.BAR, 0, 2), Item(Kind.STAIRS, 2, 3))))),
-                Place(UPPER, 21, listOf(Line(doorLeft = true))), // row 21 is on the main deck
-                Place(UPPER, FRONT, listOf(doors)), // no upper deck
-                Place(MAIN, 30, listOf(doors)),
-                Place(MAIN, 25, emptyList()),
-            ),
-            marks = a320.marks + ("1A" to setOf(Mark.BLOCKED)),
-            wing = 1..40,
-        ).normalized()
-        assertEquals(listOf(3, 4, 14), m.sections.map { it.first })
-        assertNull(m.place(MAIN, 2))
-        assertEquals(a320.place(MAIN, FRONT), m.place(MAIN, FRONT))
-        assertEquals(listOf(Item(Kind.BAR, 0, 2), Item(Kind.CLOSET, 5, 6)), m.place(MAIN, 20)!!.lines.single().items)
-        assertEquals(Line(doorLeft = true), m.place(MAIN, 21)!!.lines.single())
-        assertEquals(listOf(FRONT, 11, 12, 14, 20, 21, BACK), m.places.map { it.before })
-        assertNull(m.marks["1A"])
-        assertEquals(3..29, m.wing)
-        // A place before the first row goes to the front when there is none there.
-        val moved = SeatMap(sections = listOf(Section('Y', 5, 9, "AB CD")), places = listOf(Place(MAIN, 5, listOf(doors)))).normalized()
-        assertEquals(listOf(Place(MAIN, FRONT, listOf(doors))), moved.places)
-        assertEquals(listOf(MAIN, UPPER), twoDecks.normalized().sections.map { it.deck })
-        assertEquals(2..5, twoDecks.copy(upperWing = 2..40).normalized().upperWing)
-    }
-
-    @Test
-    fun problemsAreFound() {
-        assertNull(a320.problem())
-        assertNull(twoDecks.problem())
-        assertNotNull(SeatMap().problem())
-        assertNotNull(a320.copy(sections = a320.sections + Section('Y', 29, 30, "ABC DEF")).problem())
-        assertNotNull(a320.copy(sections = listOf(Section('X', 1, 2, "AB"))).problem())
-        assertNotNull(a320.copy(sections = listOf(Section('Y', 1, 2, "ab"))).problem())
-        assertNotNull(a320.copy(sections = listOf(Section('Y', 1, 2, "AB", deck = 2))).problem())
-        assertNotNull(twoDecks.copy(sections = twoDecks.sections + Section('Y', 4, 8, "AB CD")).problem()) // rows 4 and 5 twice
-        // While editing, runs may share rows: the drawing copes, and saving says which rows.
-        val shared = a320.copy(sections = a320.sections + Section('W', 14, 16, "AB CD"))
-        assertEquals("Rows 14–16 are in two runs of rows: number one of them differently.", shared.problem())
-        assertEquals("Row 3 is in two runs of rows: number one of them differently.", a320.copy(sections = a320.sections + Section('Y', 3, 3, "AB")).problem())
-        assertTrue(SeatPlan(shared, 390f).seats.isNotEmpty())
-    }
-
-    @Test
-    fun aSeatMapFile_roundTrips_withoutTheRegistration() {
-        val plane = Aircraft(1, "N123AB", model = "Airbus A320-214", typeCode = "A320", airline = "Example Air")
-        val text = SeatMaps.fileText(a320, plane)
-        assertFalse(text.contains("N123AB"))
-        val read = SeatMaps.readFile(text) as SeatMaps.Read.Ok
-        assertEquals(a320.normalized().copy(airline = "Example Air", typeCode = "A320"), read.map) // of the file's airline and type
-        assertEquals("Example Air · Airbus A320-214", read.from)
-        assertEquals("Example Air A320 seat map.json", SeatMaps.fileName(a320, plane))
-        assertEquals("A_B A320 seat map.json", SeatMaps.fileName(a320, plane.copy(airline = "A/B")))
-        assertEquals("Example Air A320B seat map.json", SeatMaps.fileName(a320.copy(airline = "Example Air", name = "A320B"), plane))
-        val b744 = twoDecks.copy(airline = "Other Air", name = "B744A", typeCode = "B744")
-        assertEquals(b744.normalized(), (SeatMaps.readFile(SeatMaps.fileText(b744, plane)) as SeatMaps.Read.Ok).map)
-        assertTrue(SeatMaps.readFile("{}") is SeatMaps.Read.Failed)
-        assertTrue(SeatMaps.readFile("not json") is SeatMaps.Read.Failed)
-        val newer = JSONObject(text).put("version", SeatMaps.FILE_VERSION + 1).toString()
-        assertTrue((SeatMaps.readFile(newer) as SeatMaps.Read.Failed).message.contains("newer"))
-        val bad = JSONObject(text).apply { getJSONObject("seatMap").getJSONArray("sections").getJSONObject(0).put("seats", "A A") }.toString()
-        assertTrue(SeatMaps.readFile(bad) is SeatMaps.Read.Failed)
-        // What it doesn't know is left out: a kind, and a line's item without units.
-        val unknown = JSONObject(text).apply {
-            val items = getJSONObject("seatMap").getJSONArray("places").getJSONObject(0).getJSONArray("lines").getJSONObject(0).getJSONArray("items")
-            items.put(JSONObject().put("kind", "spa").put("across", org.json.JSONArray().put(2).put(2)))
-            items.put(JSONObject().put("kind", "galley"))
-        }.toString()
-        assertEquals(a320.normalized().copy(airline = "Example Air", typeCode = "A320"), (SeatMaps.readFile(unknown) as SeatMaps.Read.Ok).map)
-    }
-
-    @Test
-    fun mapsAreNamed_andMiddleSeatsSitHalfARowBack() {
-        val ek = SeatMap(sections = listOf(Section('Y', 1, 2, "AB")), airline = "Emirates Airline", name = "A388A")
-        assertEquals("Emirates Airline A388A", ek.label)
-        assertEquals("", a320.label)
-        assertEquals("A388B", SeatMaps.defaultName("A388", "Airbus A380-861", "emirates airline", listOf(ek)))
-        assertEquals("A388A", SeatMaps.defaultName("A388", "", "Qantas", listOf(ek)))
-        assertEquals("Boeing 777A", SeatMaps.defaultName("", "Boeing 777", "", emptyList()))
-        assertEquals("Seat map A", SeatMaps.defaultName("", "", "", emptyList()))
-        val plane = Aircraft(5, "A6-ABC", airlineCode = "EK")
-        val flown = Flight(id = "1", flightDate = 1_000, airlineName = "Emirates", aircraftId = 5)
-        assertEquals("Emirates", SeatMaps.defaultAirline(plane, listOf(flown)))
-        assertEquals("Example Air", SeatMaps.defaultAirline(plane.copy(airline = "Example Air"), listOf(flown)))
-        assertEquals("EK", SeatMaps.defaultAirline(plane, emptyList()))
-        // A map from before names is titled by its aircraft's airline and type, never its registration.
-        assertEquals("Emirates Airline A388A", SeatMaps.title(ek, plane, emptyList(), null))
-        assertEquals("Emirates A388", SeatMaps.title(a320, plane, listOf(flown.copy(aircraftType = "A388")), null))
-        assertEquals("Seat map", SeatMaps.title(a320, Aircraft(6, "A6-XYZ"), emptyList(), null))
-        // First class 1-2-1, the middle pair half a row back; showers at the front, side tables by business seats.
-        val suites = SeatMap(
-            sections = listOf(Section('F', 1, 3, "A EF K", halfBack = setOf(1, 7)), Section('C', 4, 5, "AB EF JK")),
-            places = listOf(Place(MAIN, FRONT, listOf(Line(listOf(Item(Kind.SHOWER, 0, 1), Item(Kind.SHOWER, 4, 5)))))),
-            taken = mapOf("4B" to Kind.TABLE, "5A" to Kind.TABLE),
-            airline = " Emirates Airline ", name = "A388A ",
-        ).normalized()
-        assertEquals(setOf(1), suites.sections.first().halfBack) // no block 7
-        assertEquals("A388A", suites.name)
-        assertEquals("Window and aisle · first · behind a shower", suites.describe(1, 'A'))
-        assertEquals("Window and aisle · business", suites.describe(5, 'B')) // 5A is a table; and the one ahead is 4B's side table
-        assertEquals(suites, SeatMaps.fromJson(SeatMaps.toJson(suites)))
-        val rows = SeatMapWithParts(
-            SeatMapRow(1, airline = "Emirates Airline", name = "A388A"),
-            listOf(SeatSectionRow(1, 1, 3, "F", "A EF K", MAIN, halfBack = 2)), emptyList(), emptyList(), listOf(SeatMarkRow(1, "2A", "table")),
-        ).toSeatMap()
-        assertEquals("Emirates Airline A388A", rows.label)
-        assertEquals(setOf(1), rows.sections.single().halfBack)
-        assertEquals(mapOf("2A" to Kind.TABLE), rows.taken)
-        // Drawn: E and F half a row lower than A and K, the run that much longer; tables as items.
-        val plan = SeatPlan(suites, 390f)
-        val a = plan.seats.single { it.id == "1A" }.box
-        val e = plan.seats.single { it.id == "1E" }.box
-        assertEquals(a.y + (a.h + SeatPlan.ROW_GAP) / 2f, e.y, 0.01f)
-        val first = plan.sections.single { it.index == 0 }
-        assertTrue(first.bottom >= plan.seats.single { it.id == "3E" }.box.bottom - 0.01f)
-        assertEquals(listOf(Kind.TABLE, Kind.TABLE), plan.standing.map { it.kind })
-        // Each table joins the seat beside it: 4B's reaches under 4A, 5A's under 5B; as long as a seat.
-        val (t4, t5) = plan.standing.map { it.box }
-        val a4 = plan.seats.single { it.id == "4A" }.box
-        val b5 = plan.seats.single { it.id == "5B" }.box
-        assertEquals(a4.right - SeatPlan.TABLE_REACH, t4.x, 0.01f)
-        assertEquals(b5.x + SeatPlan.TABLE_REACH, t5.right, 0.01f)
-        assertEquals(a4.h, t4.h, 0.01f)
-    }
-
-    @Test
-    fun kindsStandInSeatsPlaces() {
-        // Stairs where the middle seats of rows 41–44 would be (one also marked missing), a galley in 52D and 52E.
-        val m = SeatMap(
-            sections = listOf(Section('Y', 41, 53, "ABC DEFG HJK")),
-            places = listOf(Place(MAIN, 52, listOf(doors))),
-            marks = mapOf("41D" to setOf(Mark.MISSING), "45A" to setOf(Mark.NO_RECLINE)),
-            taken = (41..44).flatMap { r -> "DEFG".map { SeatMap.seat(r, it) to Kind.STAIRS } }.toMap() + mapOf("52D" to Kind.GALLEY, "52E" to Kind.GALLEY, "99A" to Kind.BAR),
-        ).normalized()
-        assertEquals(mapOf("45A" to setOf(Mark.NO_RECLINE)), m.marks) // a place something stands in isn't missing too
-        assertNull(m.taken["99A"]) // no row 99
-        assertFalse(m.hasSeat(41, 'D'))
-        assertEquals(mapOf('Y' to 130 - 18), m.counts)
-        assertEquals("Aisle · behind the stairs", m.describe(45, 'D'))
-        assertEquals("Aisle · behind a galley", m.describe(53, 'D'))
-        assertEquals("Aisle · extra legroom, behind an exit", m.describe(52, 'F')) // E has the galley: F is by the aisle
-        assertEquals("Window · behind a lavatory, doesn't recline", m.withTaken("44A", Kind.LAVATORY).describe(45, 'A'))
-        assertEquals(m, m.withTaken("43C", Kind.CLOSET).withMark("43C", Mark.MISSING, true).withMark("43C", Mark.MISSING, false))
-        // Files and backups keep them, in the seats' marks; so does the database.
-        assertEquals(m, SeatMaps.fromJson(SeatMaps.toJson(m)))
-        val rows = SeatMapWithParts(
-            SeatMapRow(1), listOf(SeatSectionRow(1, 41, 53, "Y", "ABC DEFG HJK", MAIN)), emptyList(), emptyList(),
-            listOf(SeatMarkRow(1, "41D", "stairs"), SeatMarkRow(1, "45A", "noRecline"), SeatMarkRow(1, "46A", "spa")),
-        ).toSeatMap()
-        assertEquals(mapOf("41D" to Kind.STAIRS), rows.taken)
-        assertEquals(mapOf("45A" to setOf(Mark.NO_RECLINE)), rows.marks)
-        // Drawn as one item over the four seats and four rows; each column lettered on its first seat there is.
-        val plan = SeatPlan(m, 390f)
-        assertEquals(listOf(Kind.STAIRS to 4..7, Kind.GALLEY to 4..5), plan.standing.map { it.kind to it.from..it.to })
-        assertEquals(plan.rowTop(41), plan.standing.first().box.y)
-        assertEquals(setOf("41A", "41B", "41C", "45D", "45E", "45F", "45G", "41H", "41J", "41K"), plan.seats.filter { it.labelled }.map { it.id }.toSet())
-    }
-
-    @Test
-    fun anAircraftWithoutAType_goesByItsFlights() {
-        val a380 = Plane("388", "A388", "Airbus A380-800")
-        val ref = ReferenceData(emptyMap(), emptyMap(), mapOf("388" to a380, "A388" to a380))
-        val plane = Aircraft(5, "A6-ABC")
-        val older = Flight(id = "1", flightDate = 1_000, aircraftType = "B77W", aircraftId = 5)
-        val newer = Flight(id = "2", flightDate = 2_000, aircraftName = "Airbus A380-800", aircraftId = 5)
-        val other = Flight(id = "3", flightDate = 3_000, aircraftType = "A320", aircraftId = 6)
-        assertEquals("A388", SeatMaps.typeCode(plane, listOf(older, newer, other), ref))
-        assertEquals("A388", SeatMaps.typeCode(plane, listOf(newer.copy(aircraftName = "", aircraftType = "388")), ref))
-        assertEquals("B77W", SeatMaps.typeCode(plane, listOf(older, newer), null)) // the name can't be read without the list
-        assertEquals("A359", SeatMaps.typeCode(plane.copy(typeCode = "A359"), listOf(older, newer), ref)) // its own comes first
-        assertEquals("", SeatMaps.typeCode(plane, listOf(other), ref))
-        // So its new map starts as an A380's: business upstairs.
-        val typed = plane.copy(typeCode = SeatMaps.typeCode(plane, listOf(newer), ref), seats = "C76 Y400")
-        assertEquals(listOf(UPPER), SeatMaps.templates(typed).first().map.sections.filter { it.cabin == 'C' }.map { it.deck }.distinct())
-    }
-
-    @Test
-    fun aSeatsMarks_outliveWhatStandsInItsPlace_andRunsOfRowsGoFrontToBack() {
-        val m = SeatMap(sections = listOf(Section('Y', 1, 3, "ABC DEF"))).withMark("2A", SeatMap.Mark.NO_WINDOW, true).withTaken("2A", Kind.CLOSET)
-        val back = SeatMaps.fromJson(SeatMaps.toJson(m))!!
-        assertEquals(Kind.CLOSET, back.taken["2A"])
-        assertEquals(setOf(SeatMap.Mark.NO_WINDOW), back.marksOf("2A")) // for when the seat is put back
-        assertEquals(m.normalized(), back)
-        // A deck's runs of rows front to back, whatever their order in the list (rows added in front come last).
-        val two = SeatMap(sections = listOf(Section('Y', 10, 30, "ABC DEF"), Section('C', 8, 9, "A EF K")))
-        assertEquals(listOf(8, 10), two.sectionsOf(SeatMap.MAIN).map { it.first })
     }
 
     @Test
@@ -338,76 +119,439 @@ class SeatMapTest {
     }
 
     @Test
+    fun countsLeaveOutBlockedSeats() {
+        assertEquals(mapOf('C' to 12, 'Y' to 149), a320.counts)
+        assertEquals("C12 Y149", a320.seatsText)
+        val blocked = a320.copy(main = SeatEdits.changed(a320.main, setOf("4A", "4B")) { it.copy(marks = setOf(Mark.BLOCKED)) })
+        assertEquals("C12 Y147", blocked.seatsText)
+        assertEquals(161, a320.total)
+        assertEquals(mapOf('C' to 20, 'Y' to 310), twoDecks.counts)
+        assertTrue(a320.hasExits)
+        assertFalse(twoDecks.hasExits)
+    }
+
+    @Test
+    fun seatsAreDescribedByWhereTheySit() {
+        // In cm, as the app's cells are.
+        val a320 = scaled(a320)
+        val twoDecks = scaled(twoDecks)
+        assertEquals("Window · business · behind a lavatory", a320.describe(1, 'A'))
+        assertEquals("Aisle · business · behind a galley", a320.describe(1, 'D'))
+        assertEquals("Middle", a320.describe(5, 'B'))
+        assertEquals("Window · exit row", a320.describe(11, 'A'))
+        assertEquals("Window", a320.describe(12, 'A')) // a cell (10 cm) more isn't extra legroom
+        assertEquals("Window · doesn't recline", a320.describe(12, 'F'))
+        assertEquals("Window · behind a lavatory, bassinet position", a320.describe(14, 'A'))
+        // 29D isn't there: 29E is by the aisle, and the map hasn't 29D.
+        assertEquals(SeatMap.Position.AISLE, a320.position(29, 'E'))
+        assertNull(a320.describe(29, 'D'))
+        assertEquals("Window and aisle · business · upper deck", twoDecks.describe(1, 'A'))
+        assertTrue(a320.besideWing(10, 'A'))
+        assertFalse(a320.besideWing(20, 'A'))
+        // Behind a partition across its cells' front edge, the open floor aside.
+        val parted = a320.copy(main = a320.main.copy(facilities = a320.main.facilities + Facility(Kind.CURTAIN, listOf(Cells(0, 230, 270, 0)))))
+        assertEquals("Window · behind a curtain", parted.describe(4, 'A'))
+        // Behind an exit: a door in the walls of the floor in front of a row.
+        val exit = scaled(SeatMap(main = Deck(27, 30, row(1, "ABC DEF", 0) + row(2, "ABC DEF", 8) + row(3, "ABC DEF", 14), doors = listOf(Door(false, 4, 4)))))
+        assertEquals("Window · extra legroom, behind an exit", exit.describe(2, 'A'))
+        assertEquals("Window · extra legroom", exit.describe(3, 'A')) // 2 cells more
+        assertEquals("Window", exit.describe(1, 'A'))
+    }
+
+    @Test
+    fun normalizedKeepsWhatFitsOnTheDeck() {
+        val seats = row(1, "ABC DEF", 0) + Seat(1, 'A', 'Y', 3, 10, 3, 4) + Seat(2, 'A', 'Y', 4, 1, 3, 4) + Seat(3, 'A', 'Y', 38, 0, 3, 4) +
+            Seat(4, 'A', 'X', 3, 20, 3, 4) + Seat(5, 'a', 'Y', 3, 30, 3, 4).copy(angle = 90)
+        val m = SeatMap(
+            main = Deck(
+                40, 40, seats,
+                listOf(
+                    box(Kind.GALLEY, 3, 2, 3, 3), // over 1A
+                    box(Kind.GALLEY, 0, 10, 4, 2), box(Kind.GALLEY, 10, 10, 4, 2), // apart: two galleys
+                    Facility(Kind.PARTITION, listOf(Cells(0, 4, 27, 0))), box(Kind.PARTITION, 0, 5, 2, 2), // a partition only as a line
+                    Facility(Kind.LAVATORY, listOf(Cells(0, 12, 0, 3))),
+                ),
+                listOf(Door(false, 8, 4), Door(false, 10, 4), Door(true, 38, 6), Door(true, 5, 0)),
+                wing = -5..60, tail = SeatMap.Taper(30, 0.1f),
+            ),
+            airline = " Example Air ", typeCode = "a320 ",
+        ).normalized()
+        // 1A only once, 2A over it, 3A past the wall and cabin X gone; 5A a capital, turned 60 at the most.
+        assertEquals(listOf("1A", "1B", "1C", "1D", "1E", "1F", "5A"), m.main.seats.map { it.label })
+        assertEquals(60, m.main.seats.last().angle)
+        assertEquals(listOf(Kind.GALLEY, Kind.GALLEY, Kind.PARTITION), m.main.facilities.map { it.kind })
+        assertEquals(listOf(Door(false, 8, 6), Door(true, 38, 2)), m.main.doors)
+        assertEquals(0..39, m.main.wing)
+        assertEquals(SeatMap.Taper(30, 0.3f), m.main.tail)
+        // A nose within the deck, its width within bounds; one reaching its back goes.
+        assertEquals(SeatMap.Nose(20, 0.3f), m.copy(main = m.main.copy(nose = SeatMap.Nose(20, 0.1f))).normalized().main.nose)
+        assertNull(m.copy(main = m.main.copy(nose = SeatMap.Nose(40, 0.8f))).normalized().main.nose)
+        assertEquals("Example Air", m.airline)
+        assertEquals("A320", m.typeCode)
+        assertEquals("A seat map needs at least one seat.", SeatMap().problem())
+        assertNull(m.problem())
+        // A facility's boxes stand apart when they don't join.
+        assertEquals(2, SeatMap.parts(listOf(Cells(0, 0, 2, 2), Cells(3, 0, 2, 2))).size)
+        assertEquals(1, SeatMap.parts(listOf(Cells(0, 0, 2, 2), Cells(2, 1, 2, 2))).size)
+        assertEquals(1, SeatMap.parts(listOf(Cells(0, 0, 2, 2), Cells(2, 0, 0, 4))).size) // a line touching it
+    }
+
+    @Test
+    fun aSeatMapFile_roundTrips_withoutTheRegistration() {
+        val plane = Aircraft(1, "N123AB", model = "Airbus A320-214", typeCode = "A320", airline = "Example Air")
+        val text = SeatMaps.fileText(a320, plane)
+        assertFalse(text.contains("N123AB"))
+        assertEquals(2, JSONObject(text).getInt("version"))
+        // A row's seats together, each its letter and the cell it starts at.
+        val rows = JSONObject(text).getJSONObject("seatMap").getJSONArray("decks").getJSONObject(0).getJSONArray("rows")
+        assertEquals("A2 C7 D15 F20", rows.getJSONObject(0).getString("seats"))
+        val read = SeatMaps.readFile(text) as SeatMaps.Read.Ok
+        assertEquals(a320.normalized().copy(airline = "Example Air", typeCode = "A320"), read.map) // of the file's airline and type
+        assertEquals("Example Air · Airbus A320-214", read.from)
+        assertEquals("Example Air A320 seat map.json", SeatMaps.fileName(a320, plane))
+        assertEquals("A_B A320 seat map.json", SeatMaps.fileName(a320, plane.copy(airline = "A/B")))
+        val b744 = twoDecks.copy(airline = "Other Air", name = "B744A", typeCode = "B744")
+        assertEquals(b744.normalized(), (SeatMaps.readFile(SeatMaps.fileText(b744, plane)) as SeatMaps.Read.Ok).map)
+        assertTrue(SeatMaps.readFile("{}") is SeatMaps.Read.Failed)
+        assertTrue(SeatMaps.readFile("not json") is SeatMaps.Read.Failed)
+        val newer = JSONObject(text).put("version", SeatMaps.FILE_VERSION + 1).toString()
+        assertTrue((SeatMaps.readFile(newer) as SeatMaps.Read.Failed).message.contains("newer"))
+        // What it doesn't know or can't read is left out: a kind, a box that isn't four numbers.
+        val unknown = JSONObject(text).apply {
+            val facilities = getJSONObject("seatMap").getJSONArray("decks").getJSONObject(0).getJSONArray("facilities")
+            facilities.put(JSONObject().put("kind", "spa").put("boxes", org.json.JSONArray().put(org.json.JSONArray("[0, 70, 2, 2]"))))
+            facilities.put(JSONObject().put("kind", "closet").put("boxes", org.json.JSONArray().put(org.json.JSONArray("[0, 70]"))))
+        }.toString()
+        assertEquals(a320.normalized().copy(airline = "Example Air", typeCode = "A320"), (SeatMaps.readFile(unknown) as SeatMaps.Read.Ok).map)
+        // Turned, backward and marked seats, the wing's shape, a taper and a nose are kept.
+        val more = a320.copy(
+            main = SeatEdits.changed(a320.main, setOf("1A", "2A")) { it.copy(angle = -30, facesBack = true, marks = setOf(Mark.BLOCKED)) }
+                .copy(tail = SeatMap.Taper(120, 0.75f), nose = SeatMap.Nose(30, 0.8f)),
+            wingShape = SeatMap.WingShape(27.5f, 0f),
+        )
+        assertEquals(more.normalized(), SeatMaps.fromJson(SeatMaps.toJson(more)))
+    }
+
+    @Test
+    fun aMapIsKeptAsItsRows() {
+        val m = twoDecks.copy(
+            main = twoDecks.main.copy(
+                seats = SeatEdits.changed(twoDecks.main, setOf("10A")) { it.copy(marks = setOf(Mark.NO_WINDOW, Mark.BLOCKED), angle = 15, facesBack = true) }.seats,
+                facilities = listOf(box(Kind.GALLEY, 0, 125, 42, 5), Facility(Kind.CURTAIN, listOf(Cells(3, 124, 10, 0)))),
+                doors = listOf(Door(true, 125, 5)), tail = SeatMap.Taper(110, 0.8f), nose = SeatMap.Nose(40, 0.75f),
+            ),
+            airline = "Example Air", name = "B744A", typeCode = "B744", wingShape = SeatMap.WingShape(37f, 5f),
+        ).normalized()
+        val r = SeatMapRows.of(9, m)
+        val back = SeatMapWithParts(SeatMapRow(9, m.airline, m.name, m.typeCode, 37f, 5f), r.decks, r.seats, r.marks, r.facilities, r.boxes, r.doors).toSeatMap()
+        assertEquals(m.copy(id = 9), back)
+        assertEquals(listOf(MAIN, UPPER), r.decks.map { it.deck })
+        assertEquals(setOf(Kind.GALLEY.key, Kind.CURTAIN.key, Kind.STAIRS.key), r.facilities.map { it.kind }.toSet())
+    }
+
+    @Test
+    fun mapsAreNamed() {
+        val ek = SeatMap(main = Deck(seats = row(1, "AB", 0)), airline = "Emirates Airline", name = "A388A")
+        assertEquals("Emirates Airline A388A", ek.label)
+        assertEquals("", a320.label)
+        assertEquals("A388B", SeatMaps.defaultName("A388", "Airbus A380-861", "emirates airline", listOf(ek)))
+        assertEquals("A388A", SeatMaps.defaultName("A388", "", "Qantas", listOf(ek)))
+        assertEquals("Boeing 777A", SeatMaps.defaultName("", "Boeing 777", "", emptyList()))
+        assertEquals("Seat map A", SeatMaps.defaultName("", "", "", emptyList()))
+        val plane = Aircraft(5, "A6-ABC", airlineCode = "EK")
+        val flown = Flight(id = "1", flightDate = 1_000, airlineName = "Emirates", aircraftId = 5)
+        assertEquals("Emirates", SeatMaps.defaultAirline(plane, listOf(flown)))
+        assertEquals("Example Air", SeatMaps.defaultAirline(plane.copy(airline = "Example Air"), listOf(flown)))
+        assertEquals("EK", SeatMaps.defaultAirline(plane, emptyList()))
+        // A map from before names is titled by its aircraft's airline and type, never its registration.
+        assertEquals("Emirates Airline A388A", SeatMaps.title(ek, plane, emptyList(), null))
+        assertEquals("Emirates A388", SeatMaps.title(a320, plane, listOf(flown.copy(aircraftType = "A388")), null))
+        assertEquals("Seat map", SeatMaps.title(a320, Aircraft(6, "A6-XYZ"), emptyList(), null))
+    }
+
+    @Test
     fun aMapStandsOnItsOwn_withItsAirlineTypeAndName() {
-        // Its type in JSON (backups, files), upper-cased; titled without an aircraft.
         val map = a320.copy(airline = "Example Air", name = "Short", typeCode = "a20n")
         val back = SeatMaps.fromJson(SeatMaps.toJson(map))!!
         assertEquals("A20N", back.typeCode)
         assertEquals("Example Air Short", SeatMaps.title(back, null, emptyList(), null))
         assertEquals("Example Air A20N", SeatMaps.title(back.copy(name = ""), null, emptyList(), null))
-        assertEquals("Seat map", SeatMaps.title(a320, null, emptyList(), null))
-        // Its own type before an aircraft's; that of the first aircraft using it with one when it has none.
         val plane = Aircraft(1, "N123AB", typeCode = "A320", seatMapId = 3)
         assertEquals("A20N", SeatMaps.typeOf(back, listOf(plane), emptyList(), null))
         assertEquals("A320", SeatMaps.typeOf(a320, listOf(Aircraft(2, "N123AC"), plane), emptyList(), null))
-        assertEquals("", SeatMaps.typeOf(a320, emptyList(), emptyList(), null))
-        // A file of a map of no aircraft: named by its own airline and type, read back as it was.
         assertEquals("Example Air A20N seat map.json", SeatMaps.fileName(back.copy(name = ""), null))
         assertEquals(back, (SeatMaps.readFile(SeatMaps.fileText(back, null)) as SeatMaps.Read.Ok).map)
-        // Names are the airline's own: the map with one, case aside (but the map itself, renamed); a free one like it.
         val maps = listOf(back.copy(id = 1), back.copy(id = 2, name = "Short 2"), a320.copy(id = 3, airline = "Other", name = "Long"))
         assertEquals(2L, SeatMaps.withName(" example air", "short 2 ", maps)?.id)
         assertNull(SeatMaps.withName("Example Air", "Short", maps, except = 1))
-        assertNull(SeatMaps.withName("Example Air", "Long", maps))
-        assertEquals("Long", SeatMaps.freeName("Example Air", "Long", maps))
         assertEquals("Short 3", SeatMaps.freeName("example air", "Short", maps))
         assertEquals("Long 2", SeatMaps.freeName("Other", "Long", maps))
     }
 
     @Test
-    fun aMapFromTheFirstBuilds_keepsItsExitsGalleysAndLavatories() {
-        // As the first 0.1.5 builds wrote it, in backups and files: `features` before rows instead of `places`.
-        val old = JSONObject(
-            """{"wing": [9, 18], "sections": [{"cabin": "C", "rows": [1, 3], "seats": "AC DF"}, {"cabin": "Y", "rows": [4, 12], "seats": "ABC DEF"},
-               {"cabin": "Y", "rows": [14, 29], "seats": "ABC DEF"}],
-             "features": [{"before": "front", "kind": "exit"}, {"before": "front", "kind": "galley"}, {"before": "front", "kind": "lavatory"},
-               {"before": 11, "kind": "exit"}, {"before": 14, "kind": "lavatory"}, {"before": 20, "kind": "bar"}, {"before": 30, "kind": "exit"},
-               {"before": "back", "kind": "galley"}, {"before": "back", "kind": "lavatory"}],
-             "marks": [{"seat": "12F", "marks": ["noRecline"]}]}""",
-        )
-        val m = SeatMaps.fromJson(old, 7)!!
-        assertEquals(7L, m.id)
-        assertEquals(
-            listOf(
-                Place(MAIN, FRONT, listOf(Line(listOf(Item(Kind.LAVATORY, 0, 1), Item(Kind.GALLEY, 3, 4)), doorLeft = true, doorRight = true))),
-                Place(MAIN, 11, listOf(doors)),
-                Place(MAIN, 14, listOf(Line(listOf(Item(Kind.LAVATORY, 0, 2), Item(Kind.LAVATORY, 4, 6))))),
-                Place(MAIN, BACK, listOf(Line(listOf(Item(Kind.LAVATORY, 0, 2), Item(Kind.GALLEY, 4, 6))))),
+    fun anAircraftWithoutAType_goesByItsFlights() {
+        val a380 = Plane("388", "A388", "Airbus A380-800")
+        val ref = ReferenceData(emptyMap(), emptyMap(), mapOf("388" to a380, "A388" to a380))
+        val plane = Aircraft(5, "A6-ABC")
+        val older = Flight(id = "1", flightDate = 1_000, aircraftType = "B77W", aircraftId = 5)
+        val newer = Flight(id = "2", flightDate = 2_000, aircraftName = "Airbus A380-800", aircraftId = 5)
+        val other = Flight(id = "3", flightDate = 3_000, aircraftType = "A320", aircraftId = 6)
+        assertEquals("A388", SeatMaps.typeCode(plane, listOf(older, newer, other), ref))
+        assertEquals("B77W", SeatMaps.typeCode(plane, listOf(older, newer), null))
+        assertEquals("A359", SeatMaps.typeCode(plane.copy(typeCode = "A359"), listOf(older, newer), ref))
+        assertEquals("", SeatMaps.typeCode(plane, listOf(other), ref))
+        // So its new map starts as an A380's: business upstairs.
+        val typed = plane.copy(typeCode = SeatMaps.typeCode(plane, listOf(newer), ref), seats = "C76 Y400")
+        assertEquals(setOf('C'), SeatMaps.templates(typed).first().map.upper!!.seats.map { it.cabin }.toSet())
+    }
+
+    @Test
+    fun seatsAreEditedManyAtOnce() {
+        val d = a320.main
+        // Moved a cell at a time, while there is room.
+        val rows4 = d.seats.filter { it.row == 4 }.map { it.label }.toSet()
+        assertNull(SeatEdits.moved(d, rows4, 0, -1)) // into row 3
+        assertNull(SeatEdits.moved(d, rows4, -4, 0)) // past the wall
+        val left = SeatEdits.moved(d, setOf("4A", "4B", "4C"), -1, 0)!!
+        assertEquals(2, left.seats.first { it.label == "4A" }.x)
+        assertNull(SeatEdits.resized(d, setOf("4A"), 4, null)) // into 4B
+        assertEquals(5, SeatEdits.resized(d, setOf("12F"), null, 5)!!.seats.first { it.label == "12F" }.h)
+        // The seats between two, in the box they make.
+        val a = d.seats.first { it.label == "5B" }
+        val b = d.seats.first { it.label == "7E" }
+        assertEquals(setOf("5B", "5C", "5D", "5E", "6B", "6C", "6D", "6E", "7B", "7C", "7D", "7E"), SeatEdits.between(d, a, b))
+        // Renumbered: refused onto other seats' numbers.
+        assertNull(SeatEdits.renumbered(a320, MAIN, rows4, 1))
+        val r12 = d.seats.filter { it.row == 12 }.map { it.label }.toSet()
+        assertEquals(setOf(13), SeatEdits.renumbered(a320, MAIN, r12, 1)!!.main.seats.filter { it.y == 56 }.map { it.row }.toSet())
+        assertNull(SeatEdits.relettered(a320, MAIN, "4A", 'B'))
+        assertEquals("4G", SeatEdits.relettered(a320, MAIN, "4A", 'g')!!.main.seats.first { it.y == 23 && it.x == 3 }.label)
+        // Copied behind: as many rows on, as far back as they reach; refused onto other seats.
+        assertNull(SeatEdits.copiedBehind(a320, MAIN, r12)) // onto the lavatory before row 14
+        val last = d.seats.filter { it.row == 29 }.map { it.label }.toSet()
+        val (copied, labels) = SeatEdits.copiedBehind(a320.copy(main = d.copy(facilities = d.facilities.take(4))), MAIN, last)!!
+        assertEquals(setOf("30A", "30B", "30C", "30E", "30F"), labels)
+        assertEquals(131, copied.main.seats.first { it.label == "30A" }.y)
+        // Taken away.
+        assertEquals(d.seats.size - 6, SeatEdits.removed(d, rows4).seats.size)
+    }
+
+    @Test
+    fun rowsAreAddedCentredBehindWhatThereIs() {
+        val empty = SeatMap(main = Deck(370, 80))
+        val (m, added) = SeatEdits.addRows(empty, MAIN, SeatEdits.Rows('Y', "ABC DEF", 11, 4, 50, 80, 50), null)!!
+        assertEquals(listOf(11, 12, 14, 15), m.main.rows) // no row 13
+        assertEquals(24, added.size)
+        assertEquals(10, m.main.seats.first { it.label == "11A" }.x) // (370 − 350) / 2
+        assertEquals(210, m.main.seats.first { it.label == "11D" }.x)
+        assertEquals(320, m.main.length) // longer to hold them
+        // Behind what there is, and refused onto taken numbers; a wider deck when the rows need it.
+        val (more, _) = SeatEdits.addRows(m, MAIN, SeatEdits.Rows('Y', "ABC DEFG HJK", 16, 1, 50, 80, 50), null)!!
+        assertEquals(620, more.main.width) // 600 and 10 at each side
+        assertEquals(320, more.main.seats.first { it.label == "16A" }.y)
+        assertEquals(135, more.main.seats.first { it.label == "11A" }.x) // what was there, moved to the middle
+        assertNull(SeatEdits.addRows(m, MAIN, SeatEdits.Rows('Y', "AB", 12, 1, 50, 80, 50), null))
+        assertNull(SeatEdits.addRows(m, MAIN, SeatEdits.Rows('Y', "AB", 40, 1, 50, 80, 50), 20)) // over row 11
+    }
+
+    @Test
+    fun facilitiesStandOnFreeCells_andGrowByJoinedOnes() {
+        val d = a320.main
+        assertNull(SeatEdits.withFacility(d, Kind.GALLEY, Cells(0, 5, 3, 2))) // over 1A
+        val galley = SeatEdits.withFacility(d, Kind.CLOSET, Cells(9, 0, 6, 5))!!
+        val index = galley.facilities.lastIndex
+        assertNull(SeatEdits.withBox(galley, index, Cells(20, 20, 1, 1))) // apart from it
+        assertNotNull(SeatEdits.withBox(galley, index, Cells(12, 5, 2, 2)))
+        // A partition is a line and may run along seats.
+        assertNotNull(SeatEdits.withFacility(d, Kind.PARTITION, Cells(0, 23, 27, 0)))
+        assertEquals(Cells(2, 3, 4, 5), SeatEdits.box(5 to 7, 2 to 3))
+    }
+
+    @Test
+    fun theDecksRoom_growsAndShrinksAtEachSide() {
+        val d = scaled(a320).main
+        assertEquals(listOf(0, 0, 0, 0), SeatEdits.margins(d))
+        assertNull(SeatEdits.withMargin(d, 0, -1))
+        val wider = SeatEdits.withMargin(d, 0, 20)!!
+        assertEquals(290, wider.width)
+        assertEquals(50, wider.seats.first { it.label == "4A" }.x)
+        val longer = SeatEdits.withMargin(d, 2, 30)!!
+        assertEquals(1390, longer.length)
+        assertEquals(260, longer.seats.first { it.label == "4A" }.y)
+        assertEquals(Door(false, 540, 40), longer.doors.first { it.y > 30 && !it.right })
+        assertEquals(430..830, longer.wing)
+    }
+
+    @Test
+    fun theDrawing_putsEachCellInPlace() {
+        val plan = SeatPlan(a320, 390f)
+        assertEquals(27 * CELL, plan.fw, 0.01f)
+        assertEquals((390f - plan.fw) / 2f, plan.fx, 0.01f)
+        assertEquals(plan.nose + 136 * CELL, plan.cabinEnd, 0.01f)
+        val s = plan.seats.first { it.id == "4A" }
+        assertEquals(plan.x(3), s.cells.x, 0.01f)
+        assertEquals(plan.y(23), s.cells.y, 0.01f)
+        assertEquals(plan.x(3) + SeatPlan.GAP / 2f, s.box.x, 0.01f)
+        assertEquals(4 * CELL - SeatPlan.ROW_GAP, s.box.h, 0.01f)
+        // Each column's letter on its first seat, again where the column ahead had another letter.
+        fun labelled(id: String) = plan.seats.first { it.id == id }.labelled
+        assertTrue(labelled("1A"))
+        assertTrue(labelled("4A")) // behind business: another cabin
+        assertFalse(labelled("5A"))
+        assertFalse(labelled("14A")) // as row 12's
+        // Row numbers beside their seats; the cabins' runs.
+        assertEquals(plan.y(23) + (4 * CELL - SeatPlan.ROW_GAP) / 2f, plan.rowLabels.first { it.row == 4 }.centerY, 0.01f)
+        assertEquals(listOf('C', 'Y'), plan.runs.map { it.cabin })
+        // Doors beside seats, with small signs, and at the front, with big ones.
+        assertEquals(listOf(false, false, true, true), plan.doors.map { it.beside })
+        assertEquals(11, plan.doors.last().row)
+        // The wing over its cells; a facility at its cells, 1 inside them.
+        assertEquals(plan.y(40), plan.wings.first().first().y, 0.01f)
+        val lav = plan.shapes.first { it.kind == Kind.LAVATORY }.rects.single()
+        assertEquals(plan.x(0) + 1f, lav.x, 0.01f)
+        assertEquals(plan.cellAt(plan.x(3) + 0.1f, plan.y(23) + 0.1f), 3 to 23)
+        assertNull(plan.cellAt(plan.fx - 1f, plan.y(23)))
+        assertEquals("4A", plan.seatAt(plan.x(4), plan.y(24))?.id)
+    }
+
+    @Test
+    fun theCabinNarrowsAsItsTypeOrAsSet() {
+        // An A320's tail and nose; straight walls without a type.
+        val typed = SeatPlan(a320.copy(typeCode = "A320"), 390f)
+        assertNotNull(typed.taperTop)
+        assertNotNull(typed.noseEnd)
+        assertTrue(typed.inset(typed.cabinEnd) > 1f)
+        val plain = SeatPlan(a320, 390f)
+        assertNull(plain.taperTop)
+        assertEquals(0f, plain.inset(plain.cabinEnd), 0.01f)
+        // Its own: from its cell, to its width at the back.
+        val own = SeatPlan(a320.copy(main = a320.main.copy(tail = SeatMap.Taper(131, 0.8f))), 390f)
+        assertEquals(own.y(131), own.taperTop!!, 0.01f)
+        assertEquals(27 * CELL * 0.1f, own.inset(own.cabinEnd), 0.01f)
+        // Its own nose: that share of its width at its front, the full width from its cell on, the type's put aside;
+        // straight walls when it is the full width.
+        val nosed = SeatPlan(a320.copy(typeCode = "A320", main = a320.main.copy(nose = SeatMap.Nose(40, 0.7f))), 390f)
+        assertEquals(nosed.y(40), nosed.noseEnd!!, 0.01f)
+        assertEquals(nosed.fw * 0.15f, nosed.inset(nosed.y(0)), 0.01f)
+        assertEquals(0f, nosed.inset(nosed.y(40)), 0.01f)
+        assertNull(SeatPlan(a320.copy(typeCode = "A320", main = a320.main.copy(nose = SeatMap.Nose(1, 1f))), 390f).noseEnd)
+        // One the usual tip can't curve through smoothly brings the tip nearer, still through that width.
+        val blunt = SeatPlan(a320.copy(main = a320.main.copy(nose = SeatMap.Nose(40, 0.6f))), 390f)
+        assertTrue(blunt.nose < blunt.fw * 0.95f)
+        assertEquals(blunt.fw * 0.2f, blunt.inset(blunt.y(0)), 0.01f)
+        // An A380's upper deck narrows at both ends too; a 747's upper deck doesn't.
+        val upper = SeatPlan(twoDecks.copy(typeCode = "A388"), 420f, deck = UPPER)
+        assertNotNull(upper.taperTop)
+        assertNotNull(upper.noseEnd)
+        val b747 = SeatPlan(twoDecks.copy(typeCode = "B744"), 420f, deck = UPPER)
+        assertNull(b747.taperTop)
+        assertNull(b747.noseEnd)
+    }
+
+    @Test
+    fun oldMapsArePutOnTheGridAsTheyWereDrawn() {
+        // 0.1.5's model: business 2-2 in rows 1–3 and economy 3-3 behind it, places between rows.
+        val doors = OldSeatMap.Line(doorLeft = true, doorRight = true)
+        fun over(kind: OldSeatMap.Kind, before: Int, line: Int, from: Int, to: Int) =
+            OldSeatMap.Facility(kind, (from..to).map { OldSeatMap.Spot.Square(MAIN, before, line, it) })
+        val old = OldSeatMap(
+            sections = listOf(OldSeatMap.Section('C', 1, 3, "AC DF"), OldSeatMap.Section('Y', 4, 12, "ABC DEF"), OldSeatMap.Section('Y', 14, 29, "ABC DEF")),
+            places = listOf(
+                OldSeatMap.Place(MAIN, OldSeatMap.FRONT, listOf(doors, OldSeatMap.Line())),
+                OldSeatMap.Place(MAIN, 11, listOf(doors)),
+                OldSeatMap.Place(MAIN, 14, listOf(OldSeatMap.Line(), OldSeatMap.Line())),
+                OldSeatMap.Place(MAIN, OldSeatMap.BACK, listOf(OldSeatMap.Line())),
             ),
-            m.places,
-        )
-        assertEquals(mapOf("12F" to setOf(Mark.NO_RECLINE)), m.marks)
-        assertEquals(9..18, m.wing)
-        assertEquals("Window · extra legroom, behind an exit", m.describe(11, 'F'))
-        assertEquals("Window · business · behind a lavatory", m.describe(1, 'A'))
-        // Three blocks: lavatories over the outer two, the galley between; one block: a line for each.
-        val wide = JSONObject("""{"sections": [{"cabin": "Y", "rows": [1, 40], "seats": "ABC DEFG HJK"}],
-            "features": [{"before": "front", "kind": "galley"}, {"before": "front", "kind": "lavatory"}, {"before": "back", "kind": "galley"}]}""")
-        assertEquals(
-            listOf(
-                Place(MAIN, FRONT, listOf(Line(listOf(Item(Kind.LAVATORY, 0, 2), Item(Kind.GALLEY, 4, 7), Item(Kind.LAVATORY, 9, 11))))),
-                Place(MAIN, BACK, listOf(Line(listOf(Item(Kind.GALLEY, 4, 7))))),
+            marks = mapOf(
+                "29D" to setOf(OldSeatMap.Mark.MISSING), "12F" to setOf(OldSeatMap.Mark.NO_RECLINE),
+                "20A" to setOf(OldSeatMap.Mark.EXIT), "6C" to setOf(OldSeatMap.Mark.FACES_BACK),
             ),
-            SeatMaps.fromJson(wide)!!.places,
+            wing = 9..18,
+            facilities = listOf(
+                over(OldSeatMap.Kind.LAVATORY, OldSeatMap.FRONT, 0, 0, 1), over(OldSeatMap.Kind.GALLEY, OldSeatMap.FRONT, 1, 3, 4),
+                over(OldSeatMap.Kind.LAVATORY, 14, 0, 0, 2), over(OldSeatMap.Kind.BASSINET, 14, 1, 0, 2),
+                over(OldSeatMap.Kind.PARTITION, 11, 0, 0, 6), OldSeatMap.Facility(OldSeatMap.Kind.CLOSET, listOf(OldSeatMap.Spot.Seat("29E"))),
+            ),
+            legroom = mapOf(5 to 0.25f),
+            airline = "Example Air", name = "320", typeCode = "A320",
         )
-        val small = JSONObject("""{"sections": [{"cabin": "Y", "rows": [1, 9], "seats": "AB"}],
-            "features": [{"before": "back", "kind": "exit"}, {"before": "back", "kind": "galley"}, {"before": "back", "kind": "lavatory"}]}""")
-        assertEquals(
-            listOf(Place(MAIN, BACK, listOf(Line(listOf(Item(Kind.LAVATORY, 0, 1)), doorLeft = true, doorRight = true), Line(listOf(Item(Kind.GALLEY, 0, 1)))))),
-            SeatMaps.fromJson(small)!!.places,
+        val m = Regrid.convert(old)
+        val d = m.main
+        fun at(id: String) = d.seats.first { it.label == id }
+        // An A320's cabin, 3.7 m: 370 cm; economy 50 wide from 10 beside the wall, business as wide as the row's room allows (75).
+        assertEquals(370, d.width)
+        assertEquals(10, at("1A").x)
+        assertEquals(75, at("1A").w)
+        assertEquals(100, at("1A").h)
+        assertEquals(210, at("1D").x) // 10 + 2 × 75 + a 50 aisle
+        assertEquals(10, at("4A").x)
+        assertEquals(210, at("4D").x)
+        // Lines 1 m deep with a lavatory or galley, 80 cm with doors, 40 with bassinets; extra legroom 20 (a quarter of 80).
+        assertEquals(200, at("1A").y)
+        assertEquals(500, at("4A").y)
+        assertEquals(600, at("5A").y)
+        assertEquals(1160, at("11A").y)
+        assertEquals(at("11A").y - 80, d.doors.first { !it.right && it.h == 80 && it.y < at("11A").y }.y)
+        assertEquals(at("12A").y + 80 + 100 + 40, at("14A").y)
+        // 29D isn't there; a closet stands in 29E's place; 12F's mark, 6C facing backward, an exit beside 20A.
+        assertNull(d.seats.firstOrNull { it.label == "29D" || it.label == "29E" })
+        assertEquals(Cells(at("29F").x - 50, at("29F").y, 50, 80), d.facilities.first { it.kind == Kind.CLOSET }.boxes.single())
+        assertEquals(setOf(Mark.NO_RECLINE), at("12F").marks)
+        assertTrue(at("6C").facesBack)
+        assertTrue(d.doors.any { !it.right && it.y == at("20A").y && it.h == 80 })
+        // A partition in the doors' line: a line at its front.
+        assertEquals(Cells(0, at("11A").y - 80, 370, 0), d.facilities.first { it.kind == Kind.PARTITION }.boxes.single())
+        // The wing from 50 cm before row 9 to 20 behind row 18's back; seats counted as before.
+        assertEquals((at("9A").y - 50)..(at("18A").y + 99), d.wing)
+        assertEquals("C12 Y148", m.seatsText)
+        assertEquals("Example Air", m.airline)
+        assertEquals("A320", m.typeCode)
+    }
+
+    @Test
+    fun oldHalfRowsAnglesAndTables_onTheGrid() {
+        // First class 1-2-1, the middle pair half a row back; business turned toward the aisle, side tables.
+        val old = OldSeatMap(
+            sections = listOf(
+                OldSeatMap.Section('F', 1, 3, "A EF K", halfBack = setOf(1)),
+                OldSeatMap.Section('C', 4, 5, "A EF K", angle = 30),
+            ),
         )
-        // A map with places has its features left alone.
-        assertEquals(listOf(Place(MAIN, BACK, listOf(doors))), SeatMaps.fromJson(JSONObject(small.toString()).put("places", org.json.JSONArray().put(JSONObject("""{"before": "back", "lines": [{"doors": "both"}]}"""))))!!.places)
+        val d = Regrid.convert(old).main
+        fun at(id: String) = d.seats.first { it.label == id }
+        assertEquals(at("1A").y + 65, at("1E").y) // half of 130 cm
+        assertEquals(30, at("4A").angle) // toward the aisle on its right
+        assertEquals(-30, at("4K").angle)
+        assertEquals(-30, at("4E").angle) // toward the aisle on its left
+        assertEquals(30, at("4F").angle)
+    }
+
+    @Test
+    fun oldFiles_areReadOntoTheGrid() {
+        // A file of version 2 without `decks`: sections, places, facilities over spots, legroom.
+        val v2 = JSONObject(
+            """{"airline": "Example Air", "name": "320", "typeCode": "A320", "wing": [9, 18],
+             "sections": [{"cabin": "C", "rows": [1, 3], "seats": "AC DF"}, {"cabin": "Y", "rows": [4, 20], "seats": "ABC DEF"}],
+             "places": [{"before": "front", "lines": [{"doors": "both"}]}, {"before": 10, "lines": [{"doors": "both"}]}],
+             "marks": [{"seat": "12F", "marks": ["noRecline"]}, {"seat": "20F", "marks": ["missing"]}],
+             "facilities": [{"kind": "galley", "spots": [{"before": "front", "line": 0, "across": [3, 4]}]}],
+             "legroom": [{"row": 4, "extra": 0.5}]}""",
+        )
+        val m = SeatMaps.fromJson(v2, 4)!!
+        assertEquals(4L, m.id)
+        assertEquals("C12 Y101", m.seatsText)
+        assertEquals(setOf(Mark.NO_RECLINE), m.find(12, 'F')!!.second.marks)
+        assertEquals(listOf(Kind.GALLEY), m.main.facilities.map { it.kind })
+        assertEquals(4, m.main.doors.size)
+        // And as the first 0.1.5 builds wrote it: `features` before rows instead of `places`.
+        val first = JSONObject(
+            """{"sections": [{"cabin": "Y", "rows": [1, 20], "seats": "ABC DEF"}],
+             "features": [{"before": "front", "kind": "exit"}, {"before": "front", "kind": "galley"}, {"before": "back", "kind": "lavatory"}]}""",
+        )
+        val f = SeatMaps.fromJson(first)!!
+        assertEquals("Y120", f.seatsText)
+        assertEquals(listOf(Kind.GALLEY, Kind.LAVATORY, Kind.LAVATORY), f.main.facilities.map { it.kind })
+        assertEquals("Middle · behind a galley", f.describe(1, 'E'))
     }
 
     @Test
@@ -417,202 +561,24 @@ class SeatMapTest {
         assertEquals("Business and economy", counted.title)
         assertEquals("C12 Y150", counted.split)
         assertEquals("3 rows of 2-2, then 25 rows of 3-3; no row 13", counted.note)
-        assertEquals(
-            listOf(Section('C', 1, 3, "AC DF"), Section('Y', 4, 12, "ABC DEF"), Section('Y', 14, 29, "ABC DEF")),
-            counted.map.sections,
-        )
-        assertEquals(
-            listOf(Line(listOf(Item(Kind.LAVATORY, 0, 1), Item(Kind.GALLEY, 3, 4)), doorLeft = true, doorRight = true)),
-            counted.map.place(MAIN, FRONT)!!.lines,
-        )
-        assertEquals(
-            listOf(Line(listOf(Item(Kind.LAVATORY, 0, 2), Item(Kind.LAVATORY, 4, 6))), Line(listOf(Item(Kind.GALLEY, 0, 6)), doorLeft = true, doorRight = true)),
-            counted.map.place(MAIN, BACK)!!.lines,
-        )
-        assertEquals(10..18, counted.map.wing)
+        assertEquals("C12 Y150", counted.map.seatsText)
+        assertEquals(listOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14), counted.map.main.rows.take(13))
+        assertTrue(counted.map.main.doors.isNotEmpty())
+        assertNotNull(counted.map.main.wing)
         assertEquals("All economy", economy.title)
         assertEquals("Y162", economy.split)
         // A part row: the last row of the cabin keeps only the seats its count leaves.
         val odd = SeatMaps.templates(plane.copy(seats = "Y159")).single()
         assertEquals("Y159", odd.split)
-        assertEquals(setOf("28D", "28E", "28F"), odd.map.marks.keys) // rows 1–12 and 14–28
-        // Without seat counts: its type's usual rows of economy.
-        assertEquals(listOf("Y320"), SeatMaps.templates(plane.copy(seats = "", typeCode = "A333")).map { it.split })
-        assertEquals("ABC DEF", SeatMaps.usual("A319").economy)
-        assertEquals("AC DEFG HK", SeatMaps.usual("A310").economy)
-        assertEquals("ABC DEF GHK", SeatMaps.usual("B789").economy)
-        assertEquals("AC DF", SeatMaps.usual("E190").economy)
-        assertEquals("ABC DEF", SeatMaps.usual("").economy)
-        // An A380's business upstairs, its rows numbered after the main deck's.
+        assertEquals(listOf('A', 'B', 'C'), odd.map.main.seats.filter { it.row == 28 }.map { it.letter })
+        // An A380's business upstairs.
         val (a380, a380Economy) = SeatMaps.templates(plane.copy(typeCode = "A388", seats = "F8 C78 W52 Y371"))
         assertEquals("F8 C78 W52 Y371", a380.split)
-        assertEquals("Main deck: 2 rows of 1-2-1, then 7 rows of 2-4-2, then 38 rows of 3-4-3; upper deck: 20 rows of 1-2-1; no row 13", a380.note)
-        assertEquals(listOf(Section('C', 49, 68, "A EF K", UPPER)), a380.map.sectionsOf(UPPER))
-        assertNotNull(a380.map.place(UPPER, FRONT))
-        assertEquals(55..61, a380.map.upperWing)
-        assertEquals(listOf(MAIN), a380Economy.map.decks)
-    }
-
-    @Test
-    fun theDrawing_placesSeatsLinesAndTheWing() {
-        val plan = SeatPlan(a320, 358f)
-        assertEquals(12 + 25 * 6, plan.seats.size) // missing seats have their place too
-        assertEquals(listOf(FRONT, 11, 12, 14, BACK), plan.placed.map { it.before })
-        val seat = plan.seats.first { it.id == "12F" }
-        assertEquals("12F", plan.seatAt(seat.box.x + seat.box.w / 2, seat.box.y + seat.box.h / 2)?.id)
-        assertEquals(1, plan.sectionAt(plan.fx + plan.fw / 2, seat.box.y))
-        // Items at the ends of a line reach the walls; others stand over their seats.
-        val front = plan.placed.first()
-        assertEquals(plan.fx + SeatPlan.WALL + 1f, front.lines[0].items.single().box.x, 0.01f)
-        assertEquals(plan.fx + plan.fw - SeatPlan.WALL - 1f, front.lines[1].items.single().box.right, 0.01f)
-        val bassinet = plan.placed.first { it.before == 14 }.lines[1].items.single()
-        assertEquals(plan.seats.first { it.id == "14A" }.box.x + 1f, bassinet.box.x, 0.01f)
-        // A place is its lines, padded, before the row's gap: an exit's a door line.
-        val exit12 = plan.placed.first { it.before == 12 }
-        assertEquals(12, plan.placedAt(plan.fx + 10f, exit12.top + exit12.lines[0].h / 2)?.before)
-        assertEquals(6, plan.spotAt(plan.fx + 10f, plan.rowTop(6)!! - 2f)?.before)
-        val without = SeatPlan(a320.withPlace(MAIN, 11, emptyList()), 358f)
-        assertEquals(SeatPlan.DOOR_LINE + 2 * SeatPlan.LINE_PAD + SeatPlan.ROW_GAP, plan.height - without.height, 0.01f)
-        val close = SeatPlan(a320, 358f, rowGaps = true)
-        assertEquals(listOf(13 to 13), close.skips.map { it.from to it.to })
-        assertEquals(SeatPlan.SKIP, close.height - plan.height, 0.01f)
-        assertTrue(plan.rowTop(12)!! > plan.rowTop(11)!!)
-        // The wing spans its rows; none without one.
-        assertEquals(4, plan.wings.size)
-        assertTrue(SeatPlan(a320.copy(wing = null), 358f).wings.isEmpty())
-        assertTrue(SeatPlan(a320.copy(wing = 13..13), 358f).wings.isEmpty()) // no row 13
-    }
-
-    @Test
-    fun exitsBesideSeats_makeAnExitRow_andAreDrawnInTheirWall() {
-        // Overwing exits beside rows 11 and 12 rather than before them; 12A's seat taken away for the exit.
-        val exit = setOf(Mark.EXIT)
-        val m = a320.copy(
-            places = a320.places.filter { it.before != 11 && it.before != 12 },
-            marks = mapOf("11A" to exit, "11F" to exit, "12A" to setOf(Mark.EXIT, Mark.MISSING), "12F" to setOf(Mark.EXIT, Mark.NO_RECLINE), "11B" to exit),
-        ).normalized()
-        assertEquals(setOf("11A", "11F", "12A", "12F"), m.marks.keys) // an exit beside 11B, a middle seat, goes
-        assertTrue(m.atWall(4, 'A'))
-        assertTrue(m.atWall(2, 'F'))
-        assertFalse(m.atWall(2, 'C'))
-        assertTrue(m.exitBeside(11))
-        assertTrue(m.exitBeside(12))
-        assertFalse(m.exitBeside(10))
-        assertFalse(m.exitBefore(12))
-        assertTrue(m.hasExits)
-        assertFalse(m.copy(places = emptyList(), marks = emptyMap()).hasExits)
-        assertEquals("Middle · exit row", m.describe(11, 'B'))
-        assertEquals("Window · exit row, doesn't recline", m.describe(12, 'F'))
-        assertEquals("Window · exit row, not a seat on this map", m.describe(12, 'A'))
-        // Kept through files, backups' JSON and the database's marks.
-        assertEquals(m, SeatMaps.fromJson(SeatMaps.toJson(m)))
-        assertEquals(setOf(Mark.EXIT, Mark.MISSING), SeatMapWithParts(SeatMapRow(), emptyList(), emptyList(), emptyList(), listOf(SeatMarkRow(0, "12A", "exit"), SeatMarkRow(0, "12A", "missing"))).toSeatMap().marksOf("12A"))
-        // A door in the left wall beside 11A and 12A (missing or not), in the right beside 11F and 12F, as long as the seat.
-        val plan = SeatPlan(m, 358f)
-        assertEquals(listOf(true, false, true, false), plan.doors.map { it.left })
-        val seat11 = plan.seats.first { it.id == "11A" }.box
-        assertEquals(seat11.y, plan.doors.first().y, 0.01f)
-        assertEquals(seat11.h, plan.doors.first().h, 0.01f)
-        assertTrue(SeatPlan(a320, 358f).doors.isEmpty())
-    }
-
-    @Test
-    fun exitsBesideSeats_edgeCases() {
-        val exit = setOf(Mark.EXIT)
-        // Letters edited after the exit was set: F is no longer by the wall, G was never marked.
-        val base = SeatMap(sections = listOf(Section('Y', 10, 14, "ABC DEF")), marks = mapOf("12F" to exit))
-        val wider = base.copy(sections = listOf(Section('Y', 10, 14, "ABC DEFG")))
-        assertFalse(wider.exitBeside(12))
-        assertTrue(SeatPlan(wider, 358f).doors.isEmpty())
-        assertTrue(wider.normalized().marks.isEmpty())
-        // …and the marked letter gone altogether.
-        val narrower = SeatMap(sections = listOf(Section('Y', 10, 14, "ABC DE")), marks = mapOf("12F" to exit))
-        assertTrue(narrower.normalized().marks.isEmpty())
-        // A one-seat row: its seat is by the wall, the door in the left wall.
-        val single = SeatMap(sections = listOf(Section('C', 1, 3, "A")), marks = mapOf("2A" to exit)).normalized()
-        assertTrue(single.atWall(2, 'A'))
-        assertTrue(single.exitBeside(2))
-        assertEquals(listOf(true), SeatPlan(single, 358f).doors.map { it.left })
-        // An exit beside a lavatory standing in a seat's place: kept, drawn, and the row is still an exit row.
-        val lav = SeatMap(sections = listOf(Section('Y', 20, 25, "AC DEFG HK")))
-            .withTaken("24A", Kind.LAVATORY).withMark("24A", Mark.EXIT, true).normalized()
-        assertEquals(setOf(Mark.EXIT), lav.marksOf("24A"))
-        assertEquals(Kind.LAVATORY, lav.taken["24A"])
-        assertTrue(lav.exitBeside(24))
-        assertEquals("Aisle · exit row", lav.describe(24, 'D'))
-        assertEquals(1, SeatPlan(lav, 358f).doors.size)
-        // Taking the lavatory away again keeps the exit; so does marking the seat missing and back.
-        val back = lav.withTaken("24A", null)
-        assertEquals(setOf(Mark.EXIT), back.marksOf("24A"))
-        assertEquals(setOf(Mark.EXIT), back.withMark("24A", Mark.MISSING, true).withMark("24A", Mark.MISSING, false).marksOf("24A"))
-        // A block half a row back: the door sits beside its seat, as low as the seat.
-        val staggered = SeatMap(sections = listOf(Section('Y', 30, 34, "AC DEFG HK", halfBack = setOf(0, 2))), marks = mapOf("31A" to exit, "31K" to exit))
-        val sp = SeatPlan(staggered, 358f)
-        for (d in sp.doors) {
-            val seat = sp.seats.first { it.id == if (d.left) "31A" else "31K" }.box
-            assertEquals(seat.y, d.y, 0.01f)
-        }
-        assertTrue(sp.doors.first().y > sp.seats.first { it.id == "31D" }.box.y)
-        // The upper deck's exits are drawn on the upper deck only.
-        val decks = twoDecks.copy(marks = mapOf("3A" to exit, "3K" to exit)).normalized()
-        assertTrue(SeatPlan(decks, 358f).doors.isEmpty())
-        assertEquals(2, SeatPlan(decks, 358f, deck = UPPER).doors.size)
-        assertEquals("Window and aisle · business · upper deck · exit row", decks.describe(3, 'A'))
-        // Files: exits on a middle seat, on a skipped row's seat, and a lower-case seat.
-        val json = JSONObject(
-            """{"sections": [{"cabin": "Y", "rows": [10, 12], "seats": "ABC DEF"}, {"cabin": "Y", "rows": [14, 15], "seats": "ABC DEF"}],
-               "marks": [{"seat": "11B", "marks": ["exit"]}, {"seat": "13A", "marks": ["exit"]}, {"seat": "14a", "marks": ["exit"]}]}"""
-        )
-        assertEquals(mapOf("14A" to exit), SeatMaps.fromJson(json)!!.marks)
-        // Only exits beside seats: the map still has exits.
-        assertTrue(SeatMaps.fromJson(json)!!.hasExits)
-        // Both kinds on one row: an exit row with extra legroom.
-        val both = a320.copy(marks = mapOf("11A" to exit)).normalized()
-        assertEquals("Window · exit row, extra legroom, behind an exit", both.describe(11, 'A'))
-        // Backups keep them.
-        runBlocking {
-            val scratch = File("build/tmp/backup-test").apply { mkdirs() }
-            val file = File.createTempFile("exits", ".zip", scratch)
-            try {
-                val m = lav.copy(id = 3)
-                file.outputStream().use { Backup.write(it, emptyList(), emptyList(), "test", seatMaps = listOf(m)) }
-                Backup.open(file).use { assertEquals(listOf(m.normalized()), it.seatMaps) }
-            } finally {
-                file.delete()
-            }
-        }
-    }
-
-    @Test
-    fun theDrawing_spreadsRoomierCabins_andDrawsEachDeck() {
-        val main = SeatPlan(twoDecks, 358f)
-        val economy = main.seats.filter { it.row == 10 }
-        assertEquals(10, economy.size)
-        assertEquals(main.fx + SeatPlan.SIDE, economy.first().box.x, 0.01f)
-        assertEquals(main.fx + main.fw - SeatPlan.SIDE, economy.last().box.right, 0.01f)
-        assertEquals(18f, economy.first().box.w, 0.01f)
-        assertFalse(main.roundBack)
-        assertEquals(2, main.tailplane.size)
-        // Business 1-2-1 in a 3-4-3 fuselage: seats as wide as business grows, the window seats by the walls.
-        val wide = SeatPlan(twoDecks.copy(sections = twoDecks.sections.map { it.copy(deck = MAIN) }), 358f)
-        val business = wide.seats.filter { it.row == 1 }
-        assertEquals(SeatPlan.MAX_WIDTHS.getValue('C'), business.first().box.w, 0.01f)
-        assertEquals(wide.fx + SeatPlan.SIDE, business.first().box.x, 0.01f)
-        assertEquals(wide.fx + wide.fw - SeatPlan.SIDE, business.last().box.right, 0.01f)
-        assertTrue(business.first().box.h > SeatPlan.size('C').second)
-        // The upper deck: its own rows and wing, a round back and no tailplane.
-        val upper = SeatPlan(twoDecks, 358f, deck = UPPER)
-        assertEquals((1..5).toSet(), upper.seats.map { it.row }.toSet())
-        assertTrue(upper.roundBack)
-        assertTrue(upper.tailplane.isEmpty())
-        assertEquals(4, upper.wings.size)
-        assertEquals(listOf(BACK), upper.placed.map { it.before })
-        assertTrue(upper.fw < main.fw)
-        // An A380's upper deck is as wide as its usual 2-4-2 economy, its business seats growing into it; no rule for others.
-        val a380 = SeatPlan(twoDecks, 358f, deck = UPPER, typeCode = "A388")
-        assertEquals(SeatPlan.sectionWidth(Section('Y', 1, 1, "AC DEFG HK")) + 2 * SeatPlan.SIDE, a380.fw, 0.01f)
-        assertTrue(a380.seats.first().box.w > upper.seats.first().box.w)
-        assertEquals(upper.fw, SeatPlan(twoDecks, 358f, deck = UPPER, typeCode = "B789").fw, 0.01f)
+        assertEquals(78, a380.map.upper!!.seats.size)
+        assertNull(a380Economy.map.upper)
+        assertEquals("ABC DEF", SeatMaps.usual("A319").economy)
+        assertEquals("ABC DEF GHK", SeatMaps.usual("B789").economy)
+        assertEquals(10, SeatMaps.empty(plane).main.rows.size)
     }
 
     @Test

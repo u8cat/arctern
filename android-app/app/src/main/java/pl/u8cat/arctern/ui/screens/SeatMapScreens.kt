@@ -554,7 +554,7 @@ internal fun SeatMapViewScreen(
         }
     }
     // A double-decker opens on the deck of the user's latest seat on it.
-    var deck by remember(map.id) { mutableIntStateOf(yours.firstOrNull()?.let { map.section(it.row)?.deck } ?: map.decks.firstOrNull() ?: SeatMap.MAIN) }
+    var deck by remember(map.id) { mutableIntStateOf(yours.firstOrNull()?.let { map.find(it.row, it.letter)?.first } ?: map.decks.firstOrNull() ?: SeatMap.MAIN) }
     if (deck !in map.decks) deck = map.decks.firstOrNull() ?: SeatMap.MAIN
     val shared = all.filter { it.id != a?.id && it.seatMapId == map.id }
     val type = map.typeCode.ifBlank { a?.typeCode.orEmpty() }
@@ -617,7 +617,7 @@ internal fun SeatMapViewScreen(
                     },
                 )
             }
-            Legend(palette, map.places.flatMap { pl -> pl.lines.flatMap { l -> l.items.map { it.kind } } }.toSet() + map.taken.values, map.hasExits)
+            Legend(palette, map.facilities.map { it.kind }.toSet(), map.hasExits)
             PanelCard(contentPadding = PaddingValues(start = 8.dp, top = 16.dp, end = 8.dp, bottom = 8.dp)) {
                 Text(
                     "Your seats on it", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
@@ -688,7 +688,7 @@ private fun Pill(label: String, background: Color, ink: Color) {
 internal fun DeckChoice(map: SeatMap, deck: Int, mine: Set<String>, onDeck: (Int) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for (d in map.decks) {
-            val yours = mine.count { id -> SeatMap.parseSeat(id)?.let { map.section(it.first)?.deck } == d }
+            val yours = mine.count { id -> SeatMap.parseSeat(id)?.let { map.find(it.first, it.second)?.first } == d }
             FilterChip(
                 selected = d == deck, onClick = { onDeck(d) },
                 label = { Text(SeatMap.DECK_NAMES.getValue(d) + if (yours > 0) " · $yours yours" else "") },
@@ -733,7 +733,7 @@ internal fun KindSwatch(kind: SeatMap.Kind, p: SeatPalette, size: androidx.compo
         Modifier.size(size).clip(RoundedCornerShape(4.dp)).background(fill).border(1.dp, edge, RoundedCornerShape(4.dp)),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(kindIcon(kind), contentDescription = null, tint = ink, modifier = Modifier.size(size * 0.75f))
+        kindIcon(kind)?.let { Icon(it, contentDescription = null, tint = ink, modifier = Modifier.size(size * 0.75f)) }
     }
 }
 
@@ -812,7 +812,7 @@ private fun SeatMapShareSheet(
     val palette = seatPalette()
     val colors = MaterialTheme.colorScheme
     var marked by remember { mutableStateOf(mine.isNotEmpty()) }
-    val kinds = map.places.flatMap { pl -> pl.lines.flatMap { l -> l.items.map { it.kind } } }.toSet() + map.taken.values
+    val kinds = map.facilities.map { it.kind }.toSet()
     val type = map.typeCode.ifBlank { a?.typeCode.orEmpty() }
     val airline = map.airline.ifBlank { a?.airline.orEmpty() }
     // Aircraft of its type, as their details or else their flights give it.
@@ -831,7 +831,7 @@ private fun SeatMapShareSheet(
                     "lavatories".takeIf { SeatMap.Kind.LAVATORY in kinds || SeatMap.Kind.ACCESSIBLE in kinds },
                     "showers".takeIf { SeatMap.Kind.SHOWER in kinds },
                     "bassinets".takeIf { SeatMap.Kind.BASSINET in kinds },
-                    "the wing".takeIf { map.wing != null || map.upperWing != null },
+                    "the wing".takeIf { map.decks.any { map.deck(it)?.wing != null } },
                 )
                 val what = when (has.size) {
                     0 -> ""
