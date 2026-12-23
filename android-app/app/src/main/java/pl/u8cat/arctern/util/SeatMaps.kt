@@ -348,7 +348,7 @@ object SeatMaps {
         "B38M" to shape(28f, 0f, 4.2f, 0.775f, 4.3f, 0.75f), "B39M" to shape(28f, 0f, 4.4f, 0.775f, 4.3f, 0.75f),
         "B3XM" to shape(28f, 0f, 4.4f, 0.775f, 4.3f, 0.75f), "B75" to shape(28f, 0f, 3.75f, 0.78f, 3.2f, 0.84f),
         "B76" to shape(33f, 0f, 3.55f, 0.755f, 2.5f, 0.75f), "B77" to shape(34f, 0f, 7.4f, 0.65f, 5.75f, 0.65f),
-        "B78" to shape(35f, 5f, 6.5f, 0.68f, 4.8f, 0.76f), "B74" to shape(40f, 5f, 8f, 0.65f, 6f, 0.7f),
+        "B78" to shape(35f, 5f, 6.5f, 0.68f, 4.8f, 0.76f), "B74" to Shape(SeatMap.WingShape(40f, 5f), 8f, 0.62f, 12f, 0.3f, upper = shape(40f, 5f, 5.7f, 0.56f, 4.3f, 0.79f)),
         "MD11" to shape(35f, 5f, 9f, 0.65f, 4.5f, 0.75f), "DC10" to shape(35f, 5f, 9f, 0.65f, 4.5f, 0.75f),
         "A30" to shape(30f, 5f, 9f, 0.65f, 4.5f, 0.76f), "A31" to shape(30f, 5f, 9f, 0.65f, 4.5f, 0.76f),
         "A33" to shape(32f, 0f, 10.4f, 0.595f, 5.05f, 0.67f), "A34" to shape(32f, 0f, 10.4f, 0.595f, 5.05f, 0.67f),
@@ -359,8 +359,8 @@ object SeatMaps {
         "SU95" to shape(27f, 0f, 2.6f, 0.85f, 2f, 0.9f), "AJ27" to shape(27f, 0f, 1.65f, 0.935f, 2f, 0.9f),
         "MD8" to shape(25f, 0f, 3f, 0.8f, 3f, 0.8f), "MD9" to shape(25f, 0f, 3f, 0.8f, 3f, 0.8f),
         "DC9" to shape(25f, 0f, 3f, 0.8f, 3f, 0.8f), "B712" to shape(25f, 0f, 1.6f, 0.93f, 2.7f, 0.9f),
-        "AT4" to shape(3f, 0f, 2.2f, 0.85f, 1.5f, 0.9f), "AT7" to shape(3f, 0f, 2.2f, 0.85f, 1.5f, 0.9f),
-        "DH8" to shape(3f, 0f, 2.2f, 0.85f, 1.5f, 0.9f),
+        "AT4" to shape(3f, 0f, 1.95f, 0.79f, 0f, 1f), "AT7" to shape(3f, 0f, 1.95f, 0.79f, 0f, 1f),
+        "DH8" to shape(3f, 0f, 0f, 1f, 0f, 1f),
     )
 
     /** [typeCode]'s [Shape]; null when not known. */
@@ -387,10 +387,10 @@ object SeatMaps {
 
     /**
      * Cabins' widths in metres by ICAO type code prefix, the first that fits: the main deck's, and the upper deck's for a
-     * type with one (from the makers' figures).
+     * type with one (from the makers' figures; a 747's upper deck as scale drawings show it, its seats as wide as the main deck's).
      */
     private val WIDTHS = listOf(
-        "A38" to (6.54f to 5.80f), "B74" to (6.10f to 3.60f), "B77" to (5.87f to null), "A35" to (5.61f to null),
+        "A38" to (6.54f to 5.80f), "B74" to (6.10f to 4.13f), "B77" to (5.87f to null), "A35" to (5.61f to null),
         "B78" to (5.49f to null), "A33" to (5.28f to null), "A34" to (5.28f to null), "A30" to (5.28f to null),
         "A310" to (5.28f to null), "B76" to (4.72f to null), "C919" to (3.90f to null), "A318" to (3.70f to null),
         "A319" to (3.70f to null), "A31N" to (3.70f to null), "A32" to (3.70f to null), "A20N" to (3.70f to null),

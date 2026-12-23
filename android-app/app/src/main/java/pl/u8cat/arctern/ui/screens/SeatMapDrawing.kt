@@ -342,8 +342,15 @@ private fun DrawScope.shape(it: SeatPlan.Shape, p: SeatPalette) {
     }
     val b = it.rects.first()
     if (it.kind == SeatMap.Kind.TABLE) {
-        drawRoundRect(fill, Offset(b.x, b.y + 1f), Size(b.w, b.h - 2f), CornerRadius(3f))
-        drawRoundRect(ink.copy(alpha = 0.35f), Offset(b.x + 0.5f, b.y + 1.5f), Size(b.w - 1f, b.h - 3f), CornerRadius(3f), style = Stroke(1f))
+        // A plain board: one box, or the outline of its boxes together (an L-shaped console).
+        if (it.rects.size > 1) {
+            val board = union(it.rects)
+            rounded(board, fill, 3f)
+            rounded(board, ink.copy(alpha = 0.35f), 3f, stroke = 1f)
+        } else {
+            drawRoundRect(fill, Offset(b.x, b.y + 1f), Size(b.w, b.h - 2f), CornerRadius(3f))
+            drawRoundRect(ink.copy(alpha = 0.35f), Offset(b.x + 0.5f, b.y + 1.5f), Size(b.w - 1f, b.h - 3f), CornerRadius(3f), style = Stroke(1f))
+        }
         return
     }
     // One box, or the outline of the boxes together.
@@ -465,11 +472,17 @@ internal fun DrawScope.drawSeatPlan(plan: SeatPlan, p: SeatPalette, text: TextMe
     }
     if (walls == null) plan.shapes.forEach { shape(it, p) } else clipPath(walls) { plan.shapes.forEach { shape(it, p) } }
     // The seats, each a cushion with its back's shadow; each column's first seat lettered, and the user's seats. A turned
-    // seat (toward an aisle, or round to face backward) turns about its middle, smaller where it would reach out of its
-    // cells; its letter stays upright.
+    // seat (toward an aisle, or round to face backward) is a cushion of a seat's proportions in the middle of its cells
+    // (as deep as wide to 1.6 times as deep: a wide or long shell's seat isn't drawn as a bench across it), turned about
+    // its middle, smaller where it would reach out of its cells; its letter stays upright.
     for (s in plan.seats) {
         val id = s.id
-        val box = s.box
+        val turned = s.turn % 360f != 0f
+        val box = if (!turned) s.box else s.box.let { c ->
+            val r = (c.h / c.w).coerceIn(1f, 1.6f)
+            val w = min(c.w, c.h / r)
+            SeatPlan.Box(c.x + (c.w - w) / 2f, c.y + (c.h - w * r) / 2f, w, w * r)
+        }
         val top = min(box.w * 0.39f, 12f)
         val bottom = min(box.w * 0.22f, 7f)
         val shape = roundRect(box.x, box.y, box.w, box.h, top, bottom)
@@ -478,7 +491,6 @@ internal fun DrawScope.drawSeatPlan(plan: SeatPlan, p: SeatPalette, text: TextMe
         val cos = kotlin.math.abs(kotlin.math.cos(a)).toFloat()
         val sin = kotlin.math.abs(kotlin.math.sin(a)).toFloat()
         val fit = minOf(1f, s.cells.w / (box.w * cos + box.h * sin), s.cells.h / (box.w * sin + box.h * cos))
-        val turned = s.turn % 360f != 0f
         fun turned(block: DrawScope.() -> Unit) = if (!turned) block() else withTransform({ rotate(s.turn, center); scale(fit, fit, center) }, block)
         val own = id in marks.mine
         val blocked = s.seat.blocked

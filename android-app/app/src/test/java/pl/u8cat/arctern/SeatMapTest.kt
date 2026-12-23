@@ -439,13 +439,16 @@ class SeatMapTest {
         val blunt = SeatPlan(a320.copy(main = a320.main.copy(nose = SeatMap.Nose(40, 0.6f))), 390f)
         assertTrue(blunt.nose < blunt.fw * 0.95f)
         assertEquals(blunt.fw * 0.2f, blunt.inset(blunt.y(0)), 0.01f)
-        // An A380's upper deck narrows at both ends too; a 747's upper deck doesn't.
+        // An A380's and a 747's upper decks narrow at both ends too; a 777 has none.
         val upper = SeatPlan(twoDecks.copy(typeCode = "A388"), 420f, deck = UPPER)
         assertNotNull(upper.taperTop)
         assertNotNull(upper.noseEnd)
         val b747 = SeatPlan(twoDecks.copy(typeCode = "B744"), 420f, deck = UPPER)
-        assertNull(b747.taperTop)
-        assertNull(b747.noseEnd)
+        assertNotNull(b747.taperTop)
+        assertNotNull(b747.noseEnd)
+        val b777 = SeatPlan(twoDecks.copy(typeCode = "B77W"), 420f, deck = UPPER)
+        assertNull(b777.taperTop)
+        assertNull(b777.noseEnd)
     }
 
     @Test
