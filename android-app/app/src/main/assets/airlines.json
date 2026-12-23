@@ -502,7 +502,7 @@
     "logo": "https://pics.avs.io/200/200/9S@2x.png"
   },
   {
-    "name": "TUI Airlines Netherlands",
+    "name": "TUI fly Netherlands",
     "iata": "OR",
     "icao": "TFL",
     "callsign": "TUI AIRLINES NETHERLANDS",
@@ -607,7 +607,7 @@
     "validFrom": "2013-01-01"
   },
   {
-    "name": "Aerolineas Argentinas",
+    "name": "Aerolíneas Argentinas",
     "iata": "AR",
     "icao": "ARG",
     "callsign": "AEROLINEAS ARGENTINAS",
@@ -970,7 +970,7 @@
     "validFrom": "2008-01-01"
   },
   {
-    "name": "Batik Air",
+    "name": "Batik Air Malaysia",
     "iata": "OD",
     "icao": "MXD",
     "callsign": "BATIK",
@@ -1244,7 +1244,7 @@
     "validFrom": "2018-07-31"
   },
   {
-    "name": "Flydubai",
+    "name": "flydubai",
     "iata": "FZ",
     "icao": "FDB",
     "callsign": "FLYDUBAI",
@@ -2273,7 +2273,7 @@
     "logo": "https://pics.avs.io/200/200/0M@2x.png"
   },
   {
-    "name": "EasyJet",
+    "name": "easyJet",
     "iata": "U2",
     "icao": "EZY",
     "callsign": "EASYJET",
@@ -2333,7 +2333,7 @@
     "validFrom": "1994-01-01"
   },
   {
-    "name": "T'way Air",
+    "name": "Trinity Airways",
     "iata": "TW",
     "icao": "",
     "callsign": "T'WAY",
@@ -2421,7 +2421,7 @@
     "validFrom": "2001-01-01"
   },
   {
-    "name": "AeroItalia",
+    "name": "Aeroitalia",
     "iata": "XZ",
     "icao": "AEZ",
     "callsign": "AEROITALIA",
@@ -3106,7 +3106,7 @@
     "logo": "https://pics.avs.io/200/200/U6@2x.png"
   },
   {
-    "name": "EasyJet Europe",
+    "name": "easyJet Europe",
     "iata": "EC",
     "icao": "EJU",
     "callsign": "EASYJET EUROPE",
@@ -3610,7 +3610,7 @@
     "logo": "https://pics.avs.io/200/200/N8@2x.png"
   },
   {
-    "name": "Westjet",
+    "name": "WestJet",
     "iata": "WS",
     "icao": "WJA",
     "callsign": "WESTJET",
@@ -4196,7 +4196,7 @@
     "logo": "https://pics.avs.io/200/200/VE@2x.png"
   },
   {
-    "name": "VietjetAir",
+    "name": "VietJet Air",
     "iata": "VJ",
     "icao": "VJC",
     "callsign": "VIETJETAIR",
@@ -5610,7 +5610,7 @@
     "logo": "https://pics.avs.io/200/200/C1@2x.png"
   },
   {
-    "name": "VivaAerobus",
+    "name": "Viva",
     "iata": "VB",
     "icao": "VIV",
     "callsign": "VIVAAEROBUS",
@@ -6466,7 +6466,7 @@
     "logo": "https://pics.avs.io/200/200/YL@2x.png"
   },
   {
-    "name": "TAP Portugal",
+    "name": "TAP Air Portugal",
     "iata": "TP",
     "icao": "TAP",
     "callsign": "TAP PORTUGAL",
@@ -6503,7 +6503,7 @@
     "logo": "https://pics.avs.io/200/200/J7@2x.png"
   },
   {
-    "name": "Nas Air",
+    "name": "flynas",
     "iata": "XY",
     "icao": "",
     "callsign": "NAS",
@@ -6540,10 +6540,10 @@
     "logo": "https://pics.avs.io/200/200/BG@2x.png"
   },
   {
-    "name": "8165343 Canada Inc. dba Air Canada rouge",
+    "name": "Air Canada Rouge",
     "iata": "RV",
     "icao": "ROU",
-    "callsign": "8165343 CANADA INC. DBA AIR CANADA ROUGE",
+    "callsign": "ROUGE",
     "logo": "https://pics.avs.io/200/200/RV@2x.png",
     "validFrom": "2013-01-01"
   },
@@ -6949,7 +6949,7 @@
     "validFrom": "1989-01-01"
   },
   {
-    "name": "Air Algerie",
+    "name": "Air Algérie",
     "iata": "AH",
     "icao": "DAH",
     "callsign": "AIR ALGERIE",
@@ -7154,7 +7154,7 @@
     "logo": "https://pics.avs.io/200/200/S3@2x.png"
   },
   {
-    "name": "Sun Express",
+    "name": "SunExpress",
     "iata": "XQ",
     "icao": "SXS",
     "callsign": "SUN",
@@ -7670,7 +7670,7 @@
     "validFrom": "2017-11-01"
   },
   {
-    "name": "Flyadeal",
+    "name": "flyadeal",
     "iata": "F3",
     "icao": "FAD",
     "callsign": "FLYADEAL",
@@ -7990,7 +7990,7 @@
     "validFrom": "1981-01-01"
   },
   {
-    "name": "Eva Air",
+    "name": "EVA Air",
     "iata": "BR",
     "icao": "EVA",
     "callsign": "EVA",
@@ -8247,7 +8247,7 @@
     "validTo": "2015-01-01"
   },
   {
-    "name": "Discover",
+    "name": "Discover Airlines",
     "iata": "4Y",
     "icao": "OCN",
     "callsign": "DISCOVER",
@@ -8409,7 +8409,7 @@
     "validFrom": "1995-01-01"
   },
   {
-    "name": "Hong Kong Express Airways",
+    "name": "HK Express",
     "iata": "UO",
     "icao": "",
     "callsign": "HONG KONG EXPRESS",
@@ -14322,7 +14322,7 @@
   },
   {
     "name": "Lumiwings",
-    "iata": "LW",
+    "iata": "L9",
     "icao": "LWI",
     "validFrom": "2017-01-01",
     "validTo": "2025-09-02"
@@ -17759,13 +17759,6 @@
     "validTo": "2007-01-01"
   },
   {
-    "name": "Virgin Samoa",
-    "iata": "VA",
-    "icao": "VOZ",
-    "validFrom": "2005-01-01",
-    "validTo": "2018-01-01"
-  },
-  {
     "name": "Virgin Sun Airlines",
     "iata": "VS",
     "icao": "VIR",
@@ -18120,5 +18113,95 @@
     "icao": "ANU",
     "validFrom": "2008-01-01",
     "validTo": "2010-08-14"
+  },
+  {
+    "name": "TAP Portugal",
+    "iata": "TP",
+    "icao": "TAP",
+    "validFrom": "2005-02-01",
+    "validTo": "2017-09-14"
+  },
+  {
+    "name": "Nas Air",
+    "iata": "XY",
+    "icao": "",
+    "validFrom": "2007-02-25",
+    "validTo": "2013-11-01"
+  },
+  {
+    "name": "VivaAerobus",
+    "iata": "VB",
+    "icao": "VIV",
+    "validFrom": "2006-01-01",
+    "validTo": "2024-10-30"
+  },
+  {
+    "name": "T'way Air",
+    "iata": "TW",
+    "icao": "",
+    "validTo": "2026-09-10"
+  },
+  {
+    "name": "Eurowings Discover",
+    "iata": "4Y",
+    "icao": "OCN",
+    "validFrom": "2021-07-24",
+    "validTo": "2023-09-05"
+  },
+  {
+    "name": "Hong Kong Express Airways",
+    "iata": "UO",
+    "icao": "",
+    "validTo": "2013-10-27"
+  },
+  {
+    "name": "Malindo Air",
+    "iata": "OD",
+    "icao": "MXD",
+    "validFrom": "2013-03-22",
+    "validTo": "2022-04-28"
+  },
+  {
+    "name": "Air Guilin",
+    "iata": "GT",
+    "icao": "CGH",
+    "callsign": "WELKIN",
+    "validFrom": "2016-06-25"
+  },
+  {
+    "name": "Iraqi Airways",
+    "iata": "IA",
+    "icao": "IAW",
+    "callsign": "IRAQI",
+    "validFrom": "1946-01-28"
+  },
+  {
+    "name": "Lauda Europe",
+    "iata": "LW",
+    "icao": "LDA",
+    "callsign": "BEAUFORT",
+    "validFrom": "2020-09-13"
+  },
+  {
+    "name": "WestJet Encore",
+    "iata": "WR",
+    "icao": "WEN",
+    "callsign": "ENCORE",
+    "validFrom": "2013-06-24"
+  },
+  {
+    "name": "Air China Inner Mongolia",
+    "iata": "",
+    "icao": "CNM",
+    "callsign": "MENGYUAN",
+    "validFrom": "2013-08-23",
+    "validTo": "2025-10-15"
+  },
+  {
+    "name": "Virgin Australia",
+    "iata": "VA",
+    "icao": "VOZ",
+    "callsign": "VELOCITY",
+    "validFrom": "2011-12-08"
   }
 ]
