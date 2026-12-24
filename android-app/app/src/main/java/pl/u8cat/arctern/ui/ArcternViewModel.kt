@@ -37,6 +37,7 @@ import pl.u8cat.arctern.util.ExchangeRates
 import pl.u8cat.arctern.util.Groups
 import pl.u8cat.arctern.util.Milestones
 import pl.u8cat.arctern.util.Online
+import pl.u8cat.arctern.util.SeatMaps
 import pl.u8cat.arctern.util.Units
 import pl.u8cat.arctern.util.ImportCheck
 import pl.u8cat.arctern.util.Format
@@ -68,7 +69,7 @@ import java.io.OutputStream
 import java.util.UUID
 import org.json.JSONObject
 
-/** How far a backup's restore has come, shown while it runs. */
+/** How far a backup's restore, or a seat map package's adding ([seatMapPack]), has come, shown while it runs. */
 data class RestoreProgress(
     val flights: Int,
     val tracks: Int,
@@ -77,10 +78,15 @@ data class RestoreProgress(
     val flightsDone: Boolean = false,
     val settingsDone: Boolean = false,
     val tracksDone: Int = 0,
+    /** A seat map package's maps are being added: [seatMaps] of them to save (0 while it is read), [seatMapsDone] saved. */
+    val seatMapPack: Boolean = false,
+    val seatMaps: Int = 0,
+    val seatMapsDone: Int = 0,
 ) {
-    /** The flights count as one step, the settings as one, and each track as one. */
+    /** The flights count as one step, the settings as one, and each track as one; a package's maps one each. */
     val fraction: Float
-        get() = ((if (flightsDone) 1 else 0) + (if (settingsDone) 1 else 0) + tracksDone).toFloat() /
+        get() = if (seatMapPack) seatMapsDone.toFloat() / seatMaps.coerceAtLeast(1)
+        else ((if (flightsDone) 1 else 0) + (if (settingsDone) 1 else 0) + tracksDone).toFloat() /
             (1 + (if (settings) 1 else 0) + tracks)
 }
 
@@ -717,10 +723,12 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
     }
 
     /**
-     * Restores a backup or an airline icon pack. [replace] replaces what the file holds: a backup's flights and tracks
-     * (and the airline icons, if it has some), an icon pack's icons only. Otherwise a backup's flights are added like a
-     * CSV import ([importFlights]) and each track follows its flight: onto a matching existing entry only if that has
-     * no track, and for a flight in conflict once the user decides; icons go to airlines without one of the user's.
+     * Restores a backup, an airline icon pack or a seat map package. [replace] replaces what the file holds: a backup's
+     * flights and tracks (and the airline icons, if it has some), an icon pack's icons only, the user's seat maps that a
+     * package has by name ([SeatMaps.planPack]). Otherwise a backup's flights are added like a CSV import
+     * ([importFlights]) and each track follows its flight: onto a matching existing entry only if that has no track, and
+     * for a flight in conflict once the user decides; icons go to airlines without one of the user's, a package's maps
+     * only where the user has none of their names.
      */
     suspend fun restoreBackup(file: File, replace: Boolean): ImportCheck.Report = viewModelScope.async {
         // Opened, read and deleted here, so leaving the screen midway doesn't close the file under the restore.
@@ -740,6 +748,7 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
     private fun restoreStep(change: RestoreProgress.() -> RestoreProgress) = _restoreProgress.update { it?.change() }
 
     private suspend fun restore(archive: Backup.Archive, replace: Boolean): ImportCheck.Report {
+        if (archive.seatMapsOnly) return addSeatMapPack(archive, replace)
         val ref = ensureRef()
         val icons = restoreIcons(archive, replace)
         // An icon pack holds only icons: even "Replace all" replaces only the icons.
@@ -793,6 +802,18 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
             restoreStep { copy(tracksDone = tracksDone + 1) }
         }
         return report.copy(tracks = restored, icons = icons)
+    }
+
+    /** A seat map package's maps added to the user's ([SeatMaps.planPack]); flights, icons and the edit history stay. */
+    private suspend fun addSeatMapPack(archive: Backup.Archive, replace: Boolean): ImportCheck.Report {
+        _restoreProgress.value = RestoreProgress(0, 0, settings = false, seatMapPack = true)
+        val read = withContext(Dispatchers.IO) { archive.packMaps() }
+        val mine = repo.allSeatMaps()
+        val plan = withContext(Dispatchers.Default) { SeatMaps.planPack(read.maps, mine, replace) }
+        restoreStep { copy(seatMaps = plan.added.size + plan.replaced.size) }
+        repo.addSeatMaps(plan.added, plan.replaced) { n -> restoreStep { copy(seatMapsDone = n) } }
+        val result = ImportCheck.SeatMapPack(plan.added.size, plan.replaced.size, plan.same, plan.kept, plan.skipped + read.unreadable)
+        return ImportCheck.Report(0, 0, 0, emptyList(), 0, seatMapPack = result)
     }
 
     /**

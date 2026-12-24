@@ -33,10 +33,14 @@ import java.util.zip.ZipOutputStream
  *
  * An airline icon pack is the same kind of ZIP holding only icons: its manifest's format is [ICON_PACK_FORMAT], with
  * `airlineIcons` and no flights. Several keys of one airline (its ICAO and IATA codes) may share one file.
+ *
+ * A seat map package is the same kind of ZIP holding only seat maps: its manifest's format is [SEAT_MAP_PACK_FORMAT],
+ * with `seatMaps` listing their entries (`[{file}]`), each a seat map file as the app shares one ([SeatMaps.readFile]).
  */
 object Backup {
     const val FORMAT = "arctern-backup"
     const val ICON_PACK_FORMAT = "arctern-airline-icons"
+    const val SEAT_MAP_PACK_FORMAT = "arctern-seat-maps"
     const val VERSION = 1
     const val MANIFEST = "arctern.json"
     const val CSV = "flights.csv"
@@ -155,9 +159,27 @@ object Backup {
         val seatMaps: List<SeatMap> = emptyList(),
         /** It has payment methods, payees and aircraft, empty or not (backups from 0.1.4 on). */
         val hasBook: Boolean = false,
+        /** A seat map package: seat maps only, read with [packMaps]. */
+        val seatMapsOnly: Boolean = false,
+        private val mapFiles: List<ZipEntry> = emptyList(),
     ) : Closeable {
         /** An aircraft's photo from the backup, or null (none, or too large to be one). */
         fun photo(a: Aircraft): ByteArray? = photos[a.id]?.let { runCatching { readBytes(zip, it, MAX_PHOTO_BYTES) }.getOrNull() }
+
+        /** How many seat map files a seat map package lists (that it has). */
+        val seatMapFiles: Int get() = mapFiles.size
+
+        /**
+         * A seat map package's maps, from its files in their order: those that can be used, and how many can't (damaged,
+         * larger than a seat map file can be, or not a seat map).
+         */
+        fun packMaps(): PackMaps {
+            val maps = mapFiles.mapNotNull { entry ->
+                val text = runCatching { read(zip, entry, SeatMaps.MAX_FILE_BYTES) }.getOrNull()
+                (text?.let(SeatMaps::readFile) as? SeatMaps.Read.Ok)?.map
+            }
+            return PackMaps(maps, mapFiles.size - maps.size)
+        }
 
         /** How many airlines the icons are for: one file each. */
         val iconAirlines: Int get() = icons.map { it.file.ifEmpty { it.key } }.toSet().size
@@ -165,7 +187,10 @@ object Backup {
         override fun close() = zip.close()
     }
 
-    /** Opens a backup ZIP or an airline icon pack, checking it is one this version understands. */
+    /** A seat map package's [maps] that can be used, and how many of its files can't ([unreadable]). */
+    class PackMaps(val maps: List<SeatMap>, val unreadable: Int)
+
+    /** Opens a backup ZIP, an airline icon pack or a seat map package, checking it is one this version understands. */
     fun open(file: File, maxEntryBytes: Long = MAX_ENTRY_BYTES): Archive {
         val zip = try {
             ZipFile(file)
@@ -173,18 +198,29 @@ object Backup {
             throw Invalid("This file isn't a readable ZIP archive.")
         }
         try {
-            val entry = zip.getEntry(MANIFEST) ?: throw Invalid("This ZIP isn't an Arctern backup or icon pack.")
+            val notOurs = "This ZIP isn't an Arctern backup, icon pack or seat map package."
+            val entry = zip.getEntry(MANIFEST) ?: throw Invalid(notOurs)
             val json = try {
                 JSONObject(read(zip, entry, maxEntryBytes))
             } catch (e: org.json.JSONException) {
                 throw Invalid("This backup is damaged: its $MANIFEST can't be read.")
             }
             val format = json.optString("format")
-            if (format != FORMAT && format != ICON_PACK_FORMAT) throw Invalid("This ZIP isn't an Arctern backup or icon pack.")
+            if (format != FORMAT && format != ICON_PACK_FORMAT && format != SEAT_MAP_PACK_FORMAT) throw Invalid(notOurs)
             val iconsOnly = format == ICON_PACK_FORMAT
+            val mapsOnly = format == SEAT_MAP_PACK_FORMAT
             val version = json.optInt("version", 0)
-            if (version > VERSION) throw Invalid("This backup was made by a newer version of Arctern. Update the app to restore it.")
+            if (version > VERSION) {
+                throw Invalid(if (mapsOnly) "This seat map package was made for a newer version of Arctern. Update the app to add it." else "This backup was made by a newer version of Arctern. Update the app to restore it.")
+            }
             if (version < 1) throw Invalid("This backup is damaged: it has no valid version.")
+            fun list(key: String) = json.optJSONArray(key)?.let { a -> (0 until a.length()).map { a.getJSONObject(it) } }.orEmpty()
+            if (mapsOnly) {
+                // Only the seat maps' files, each listed once, read when the maps are added.
+                val files = list("seatMaps").mapNotNull { o -> zip.getEntry(o.optString("file"))?.takeIf { !it.isDirectory } }.distinctBy { it.name }
+                if (files.isEmpty()) throw Invalid("This seat map package has no seat maps.")
+                return Archive(zip, emptyList(), emptyList(), seatMapsOnly = true, mapFiles = files)
+            }
             val flightsJson = (if (iconsOnly) null else json.optJSONArray("flights")) ?: JSONArray()
             val flights = (0 until flightsJson.length()).map { flightFromJson(flightsJson.getJSONObject(it)) }
             val ids = flights.map { it.id }.toSet()
@@ -208,7 +244,6 @@ object Backup {
             }
             if (iconsOnly && icons.isEmpty()) throw Invalid("This icon pack has no icons.")
             val settings = if (iconsOnly) null else json.optJSONObject("settings")
-            fun list(key: String) = json.optJSONArray(key)?.let { a -> (0 until a.length()).map { a.getJSONObject(it) } }.orEmpty()
             // Early 0.1.4 backups keep points programs apart, which the methods spending them take in, and have payees
             // that are airlines, which are the ticketing airline now.
             val programs = list("points").associateBy { it.optLong("id") }

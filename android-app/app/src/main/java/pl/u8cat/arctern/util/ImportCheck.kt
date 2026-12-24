@@ -21,9 +21,18 @@ object ImportCheck {
         val tracks: Int = 0,
         /** Airlines given an icon from a backup or an icon pack. */
         val icons: Int = 0,
+        /** What adding a seat map package did. */
+        val seatMapPack: SeatMapPack? = null,
     ) {
         val added: Int get() = imported - merged - conflicts
     }
+
+    /**
+     * A seat map package added: its maps [added] as new ones, the user's [replaced] with the package's, the user's the
+     * same already ([same]) or kept though the package's differs ([kept]), and the package's that couldn't be used
+     * ([skipped]: damaged files, maps without a seat, a second map of a name).
+     */
+    data class SeatMapPack(val added: Int, val replaced: Int, val same: Int, val kept: Int, val skipped: Int)
 
     /** Flights whose file duration differs by more than a minute from their departure-to-arrival time. */
     fun durationMismatches(parsed: List<Flight>, enriched: List<Flight>): List<DurationMismatch> =

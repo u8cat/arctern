@@ -37,7 +37,8 @@ import pl.u8cat.arctern.ui.statusColors
 
 /**
  * A backup being restored, from the welcome screen or Settings: a sheet listing what it puts back, each ticked once
- * done, and how far it is in all. It stays until the restore is done: it can't be swiped away or closed with Back.
+ * done, and how far it is in all (a seat map package's maps being added: how many are saved). It stays until the
+ * restore is done: it can't be swiped away or closed with Back.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -67,12 +68,17 @@ internal fun RestoringSheet(progress: RestoreProgress) {
             ) {
                 Icon(Icons.Outlined.History, contentDescription = null, tint = colors.onPrimaryContainer)
             }
-            Text("Restoring your logbook", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text(if (progress.seatMapPack) "Adding seat maps" else "Restoring your logbook", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Step("${progress.flights} flight${if (progress.flights == 1) "" else "s"}", progress.flightsDone, current == 0)
-                if (progress.settings) Step("Settings", progress.settingsDone, current == 1)
-                if (progress.tracks > 0) {
-                    Step("Tracks: ${progress.tracksDone} of ${progress.tracks}", progress.tracksDone == progress.tracks, current == 2)
+                if (progress.seatMapPack) {
+                    // Read and compared with the user's first, then saved one by one.
+                    Step(if (progress.seatMaps == 0) "Reading the package" else "Seat maps: ${progress.seatMapsDone} of ${progress.seatMaps}", done = false, active = true)
+                } else {
+                    Step("${progress.flights} flight${if (progress.flights == 1) "" else "s"}", progress.flightsDone, current == 0)
+                    if (progress.settings) Step("Settings", progress.settingsDone, current == 1)
+                    if (progress.tracks > 0) {
+                        Step("Tracks: ${progress.tracksDone} of ${progress.tracks}", progress.tracksDone == progress.tracks, current == 2)
+                    }
                 }
             }
             LinearProgressIndicator(progress = { shown }, modifier = Modifier.fillMaxWidth())

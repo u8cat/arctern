@@ -3,7 +3,9 @@ package pl.u8cat.arctern
 import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.Payee
 import pl.u8cat.arctern.data.Payment
+import pl.u8cat.arctern.data.SeatMap
 import pl.u8cat.arctern.util.Backup
+import pl.u8cat.arctern.util.SeatMaps
 import pl.u8cat.arctern.util.Tracks
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -206,6 +208,55 @@ class BackupTest {
             }
         } finally {
             file.delete()
+        }
+    }
+
+    @Test
+    fun aSeatMapPackage_holdsOnlySeatMaps_readFromTheirFiles() {
+        val map = SeatMap(
+            main = SeatMap.Deck(370, 400, seats = listOf(SeatMap.Seat(1, 'A', 'Y', 10, 10, 50, 80), SeatMap.Seat(1, 'B', 'Y', 60, 10, 50, 80))),
+            airline = "Example Air", name = "320A", typeCode = "A320",
+        )
+        val file = File.createTempFile("seatmaps", ".zip", scratch)
+        try {
+            ZipOutputStream(file.outputStream()).use { zip ->
+                fun entry(name: String, text: String) {
+                    zip.putNextEntry(ZipEntry(name)); zip.write(text.toByteArray()); zip.closeEntry()
+                }
+                entry(Backup.MANIFEST, """{"format":"arctern-seat-maps","version":1,"seatMaps":[
+                    {"file":"seat-maps/xa-320a.json"},{"file":"seat-maps/xa-320a.json"},{"file":"seat-maps/gone.json"},
+                    {"file":"seat-maps/damaged.json"},{"file":"seat-maps/big.json"}],
+                    "flights":[{"id":"x","flightDate":1}],"airlineIcons":[{"airline":"XA","file":"seat-maps/xa-320a.json"}]}""")
+                entry("seat-maps/xa-320a.json", SeatMaps.fileText(map, null))
+                entry("seat-maps/damaged.json", """{"format":"arctern-seat-map","version":2}""")
+                entry("seat-maps/big.json", " ".repeat(SeatMaps.MAX_FILE_BYTES.toInt() + 1))
+            }
+            Backup.open(file).use { pack ->
+                assertTrue(pack.seatMapsOnly)
+                assertTrue(pack.flights.isEmpty() && pack.icons.isEmpty() && pack.settings == null)
+                assertEquals(3, pack.seatMapFiles) // each listed file once; one it lacks left out
+                val read = pack.packMaps()
+                assertEquals(listOf("Example Air 320A"), read.maps.map { it.label })
+                assertEquals(listOf("1A", "1B"), read.maps.single().seats.map { it.label })
+                assertEquals(2, read.unreadable)
+            }
+        } finally {
+            file.delete()
+        }
+        for ((manifest, expected) in listOf(
+            """{"format":"arctern-seat-maps","version":1,"seatMaps":[{"file":"seat-maps/gone.json"}]}""" to "has no seat maps",
+            """{"format":"arctern-seat-maps","version":2,"seatMaps":[]}""" to "newer version",
+        )) {
+            val bad = File.createTempFile("seatmaps", ".zip", scratch)
+            try {
+                ZipOutputStream(bad.outputStream()).use { zip ->
+                    zip.putNextEntry(ZipEntry(Backup.MANIFEST)); zip.write(manifest.toByteArray()); zip.closeEntry()
+                }
+                val e = assertThrows(Backup.Invalid::class.java) { Backup.open(bad).close() }
+                assertTrue(e.message!!, e.message!!.contains(expected))
+            } finally {
+                bad.delete()
+            }
         }
     }
 }

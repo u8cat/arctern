@@ -210,10 +210,11 @@ fun WelcomeScreen(vm: ArcternViewModel = viewModel(), onDone: (StartWith, String
         scope.launch {
             val picked = withContext(Dispatchers.IO) { runCatching { readPicked(context, uri) }.getOrNull() }
             when {
-                picked is Picked.Archive && !picked.pending.iconsOnly -> restore(picked.pending)
+                picked is Picked.Archive && !picked.pending.iconsOnly && !picked.pending.seatMapsOnly -> restore(picked.pending)
                 picked is Picked.Archive -> {
                     withContext(Dispatchers.IO) { picked.pending.file.delete() }
-                    error = "This is an airline icon pack, not a backup. You can add it later in Settings → Backup & Restore."
+                    val what = if (picked.pending.seatMapsOnly) "a seat map package" else "an airline icon pack"
+                    error = "This is $what, not a backup. You can add it later in Settings → Backup & Restore."
                 }
                 picked is Picked.Failed -> error = "${picked.reason} Nothing was changed."
                 else -> error = "This file isn't an Arctern backup, so nothing was changed. " +

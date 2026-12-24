@@ -270,6 +270,44 @@ class SeatMapTest {
     }
 
     @Test
+    fun aSeatMapPackage_addsNewMaps_andReplacesTheUsersOnlyWhenAsked() {
+        val mine = listOf(
+            SeatMap(id = 5, main = Deck(seats = row(1, "AB", 0)), airline = "Example Air", name = "320A"),
+            SeatMap(id = 6, main = Deck(seats = row(1, "AB", 0)), airline = "Example Air", name = "321A"),
+            SeatMap(id = 7, main = Deck(seats = row(1, "ABC", 0)), airline = "Other Air", name = "Mine"),
+        )
+        val pack = listOf(
+            SeatMap(main = Deck(seats = row(1, "AB", 0)), airline = "example air", name = "320a "), // the same as the user's
+            SeatMap(main = Deck(seats = row(1, "ABC", 0)), airline = "Example Air", name = "321A", typeCode = "A321"), // differs
+            SeatMap(main = Deck(seats = row(1, "AB", 0)), airline = "Example Air", name = "319A"), // new
+            SeatMap(main = Deck(seats = row(2, "AB", 0)), airline = "Example Air", name = "319a"), // a second of a name
+            SeatMap(main = Deck(), airline = "Example Air", name = "Empty"), // no seat
+            SeatMap(main = Deck(seats = row(1, "AB", 0)), airline = "Example Air", typeCode = "A20N"), // named as a new map
+            SeatMap(main = Deck(seats = row(3, "AB", 0)), airline = "Example Air", name = "321A"), // the user's taken already
+        )
+        val added = SeatMaps.planPack(pack, mine, replace = false)
+        assertEquals(listOf("319A", "A20NA"), added.added.map { it.name })
+        assertTrue(added.added.all { it.id == 0L })
+        assertTrue(added.replaced.isEmpty())
+        assertEquals(1, added.same)
+        assertEquals(1, added.kept)
+        assertEquals(3, added.skipped)
+
+        val replaced = SeatMaps.planPack(pack, mine, replace = true)
+        assertEquals(listOf("319A", "A20NA"), replaced.added.map { it.name })
+        assertEquals(1, replaced.same)
+        assertEquals(0, replaced.kept)
+        // The package's map in place of the user's: its id, airline and name kept, the package's seats and type.
+        val instead = replaced.replaced.single()
+        assertEquals(6L, instead.id)
+        assertEquals(3, instead.total)
+        assertEquals("Example Air 321A", instead.label)
+        assertEquals("A321", instead.typeCode)
+        // Nothing of the user's is touched when the package has none of their names.
+        assertTrue(SeatMaps.planPack(pack.drop(2), mine.take(0), replace = true).replaced.isEmpty())
+    }
+
+    @Test
     fun aMapStandsOnItsOwn_withItsAirlineTypeAndName() {
         val map = a320.copy(airline = "Example Air", name = "Short", typeCode = "a20n")
         val back = SeatMaps.fromJson(SeatMaps.toJson(map))!!

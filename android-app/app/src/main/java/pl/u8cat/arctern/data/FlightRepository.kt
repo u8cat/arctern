@@ -294,6 +294,24 @@ class FlightRepository(
         id
     }
 
+    /**
+     * A seat map package's maps, in one transaction (so screens showing the maps load them once): [added] as new maps,
+     * [replaced] in place of the user's with their ids, every aircraft using one getting its seats. [done] gets how many
+     * are saved so far.
+     */
+    suspend fun addSeatMaps(added: List<SeatMap>, replaced: List<SeatMap>, done: (Int) -> Unit = {}) = db.withTransaction {
+        var n = 0
+        for (m in added) {
+            seatMapDao.save(m.copy(id = 0))
+            done(++n)
+        }
+        for (m in replaced) {
+            seatMapDao.save(m)
+            seatMapDao.setSeats(m.id, m.seatsText)
+            done(++n)
+        }
+    }
+
     /** Has [aircraft] use the map [mapId] (null: none, their seats kept); a map stays when no aircraft uses it. */
     suspend fun useSeatMap(aircraft: List<Long>, mapId: Long?) = db.withTransaction {
         seatMapDao.link(aircraft, mapId)

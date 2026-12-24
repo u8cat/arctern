@@ -13,6 +13,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -560,8 +562,9 @@ private fun AircraftEditScreen(a: Aircraft, vm: ArcternViewModel, onClose: () ->
             onDismissRequest = { choosingMap = false },
             title = { Text("Seat map of ${a.registration}") },
             text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    for (m in sorted) {
+                // Lazily: there may be hundreds (a seat map package's).
+                LazyColumn {
+                    items(sorted, key = { it.id }) { m ->
                         Row(
                             Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
                                 .clickable { seatMapId = m.id; seats = m.seatsText; choosingMap = false }.padding(vertical = 8.dp, horizontal = 4.dp),

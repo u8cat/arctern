@@ -38,6 +38,9 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.AddBox
 import androidx.compose.material.icons.outlined.AirlineSeatReclineNormal
@@ -50,6 +53,7 @@ import androidx.compose.material.icons.outlined.FlightTakeoff
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.SaveAs
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -223,7 +227,10 @@ internal fun SeatMapCard(a: Aircraft, map: SeatMap?, mine: List<MySeat>, onOpen:
 
 /**
  * Every seat map in Settings, by name ([SeatMaps.title]), each small with its seats and the user's seats on it (on the
- * aircraft of [all] using it, from [flights]); [onOpen] opens one. A new one gets its airline, type and name first
+ * aircraft of [all] using it, from [flights]); more than [LIST_ALL] (a seat map package's) under a search field, which
+ * shows the maps whose title, airline, name or type, or an aircraft using it, has what is typed (the first
+ * [SHOWN_MATCHES]); with nothing typed, the maps aircraft use, then every map under its airline, each airline's shown
+ * when it is tapped. [onOpen] opens one. A new one gets its airline, type and name first
  * ([SeatMapNameDialog]) for [onAdd] to draw; one from a seat map file goes to [onImport] as the file has it (without a
  * name, named as a new map), unless one of the airline's maps has its name: then the user keeps that one (nothing
  * added), has the file's replace it (with its id, airline and name), or renames the file's ([NameClashDialog]).
@@ -267,23 +274,69 @@ internal fun SeatMapList(
         Spacer(Modifier.width(8.dp))
         Text("Open a seat map file")
     }
-    for ((map, planes) in listed) {
-        val title = SeatMaps.title(map, planes.firstOrNull(), flights, ref)
-        val yours = planes.flatMap { mySeats(flights, it.id) }.map { it.id }
-            .filter { s -> SeatMap.parseSeat(s)?.let { (r, l) -> map.hasSeat(r, l) } == true }.toSet()
-        PanelCard(onClick = { onOpen(map) }) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                // Its airline and name; one from before names goes by its airline and type.
-                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = colors.onSurfaceVariant)
+    if (listed.size <= LIST_ALL) {
+        for ((map, planes) in listed) PanelCard(onClick = { onOpen(map) }) { SeatMapEntry(map, planes, flights, ref) }
+    } else {
+        // Many maps (a seat map package's): a search, else the aircraft's maps, then every map under its airline.
+        var query by rememberSaveable { mutableStateOf("") }
+        var opened by rememberSaveable { mutableStateOf(listOf<String>()) }
+        OutlinedTextField(
+            value = query, onValueChange = { query = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            label = { Text("Search ${listed.size} seat maps") },
+            placeholder = { Text("Airline, name, type or registration") },
+            leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+            trailingIcon = {
+                if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Default.Close, contentDescription = "Clear the search") }
+            },
+        )
+        val q = query.trim()
+        if (q.isNotEmpty()) {
+            val found = listed.filter { (m, planes) ->
+                listOf(SeatMaps.title(m, planes.firstOrNull(), flights, ref), m.airline, m.name, m.typeCode).any { it.contains(q, ignoreCase = true) } ||
+                    planes.any { it.registration.contains(q, ignoreCase = true) }
             }
-            Spacer(Modifier.height(8.dp))
-            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(seatPalette().background).padding(horizontal = 8.dp)) {
-                SeatMapThumbnail(map, "Seat map $title", mine = yours)
+            if (found.isEmpty()) Text("No seat map matches “$q”.", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+            for ((map, planes) in found.take(SHOWN_MATCHES)) PanelCard(onClick = { onOpen(map) }) { SeatMapEntry(map, planes, flights, ref) }
+            if (found.size > SHOWN_MATCHES) {
+                Text(
+                    "${found.size - SHOWN_MATCHES} more match. Type more of a name to narrow the list.",
+                    style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
+                )
             }
-            Spacer(Modifier.height(8.dp))
-            val seats = "${count(map.total, "seat")} · ${map.seatsText}"
-            Text(if (yours.isEmpty()) seats else "$seats · ${yours.size} of yours", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+        } else {
+            val used = listed.filter { it.second.isNotEmpty() }
+            if (used.isNotEmpty()) {
+                ListLabel("Your aircraft's")
+                for ((map, planes) in used) PanelCard(onClick = { onOpen(map) }) { SeatMapEntry(map, planes, flights, ref) }
+            }
+            ListLabel("By airline")
+            val groups = listed.groupBy { it.first.airline.trim().lowercase(Locale.ROOT) }.toList()
+                .sortedWith(compareBy({ it.first.isEmpty() }, { it.first }))
+            PanelCard(contentPadding = PaddingValues(vertical = 4.dp)) {
+                groups.forEachIndexed { i, (key, maps) ->
+                    if (i > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colors.outlineVariant)
+                    val open = key in opened
+                    val airline = maps.first().first.airline.trim().ifEmpty { "No airline" }
+                    Row(
+                        Modifier.fillMaxWidth().clickable(onClickLabel = if (open) "Close $airline" else "Open $airline") {
+                            opened = if (open) opened - key else opened + key
+                        }.padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(airline, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                        Text(count(maps.size, "map"), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                        Spacer(Modifier.width(8.dp))
+                        Icon(if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore, contentDescription = null, tint = colors.onSurfaceVariant)
+                    }
+                    if (open) {
+                        for ((map, planes) in maps) {
+                            Column(Modifier.fillMaxWidth().clickable { onOpen(map) }.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 14.dp)) {
+                                SeatMapEntry(map, planes, flights, ref)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
     if (adding) {
@@ -305,6 +358,42 @@ internal fun SeatMapList(
         )
     }
     problem?.let { CantOpenDialog(it) { problem = null } }
+}
+
+/** Up to this many maps, Settings lists them all; more get a search and go by airline. */
+private const val LIST_ALL = 12
+
+/** How many of the maps a search finds are shown. */
+private const val SHOWN_MATCHES = 30
+
+/** A heading in Settings' list of seat maps. */
+@Composable
+private fun ListLabel(text: String) {
+    Text(text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp, top = 4.dp))
+}
+
+/**
+ * One map in Settings' list: its title ([SeatMaps.title]), the map small with the user's seats on it (on [planes], the
+ * aircraft using it, from [flights]), and its seats.
+ */
+@Composable
+private fun SeatMapEntry(map: SeatMap, planes: List<Aircraft>, flights: List<Flight>, ref: ReferenceData?) {
+    val colors = MaterialTheme.colorScheme
+    val title = SeatMaps.title(map, planes.firstOrNull(), flights, ref)
+    val yours = planes.flatMap { mySeats(flights, it.id) }.map { it.id }
+        .filter { s -> SeatMap.parseSeat(s)?.let { (r, l) -> map.hasSeat(r, l) } == true }.toSet()
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        // Its airline and name; one from before names goes by its airline and type.
+        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = colors.onSurfaceVariant)
+    }
+    Spacer(Modifier.height(8.dp))
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(seatPalette().background).padding(horizontal = 8.dp)) {
+        SeatMapThumbnail(map, "Seat map $title", mine = yours)
+    }
+    Spacer(Modifier.height(8.dp))
+    val seats = "${count(map.total, "seat")} · ${map.seatsText}"
+    Text(if (yours.isEmpty()) seats else "$seats · ${yours.size} of yours", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
 }
 
 /**

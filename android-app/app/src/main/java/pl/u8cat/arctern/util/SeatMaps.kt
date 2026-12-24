@@ -72,6 +72,51 @@ object SeatMaps {
         return (sequenceOf(base) + generateSequence(2) { it + 1 }.map { "$base $it" }).first { withName(airline, it, maps) == null }
     }
 
+    /**
+     * What adding a seat map package does: its maps to add ([added], new ones), the user's maps to replace with the
+     * package's ([replaced], with the user's ids, airlines and names), and how many of the user's are the same as the
+     * package's already ([same]), kept as they are though the package's differs ([kept]), and of the package's maps
+     * are left out ([skipped]: without a seat, or a second one of a name).
+     */
+    class PackPlan(val added: List<SeatMap>, val replaced: List<SeatMap>, val same: Int, val kept: Int, val skipped: Int)
+
+    /**
+     * Adding a seat map package's [maps] to the user's, [mine]: each named as in its file (without a name, as a new map
+     * would be, [defaultName]) is added unless one of the user's maps has its airline and name ([withName]); then the
+     * user's stays as it is when they are the same in all but their names' case, else it is replaced with the package's
+     * when [replace], else kept.
+     */
+    fun planPack(maps: List<SeatMap>, mine: List<SeatMap>, replace: Boolean): PackPlan {
+        val added = mutableListOf<SeatMap>()
+        val replaced = mutableListOf<SeatMap>()
+        var same = 0
+        var kept = 0
+        var skipped = 0
+        val names = mine.toMutableList() // and the package's added so far, with id 0
+        val taken = HashSet<Long>() // the user's maps the package has, so a second one of a name doesn't count again
+        // Its parts in one order, as the database gives them back may differ from the file's.
+        fun deck(d: SeatMap.Deck) = d.copy(
+            facilities = d.facilities.map { f -> f.copy(boxes = f.boxes.sortedWith(compareBy({ it.y }, { it.x }, { it.w }, { it.h }))) }
+                .sortedWith(compareBy({ it.kind.ordinal }, { it.boxes.first().y }, { it.boxes.first().x })),
+        )
+        fun content(m: SeatMap) = m.normalized().let { n ->
+            n.copy(id = 0, airline = n.airline.lowercase(Locale.ROOT), name = n.name.lowercase(Locale.ROOT), main = deck(n.main), upper = n.upper?.let(::deck))
+        }
+        for (m in maps) {
+            if (m.problem() != null) { skipped++; continue }
+            val named = m.copy(id = 0, name = m.name.ifBlank { defaultName(m.typeCode, "", m.airline, names) })
+            val have = withName(named.airline, named.name, names)
+            when {
+                have == null -> { added += named; names += named }
+                have.id == 0L || !taken.add(have.id) -> skipped++
+                content(have) == content(named) -> same++
+                replace -> replaced += named.copy(id = have.id, airline = have.airline, name = have.name, typeCode = named.typeCode.ifBlank { have.typeCode })
+                else -> kept++
+            }
+        }
+        return PackPlan(added, replaced, same, kept, skipped)
+    }
+
     /** A new map's airline for [a]: its own, else that of its latest flight with one ([Flight.airlineName]), else its code. */
     fun defaultAirline(a: Aircraft, flights: List<Flight>): String =
         a.airline.trim().ifBlank {

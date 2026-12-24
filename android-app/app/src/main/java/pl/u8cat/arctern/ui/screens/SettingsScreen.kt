@@ -120,11 +120,13 @@ import androidx.compose.ui.text.input.VisualTransformation
 private data class PendingImport(val text: String, val count: Int, val utc: Boolean)
 
 /**
- * An Arctern backup or airline icon pack ([iconsOnly]) waiting for the user to choose Add or Replace all; [file] is a
- * copy in the app's cache; [icons] counts airlines; [settings]: it holds the app's settings.
+ * An Arctern backup, airline icon pack ([iconsOnly]) or seat map package ([seatMapsOnly], of [seatMaps] files) waiting
+ * for the user to choose Add or Replace; [file] is a copy in the app's cache; [icons] counts airlines; [settings]: it
+ * holds the app's settings.
  */
 internal data class PendingBackup(
     val file: File, val flights: Int, val tracks: Int, val icons: Int, val iconsOnly: Boolean, val settings: Boolean,
+    val seatMapsOnly: Boolean = false, val seatMaps: Int = 0,
 )
 
 /** What a picked file turned out to be. */
@@ -151,7 +153,9 @@ internal fun readPicked(context: Context, uri: Uri): Picked? {
         val file = File(context.cacheDir, "import-backup.zip")
         file.outputStream().use { stream.copyTo(it) }
         return try {
-            Backup.open(file).use { Picked.Archive(PendingBackup(file, it.flights.size, it.tracks.size, it.iconAirlines, it.iconsOnly, it.settings != null)) }
+            Backup.open(file).use {
+                Picked.Archive(PendingBackup(file, it.flights.size, it.tracks.size, it.iconAirlines, it.iconsOnly, it.settings != null, it.seatMapsOnly, it.seatMapFiles))
+            }
         } catch (e: Backup.Invalid) {
             file.delete()
             Picked.Failed(e.message ?: "This file isn't an Arctern backup.")
@@ -603,7 +607,7 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Import", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                             Text(
-                                "Import flights from a CSV file following the my.flightradar24.com export format (also compatible with this app's own export), restore an Arctern backup (ZIP), or add an airline icon pack (ZIP).",
+                                "Import flights from a CSV file following the my.flightradar24.com export format (also compatible with this app's own export), restore an Arctern backup (ZIP), or add an airline icon pack or a seat map package (ZIP).",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -803,11 +807,32 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    message = (e as? Backup.Invalid)?.message ?: "Couldn't restore the backup: ${e.message}"
+                    message = (e as? Backup.Invalid)?.message ?: (if (backup.seatMapsOnly) "Couldn't add the seat maps: " else "Couldn't restore the backup: ") + e.message
                     return@launch
                 }
                 fun airlines(n: Int) = "$n airline${if (n == 1) "" else "s"}"
-                message = if (backup.iconsOnly) {
+                val pack = report.seatMapPack
+                message = if (pack != null) {
+                    buildString {
+                        append(
+                            when {
+                                pack.added > 0 && pack.replaced > 0 -> "Added ${count(pack.added, "seat map")} and replaced ${pack.replaced} of yours with the package's."
+                                pack.added > 0 -> "Added ${count(pack.added, "seat map")}."
+                                pack.replaced > 0 -> "Replaced ${pack.replaced} of your seat maps with the package's."
+                                else -> "No seat maps were added."
+                            },
+                        )
+                        fun were(n: Int) = if (n == 1) "was" else "were"
+                        val same = "${pack.same} of yours ${were(pack.same)} the same already"
+                        val kept = "${pack.kept} of yours with the same name${if (pack.kept == 1) "" else "s"} stayed as ${if (pack.kept == 1) "it is" else "they are"}"
+                        when {
+                            pack.same > 0 && pack.kept > 0 -> append(" $same, and $kept.")
+                            pack.same > 0 -> append(" $same.")
+                            pack.kept > 0 -> append(" $kept.")
+                        }
+                        if (pack.skipped > 0) append(" ${count(pack.skipped, "seat map")} in the package couldn't be used.")
+                    }
+                } else if (backup.iconsOnly) {
                     if (replace) "Your airline icons are now the pack's: ${airlines(report.icons)}."
                     else "Added icons for ${airlines(report.icons)}. Airlines that had an icon of yours kept it."
                 } else buildString {
@@ -828,10 +853,14 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
         }
         AlertDialog(
             onDismissRequest = { dismiss() },
-            title = { Text(if (backup.iconsOnly) "Add airline icons?" else "Restore an Arctern backup?") },
+            title = { Text(if (backup.seatMapsOnly) "Add seat maps?" else if (backup.iconsOnly) "Add airline icons?" else "Restore an Arctern backup?") },
             text = {
                 Text(
-                    if (backup.iconsOnly) {
+                    if (backup.seatMapsOnly) {
+                        "It holds ${count(backup.seatMaps, "seat map")}. Add those whose airline and name none of yours has, " +
+                            "or also replace yours that have the same airline and name with the package's? Aircraft using " +
+                            "a replaced map use the package's. Your flights stay as they are."
+                    } else if (backup.iconsOnly) {
                         "It holds icons for ${backup.icons} airline${if (backup.icons == 1) "" else "s"}. Add them for " +
                             "airlines that have no icon of yours yet, or replace all your airline icons with them? " +
                             "Your flights stay as they are."
@@ -858,7 +887,9 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
             confirmButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton(onClick = { restore(replace = false) }) { Text("Add") }
-                    TextButton(onClick = { restore(replace = true) }) { Text(if (backup.iconsOnly) "Replace all icons" else "Replace all") }
+                    TextButton(onClick = { restore(replace = true) }) {
+                        Text(if (backup.seatMapsOnly) "Replace matching" else if (backup.iconsOnly) "Replace all icons" else "Replace all")
+                    }
                 }
             },
             dismissButton = {
