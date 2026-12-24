@@ -27,7 +27,7 @@
 - **Trip cards** — your flights as boarding-pass cards, with everything important at a glance.
 - **Dashboard & stats** — totals, delays, emissions, records, spending, milestones and rankings, for all years or one.
 - **Globe & map** — every route as a great circle on a globe or a flat map, colored by how often you flew it; offline with the world map that comes with the app, with more detail online.
-- **Seat maps** — draw an airline's cabin from above, deck by deck, with its rows, exits, galleys, lavatories, bassinets and wing, use it for your aircraft and see the seats you sat in; share or save it as a file or a picture.
+- **Seat maps** — draw an airline's cabin from above to real size, deck by deck, with its rows, exits, galleys, lavatories, bassinets and wing, or add hundreds of airline cabins at once from a seat map package; use one for your aircraft and see the seats you sat in; share or save it as a file or a picture.
 - **Import & export** — CSV (including my.flightradar24.com exports), JSON, and full ZIP backups with tracks and airline icons. Imports merge with the flights you have, and you settle any differences.
 
 ## Screenshots

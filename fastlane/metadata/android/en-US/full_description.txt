@@ -10,7 +10,7 @@
 <li>Airline icons: bundled public-domain logos, and your own picture or SVG for any airline, or a whole icon pack; light and dark themes</li>
 <li>Flight details as a timeline: planned and actual times, gates, country flags, a map of the flight and its track, distance and displacement, average speed and velocity, CO2 for your seat, and an attached track's altitude profile</li>
 <li>Aircraft pages: model, age, airline, country, serial number, seats per cabin and your photo, with every flight you took on it</li>
-<li>Seat maps: draw an airline's cabin from above, deck by deck, with its rows, exits, galleys, lavatories, bassinets and wing; use it for your aircraft and see the seats you sat in; share or save it as a file or a picture</li>
+<li>Seat maps: draw an airline's cabin from above to real size, deck by deck, with its rows, exits, galleys, lavatories, bassinets and wing, or add hundreds of airline cabins at once from a seat map package; use one for your aircraft and see the seats you sat in; share or save it as a file or a picture</li>
 <li>My Flights: Needs attention, Upcoming and Past views, month headers and a handle to go through the years; undo and redo any change made in the last 30 minutes</li>
 <li>Globe and map: every route on a globe or a flat map, colored by how often you flew it; offline with a built-in world map, more detail online; tap an airport or a route to list its flights</li>
 <li>Dashboard and statistics for all years or one: totals, delays and on-time rate, emissions (CO2, methane, N2O), records, milestones, window/middle/aisle, class, reason, domestic or international, continents, flights by year, month and weekday, spending, and rankings by flights or distance; tap a bar or a count to see its flights</li>

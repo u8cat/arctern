@@ -60,6 +60,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -158,12 +160,12 @@ private fun amongRows(d: SeatMap.Deck, y: Int): String = besideRow(d, y).ifEmpty
  * seats picked one by one or as many as a box from one to another holds, then moved, resized, turned, renumbered,
  * copied or taken away together, or rows of seats added; lavatories, galleys and more over boxes of cells, partitions
  * and curtains along their edges; exit doors in the walls; the deck's size; the wing; the nose; the tail. [mine] are the user's
- * seats on it. Save hands the map to [onSave], or says why it can't ([SeatMap.problem]); the cross or back leaves it as
- * it was (asking first when it changed).
+ * seats on it; [title] is what it is called without a name ([SeatMaps.title]). Save hands the map to [onSave], or says why
+ * it can't ([SeatMap.problem]); the cross or back leaves it as it was (asking first when it changed).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun SeatMapEditor(a: Aircraft, initial: SeatMap, mine: List<MySeat>, onSave: (SeatMap) -> Unit, onClose: () -> Unit) {
+internal fun SeatMapEditor(a: Aircraft, initial: SeatMap, mine: List<MySeat>, onSave: (SeatMap) -> Unit, onClose: () -> Unit, title: String = "") {
     // The map as edited, with the states to go back to (undo) and forward to again (redo), newest last.
     var map by remember { mutableStateOf(initial) }
     val earlier = remember { mutableStateListOf<SeatMap>() }
@@ -308,7 +310,7 @@ internal fun SeatMapEditor(a: Aircraft, initial: SeatMap, mine: List<MySeat>, on
         topBar = {
             SeatMapTopBar(
                 // The name on top, its airline first below: both stay in sight beside the buttons.
-                map.name.ifBlank { "Seat map" },
+                map.name.ifBlank { title.ifBlank { "Seat map" } },
                 listOfNotNull(map.airline.takeIf { it.isNotBlank() }, if (map.total > 0) "${count(map.total, "seat")} · ${map.seatsText}" else "No seats yet").joinToString(" · "),
                 navigationIcon = { IconButton(onClick = ::leave) { Icon(Icons.Default.Close, contentDescription = "Cancel") } },
                 actions = {
@@ -380,6 +382,16 @@ internal fun SeatMapEditor(a: Aircraft, initial: SeatMap, mine: List<MySeat>, on
                     HorizontalDivider(Modifier.width(40.dp), color = colors.outlineVariant)
                     IconButton(onClick = { close = false }, enabled = close) { Icon(Icons.Default.Remove, contentDescription = "Zoom out") }
                 }
+                // Over the drawing, beside the zoom buttons: the controls below don't move when it comes and goes, and it
+                // shows however far the panel is scrolled.
+                refusal?.let {
+                    Text(
+                        it, fontSize = 13.sp, color = colors.onErrorContainer,
+                        modifier = Modifier.align(Alignment.BottomStart).padding(start = 10.dp, end = 76.dp, bottom = 10.dp)
+                            .clip(RoundedCornerShape(12.dp)).background(colors.errorContainer).padding(horizontal = 12.dp, vertical = 8.dp)
+                            .semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                }
             }
             Surface(
                 Modifier.fillMaxWidth().padding(top = 10.dp), shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
@@ -389,7 +401,6 @@ internal fun SeatMapEditor(a: Aircraft, initial: SeatMap, mine: List<MySeat>, on
                     Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    refusal?.let { Text(it, fontSize = 13.sp, color = colors.error) }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Steps", fontSize = 13.sp, color = colors.onSurfaceVariant)
                         for (s in listOf(1, 10)) FilterChip(selected = step == s, onClick = { step = s }, label = { Text("$s cm") })
@@ -961,7 +972,7 @@ private fun WingPanel(map: SeatMap, deck: Int, type: String, step: Int, onMap: (
     Text(
         when {
             map.wingShape != null -> "Its edges as you set them."
-            SeatMaps.shapeOf(type) != null -> "Its edges as a ${type.uppercase(Locale.ROOT)}'s."
+            SeatMaps.shapeOf(type) != null -> "Its edges as ${withArticle(type.uppercase(Locale.ROOT))}'s."
             else -> "Its edges as most airliners': swept back, the trailing edge square to the fuselage."
         },
         fontSize = 13.sp, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp),
@@ -1012,8 +1023,8 @@ private fun NosePanel(map: SeatMap, deck: Int, type: String, step: Int, onMap: (
     Text(
         when {
             end == null || to == null -> "The walls run straight from the front."
-            own == null -> "In the nose as a ${type.uppercase(Locale.ROOT)}'s: $percent% of its width at the front, the full width from ${to / 100f} m back, $where."
-            else -> "In the nose: $percent% of its width at the front, the full width from ${to / 100f} m back, $where."
+            own == null -> "In the nose as ${withArticle(type.uppercase(Locale.ROOT))}'s: $percent${Format.UNIT_SPACE}% of its width at the front, the full width from ${meters(to)} back, $where."
+            else -> "In the nose: $percent${Format.UNIT_SPACE}% of its width at the front, the full width from ${meters(to)} back, $where."
         },
         fontSize = 13.sp, color = colors.onSurfaceVariant,
     )
@@ -1067,8 +1078,8 @@ private fun TailPanel(map: SeatMap, deck: Int, type: String, step: Int, onMap: (
     Text(
         when {
             top == null || from == null -> "The walls run straight to the back."
-            own == null -> "Narrowing as a ${type.uppercase(Locale.ROOT)}'s: from ${from / 100f} m back, $where, to ${(width * 100).toInt()}% of its width at the back."
-            else -> "Narrowing from ${from / 100f} m back, $where, to ${(width * 100).toInt()}% of its width at the back."
+            own == null -> "Narrowing as ${withArticle(type.uppercase(Locale.ROOT))}'s: from ${meters(from)} back, $where, to ${(width * 100).toInt()}${Format.UNIT_SPACE}% of its width at the back."
+            else -> "Narrowing from ${meters(from)} back, $where, to ${(width * 100).toInt()}${Format.UNIT_SPACE}% of its width at the back."
         },
         fontSize = 13.sp, color = colors.onSurfaceVariant,
     )
@@ -1102,3 +1113,11 @@ private fun TailPanel(map: SeatMap, deck: Int, type: String, step: Int, onMap: (
         TextButton(onClick = { set(if (typed) SeatMap.Taper(d.length - 1, 1f) else null) }) { Text("Straight walls") }
     }
 }
+
+/** A type code with its article as the code is read out, letter by letter: "an A320", "a B738", "an MD-80". */
+internal fun withArticle(code: String): String =
+    (if (code.firstOrNull()?.uppercaseChar()?.let { it in "AEFHILMNORSX8" } == true) "an " else "a ") + code
+
+/** Centimeters as meters in the user's number format, at most two decimals: "2.1 m" ("2,1 m"). */
+private fun meters(cm: Int): String =
+    java.text.NumberFormat.getNumberInstance(Format.numberLocale).apply { maximumFractionDigits = 2 }.format(cm / 100.0) + Format.UNIT_SPACE + "m"

@@ -194,7 +194,7 @@ internal fun AircraftScreen(
                 val start = draft?.let { runCatching { SeatMaps.fromJson(JSONObject(it), seatMap?.id ?: 0) }.getOrNull() } ?: seatMap
                 if (start != null) {
                     SeatMapEditor(
-                        typed.copy(typeCode = start.typeCode.ifBlank { typed.typeCode }), start, mine,
+                        typed.copy(typeCode = start.typeCode.ifBlank { typed.typeCode }), start, mine, title = SeatMaps.title(start, aircraft, flights, ref),
                         onSave = { m -> vm.saveSeatMap(aircraft.id, m); saved = m; draft = null; seatScreen = SeatScreen.VIEW },
                         onClose = { draft = null; seatScreen = if (seatMap != null) SeatScreen.VIEW else SeatScreen.START },
                     )

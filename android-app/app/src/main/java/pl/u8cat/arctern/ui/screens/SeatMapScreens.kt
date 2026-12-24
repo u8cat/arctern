@@ -115,6 +115,7 @@ import pl.u8cat.arctern.data.ReferenceData
 import pl.u8cat.arctern.ui.ArcternViewModel
 import pl.u8cat.arctern.data.SeatMap
 import pl.u8cat.arctern.ui.PanelCard
+import pl.u8cat.arctern.util.Backup
 import pl.u8cat.arctern.util.Format
 import pl.u8cat.arctern.util.SeatMaps
 import pl.u8cat.arctern.util.SeatPlan
@@ -228,9 +229,9 @@ internal fun SeatMapCard(a: Aircraft, map: SeatMap?, mine: List<MySeat>, onOpen:
 /**
  * Every seat map in Settings, by name ([SeatMaps.title]), each small with its seats and the user's seats on it (on the
  * aircraft of [all] using it, from [flights]); more than [LIST_ALL] (a seat map package's) under a search field, which
- * shows the maps whose title, airline, name or type, or an aircraft using it, has what is typed (the first
+ * shows the maps with each word typed in their title, airline, name or type, or an aircraft using them (the first
  * [SHOWN_MATCHES]); with nothing typed, the maps aircraft use, then every map under its airline, each airline's shown
- * when it is tapped. [onOpen] opens one. A new one gets its airline, type and name first
+ * when it is tapped ([query] and the airlines [opened], kept by the caller while a map shows). [onOpen] opens one. A new one gets its airline, type and name first
  * ([SeatMapNameDialog]) for [onAdd] to draw; one from a seat map file goes to [onImport] as the file has it (without a
  * name, named as a new map), unless one of the airline's maps has its name: then the user keeps that one (nothing
  * added), has the file's replace it (with its id, airline and name), or renames the file's ([NameClashDialog]).
@@ -241,6 +242,10 @@ internal fun SeatMapList(
     all: List<Aircraft>,
     flights: List<Flight>,
     ref: ReferenceData?,
+    query: String,
+    onQuery: (String) -> Unit,
+    opened: List<String>,
+    onOpened: (List<String>) -> Unit,
     onOpen: (SeatMap) -> Unit,
     onAdd: (SeatMap) -> Unit,
     onImport: (SeatMap) -> Unit,
@@ -278,22 +283,22 @@ internal fun SeatMapList(
         for ((map, planes) in listed) PanelCard(onClick = { onOpen(map) }) { SeatMapEntry(map, planes, flights, ref) }
     } else {
         // Many maps (a seat map package's): a search, else the aircraft's maps, then every map under its airline.
-        var query by rememberSaveable { mutableStateOf("") }
-        var opened by rememberSaveable { mutableStateOf(listOf<String>()) }
         OutlinedTextField(
-            value = query, onValueChange = { query = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            value = query, onValueChange = onQuery, singleLine = true, modifier = Modifier.fillMaxWidth(),
             label = { Text("Search ${listed.size} seat maps") },
             placeholder = { Text("Airline, name, type or registration") },
             leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
             trailingIcon = {
-                if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Default.Close, contentDescription = "Clear the search") }
+                if (query.isNotEmpty()) IconButton(onClick = { onQuery("") }) { Icon(Icons.Default.Close, contentDescription = "Clear the search") }
             },
         )
         val q = query.trim()
         if (q.isNotEmpty()) {
+            // Each word somewhere in what the map is called or of, or an aircraft using it ("LATAM 77W").
+            val words = q.split(Regex("\\s+"))
             val found = listed.filter { (m, planes) ->
-                listOf(SeatMaps.title(m, planes.firstOrNull(), flights, ref), m.airline, m.name, m.typeCode).any { it.contains(q, ignoreCase = true) } ||
-                    planes.any { it.registration.contains(q, ignoreCase = true) }
+                val texts = listOf(SeatMaps.title(m, planes.firstOrNull(), flights, ref), m.airline, m.name, m.typeCode) + planes.map { it.registration }
+                words.all { word -> texts.any { it.contains(word, ignoreCase = true) } }
             }
             if (found.isEmpty()) Text("No seat map matches “$q”.", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
             for ((map, planes) in found.take(SHOWN_MATCHES)) PanelCard(onClick = { onOpen(map) }) { SeatMapEntry(map, planes, flights, ref) }
@@ -319,7 +324,7 @@ internal fun SeatMapList(
                     val airline = maps.first().first.airline.trim().ifEmpty { "No airline" }
                     Row(
                         Modifier.fillMaxWidth().clickable(onClickLabel = if (open) "Close $airline" else "Open $airline") {
-                            opened = if (open) opened - key else opened + key
+                            onOpened(if (open) opened - key else opened + key)
                         }.padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -459,15 +464,22 @@ internal fun rememberSeatMapFile(onRead: (SeatMap) -> Unit, onProblem: (String) 
     val problem by rememberUpdatedState(onProblem)
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) scope.launch {
-            val text = withContext(Dispatchers.IO) {
+            val r = withContext(Dispatchers.IO) {
                 runCatching {
                     context.contentResolver.openInputStream(uri)?.use { input ->
                         val bytes = input.readNBytesCompat(SeatMaps.MAX_FILE_BYTES.toInt() + 1)
-                        if (bytes.size > SeatMaps.MAX_FILE_BYTES) null else bytes.toString(Charsets.UTF_8)
+                        when {
+                            // A seat map package (or a backup) picked here by mistake.
+                            Backup.isZip(bytes) -> SeatMaps.Read.Failed(
+                                "This is a ZIP file, such as a seat map package or a backup. Add it in Settings → Backup & Restore → Import CSV or ZIP.",
+                            )
+                            bytes.size > SeatMaps.MAX_FILE_BYTES -> SeatMaps.Read.Failed("This file is too large to be a seat map.")
+                            else -> SeatMaps.readFile(bytes.toString(Charsets.UTF_8))
+                        }
                     }
-                }.getOrNull()
+                }.getOrNull() ?: SeatMaps.Read.Failed("This file can't be read.")
             }
-            when (val r = text?.let(SeatMaps::readFile) ?: SeatMaps.Read.Failed("This file can't be read.")) {
+            when (r) {
                 is SeatMaps.Read.Ok -> read(r.map)
                 is SeatMaps.Read.Failed -> problem(r.message)
             }
@@ -564,7 +576,7 @@ internal fun SeatMapPage(mapId: Long?, new: SeatMap?, onBack: () -> Unit, vm: Ar
             val start = draft?.let { runCatching { SeatMaps.fromJson(JSONObject(it), map?.id ?: 0) }.getOrNull() } ?: map
             if (start != null) {
                 SeatMapEditor(
-                    standIn(start), start, mine,
+                    standIn(start), start, mine, title = SeatMaps.title(start, users.firstOrNull(), flights, ref),
                     onSave = { m ->
                         saved = m
                         vm.saveSeatMap(null, m) { newId -> saved = m.copy(id = newId); id = newId }

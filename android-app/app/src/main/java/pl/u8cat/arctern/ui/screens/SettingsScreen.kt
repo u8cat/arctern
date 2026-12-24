@@ -222,6 +222,9 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
     var page by rememberSaveable { mutableStateOf(if (openImport) SettingsPage.BACKUP else null) }
     // Where the page is scrolled to, kept while a screen of its own (a seat map, a conflict, legal information) shows instead.
     val scroll = rememberScrollState()
+    // The seat map list's search and the airlines opened in it, kept as well while one of its maps shows.
+    var seatMapQuery by rememberSaveable { mutableStateOf("") }
+    var seatMapAirlines by rememberSaveable { mutableStateOf(listOf<String>()) }
     var themeMenu by remember { mutableStateOf(false) }
     var confirmReset by remember { mutableStateOf(false) }
     val versionName = remember {
@@ -272,6 +275,7 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
     /** Writes the full backup (flights and tracks) and offers to send it. */
     fun exportBackup() {
         scope.launch {
+            message = "Writing the backup…" // seconds with many seat maps
             val file = try {
                 withContext(Dispatchers.IO) {
                     val dir = exportsDir()
@@ -284,6 +288,7 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                 message = "Couldn't write the backup: ${e.message}"
                 return@launch
             }
+            message = null
             share(file, "application/zip")
         }
     }
@@ -292,6 +297,7 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
     fun save(uri: Uri?, what: String, write: suspend (OutputStream) -> Unit) {
         if (uri == null) return
         scope.launch {
+            message = "Saving the $what…" // a backup with many seat maps takes seconds
             message = try {
                 withContext(Dispatchers.IO) {
                     val out = context.contentResolver.openOutputStream(uri) ?: error("the file can't be opened")
@@ -531,7 +537,10 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                 }
 
                 SettingsPage.SEAT_MAPS -> SeatMapList(
-                    seatMaps, aircraft, flights, ref, onOpen = { seatMapOpen = it.id },
+                    seatMaps, aircraft, flights, ref,
+                    query = seatMapQuery, onQuery = { seatMapQuery = it },
+                    opened = seatMapAirlines, onOpened = { seatMapAirlines = it },
+                    onOpen = { seatMapOpen = it.id },
                     onAdd = { seatMapNew = listOf(it.airline, it.name, it.typeCode) },
                     // A file's map, new or in place of one of the user's, then open.
                     onImport = { m -> vm.saveSeatMap(null, m) { seatMapOpen = it } },
