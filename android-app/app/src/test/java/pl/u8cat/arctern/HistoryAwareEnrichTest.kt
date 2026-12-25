@@ -104,34 +104,19 @@ class HistoryAwareEnrichTest {
     }
 
     @Test
-    fun refreshTakesStoredNamesFromTheRecordOfTheFlightDate() {
-        // Saved before the reference data knew about the rename: both flights carry the name they were enriched with.
-        val stale = Flight(id = "1", flightDate = day("2024-05-01"), departureIata = "DYG", arrivalIata = "HKG",
-            departureName = "Dayong Airport", departureCity = "Dayong", departureCountry = "",
-            arrivalName = "Hong Kong International Airport", arrivalCity = "Hong Kong", arrivalCountry = "Hong Kong")
-        val refreshed = Enricher.refreshDerived(stale, ref())
-        assertEquals("Zhangjiajie Hehua International Airport", refreshed.departureName)
-        assertEquals("Zhangjiajie", refreshed.departureCity)
-        assertEquals("China", refreshed.departureCountry)
-        assertEquals(stale.arrivalName, refreshed.arrivalName)
-        assertEquals(refreshed, Enricher.refreshDerived(refreshed, ref())) // nothing more to do
-
-        val old = stale.copy(id = "2", flightDate = day("1995-05-01"), departureName = zhangjiajie.name, departureCity = zhangjiajie.city)
-        assertEquals("Dayong Zhangjiajie Airport", Enricher.refreshDerived(old, ref()).departureName)
-        assertEquals("Zhangjiajie", Enricher.refreshDerived(old, ref()).departureCity)
-    }
-
-    @Test
-    fun refreshKeepsStoredNamesWithoutAClearRecord() {
+    fun refreshKeepsStoredAirportNames() {
+        // Names that differ from the records (an older name, or one the user typed) stay, with a clear record or none:
         // NLU's entry has no end date, so it is a clear record; an unknown code is not.
-        val f = Flight(id = "1", flightDate = day("2024-05-01"), departureIata = "ZZZ", arrivalIata = "NLU",
-            departureName = "Somewhere Field", departureCity = "Somewhere", departureCountry = "Nowhere",
+        val f = Flight(id = "1", flightDate = day("2024-05-01"), departureIata = "DYG", arrivalIata = "NLU",
+            departureName = "Dayong Airport", departureCity = "Dayong", departureCountry = "",
             arrivalName = "Santa Lucia Air Force Base", arrivalCity = "Mexico City", arrivalCountry = "Mexico")
         val refreshed = Enricher.refreshDerived(f, ref())
-        assertEquals("Somewhere Field", refreshed.departureName)
-        assertEquals("Somewhere", refreshed.departureCity)
-        assertEquals("Nowhere", refreshed.departureCountry)
-        assertEquals("Felipe Ángeles International Airport", refreshed.arrivalName)
+        assertEquals(listOf("Dayong Airport", "Dayong", ""), listOf(refreshed.departureName, refreshed.departureCity, refreshed.departureCountry))
+        assertEquals(listOf("Santa Lucia Air Force Base", "Mexico City", "Mexico"), listOf(refreshed.arrivalName, refreshed.arrivalCity, refreshed.arrivalCountry))
+        assertEquals(refreshed, Enricher.refreshDerived(refreshed, ref())) // nothing more to do
+
+        val unknown = f.copy(id = "2", departureIata = "ZZZ", departureName = "Somewhere Field", departureCity = "Somewhere", departureCountry = "Nowhere")
+        assertEquals("Somewhere Field", Enricher.refreshDerived(unknown, ref()).departureName)
     }
 
     @Test

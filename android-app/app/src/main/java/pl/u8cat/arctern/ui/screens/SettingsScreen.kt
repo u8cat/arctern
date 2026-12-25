@@ -122,11 +122,12 @@ private data class PendingImport(val text: String, val count: Int, val utc: Bool
 /**
  * An Arctern backup, airline icon pack ([iconsOnly]) or seat map package ([seatMapsOnly], of [seatMaps] files) waiting
  * for the user to choose Add or Replace; [file] is a copy in the app's cache; [icons] counts airlines; [settings]: it
- * holds the app's settings.
+ * holds the app's settings; [seatMaps] counts a backup's maps too; [book]: a backup whose aircraft and seat maps replace
+ * the user's (from 0.1.4 on).
  */
 internal data class PendingBackup(
     val file: File, val flights: Int, val tracks: Int, val icons: Int, val iconsOnly: Boolean, val settings: Boolean,
-    val seatMapsOnly: Boolean = false, val seatMaps: Int = 0,
+    val seatMapsOnly: Boolean = false, val seatMaps: Int = 0, val book: Boolean = false,
 )
 
 /** What a picked file turned out to be. */
@@ -154,7 +155,12 @@ internal fun readPicked(context: Context, uri: Uri): Picked? {
         file.outputStream().use { stream.copyTo(it) }
         return try {
             Backup.open(file).use {
-                Picked.Archive(PendingBackup(file, it.flights.size, it.tracks.size, it.iconAirlines, it.iconsOnly, it.settings != null, it.seatMapsOnly, it.seatMapFiles))
+                Picked.Archive(
+                    PendingBackup(
+                        file, it.flights.size, it.tracks.size, it.iconAirlines, it.iconsOnly, it.settings != null, it.seatMapsOnly,
+                        if (it.seatMapsOnly) it.seatMapFiles else it.seatMaps.size, it.hasBook,
+                    ),
+                )
             }
         } catch (e: Backup.Invalid) {
             file.delete()
@@ -846,7 +852,7 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                     else "Added icons for ${airlines(report.icons)}. Airlines that had an icon of yours kept it."
                 } else buildString {
                     if (replace) {
-                        append("Restored ${count(report.imported, "flight")}")
+                        append("Restored ${count(report.imported, "flight")};")
                     } else {
                         append("Imported ${count(report.imported, "flight")}: ${report.added} new")
                         if (report.merged > 0) append(", ${report.merged} merged with entries you had")
@@ -874,21 +880,29 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                             "airlines that have no icon of yours yet, or replace all your airline icons with them? " +
                             "Your flights stay as they are."
                     } else {
-                        // "Replace all" replaces what the backup holds: flights, and settings and airline icons only if it has them.
+                        // "Replace all" replaces what the backup holds: flights, seat maps from backups that have them (from
+                        // 0.1.4 on, even none), and settings and airline icons only if it has them.
                         fun list(items: List<String>) =
                             if (items.size < 2) items.joinToString() else items.dropLast(1).joinToString(", ") + " and " + items.last()
                         val icons = backup.icons > 0
                         val holds = listOfNotNull(
                             "${backup.flights} flight${if (backup.flights == 1) "" else "s"}",
                             "${backup.tracks} track${if (backup.tracks == 1) "" else "s"}",
+                            count(backup.seatMaps, "seat map").takeIf { backup.seatMaps > 0 },
                             "settings".takeIf { backup.settings },
                             "icons for ${backup.icons} airline${if (backup.icons == 1) "" else "s"}".takeIf { icons },
                         )
-                        val replaced = listOfNotNull("flights", "settings".takeIf { backup.settings }, "airline icons".takeIf { icons })
+                        val replaced = listOfNotNull("flights", "seat maps".takeIf { backup.book }, "settings".takeIf { backup.settings }, "airline icons".takeIf { icons })
+                        val adding = listOfNotNull(
+                            "matching flights are merged",
+                            "a track goes onto your flight only if it has none",
+                            "a seat map you have already isn't added again".takeIf { backup.seatMaps > 0 },
+                            "an icon goes only to an airline without one of yours".takeIf { icons },
+                        )
                         "It holds ${list(holds)}. Replace your ${list(replaced)} with it, or add them to yours? " +
                             (if (icons) "" else "Your airline icons stay as they are. ") +
-                            "When adding, matching flights are merged, a track goes onto your flight only if it has none" +
-                            (if (icons) ", and an icon only to an airline without one of yours" else "") +
+                            // Clauses, so a comma before the last of three or more keeps it apart from the one before.
+                            "When adding, ${if (adding.size > 2) adding.dropLast(1).joinToString(", ") + ", and " + adding.last() else list(adding)}" +
                             (if (backup.settings) "; your settings stay as they are." else ".")
                     },
                 )

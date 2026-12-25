@@ -24,6 +24,8 @@ jobs:
         working-directory: android-app
     steps:
       - uses: actions/checkout@v7
+        with:
+          submodules: true
 
       - uses: gradle/actions/wrapper-validation@v6
 

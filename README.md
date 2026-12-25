@@ -58,12 +58,13 @@ Get the APK from the [Releases page](https://github.com/u8cat/arctern/releases).
 You need JDK 17 and the Android SDK 36 (Android Studio has both). The app runs on Android 8.0 and later.
 
 ```bash
-cd android-app
+git clone --recurse-submodules https://github.com/u8cat/arctern.git
+cd arctern/android-app
 ./gradlew assembleDebug
 adb install app/build/outputs/apk/debug/arctern-*-debug.apk
 ```
 
-The first build downloads the map's world map (from Protomaps), label fonts (from protomaps/basemaps-assets), stars (from the HYG database) and exchange rates, all from [arctern-data](https://github.com/u8cat/arctern-data), about 9 MB, kept until `./gradlew clean`. The debug build installs as **Arctern Debug**, next to a release build and with its own data. How the app works inside (data model, statistics, data checks, file formats, network requests) is specified in [docs/technical.md](docs/technical.md).
+The world map (from Protomaps), label fonts (from protomaps/basemaps-assets), stars (from the HYG database) and exchange rates the app comes with are in [arctern-data](https://github.com/u8cat/arctern-data), a submodule at `data/`, about 10 MB: in a clone made without `--recurse-submodules`, run `git submodule update --init`. The debug build installs as **Arctern Debug**, next to a release build and with its own data. How the app works inside (data model, statistics, data checks, file formats, network requests) is specified in [docs/technical.md](docs/technical.md).
 
 ## Privacy
 

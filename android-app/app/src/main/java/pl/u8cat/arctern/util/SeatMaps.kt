@@ -94,6 +94,23 @@ object SeatMaps {
         var skipped = 0
         val names = mine.toMutableList() // and the package's added so far, with id 0
         val taken = HashSet<Long>() // the user's maps the package has, so a second one of a name doesn't count again
+        for (m in maps) {
+            if (m.problem() != null) { skipped++; continue }
+            val named = m.copy(id = 0, name = m.name.ifBlank { defaultName(m.typeCode, "", m.airline, names) })
+            val have = withName(named.airline, named.name, names)
+            when {
+                have == null -> { added += named; names += named }
+                have.id == 0L || !taken.add(have.id) -> skipped++
+                sameMap(have, named) -> same++
+                replace -> replaced += named.copy(id = have.id, airline = have.airline, name = have.name, typeCode = named.typeCode.ifBlank { have.typeCode })
+                else -> kept++
+            }
+        }
+        return PackPlan(added, replaced, same, kept, skipped)
+    }
+
+    /** Whether [a] and [b] are the same map in all but their ids and their airlines' and names' case. */
+    fun sameMap(a: SeatMap, b: SeatMap): Boolean {
         // Its parts in one order, as the database gives them back may differ from the file's.
         fun deck(d: SeatMap.Deck) = d.copy(
             facilities = d.facilities.map { f -> f.copy(boxes = f.boxes.sortedWith(compareBy({ it.y }, { it.x }, { it.w }, { it.h }))) }
@@ -102,19 +119,7 @@ object SeatMaps {
         fun content(m: SeatMap) = m.normalized().let { n ->
             n.copy(id = 0, airline = n.airline.lowercase(Locale.ROOT), name = n.name.lowercase(Locale.ROOT), main = deck(n.main), upper = n.upper?.let(::deck))
         }
-        for (m in maps) {
-            if (m.problem() != null) { skipped++; continue }
-            val named = m.copy(id = 0, name = m.name.ifBlank { defaultName(m.typeCode, "", m.airline, names) })
-            val have = withName(named.airline, named.name, names)
-            when {
-                have == null -> { added += named; names += named }
-                have.id == 0L || !taken.add(have.id) -> skipped++
-                content(have) == content(named) -> same++
-                replace -> replaced += named.copy(id = have.id, airline = have.airline, name = have.name, typeCode = named.typeCode.ifBlank { have.typeCode })
-                else -> kept++
-            }
-        }
-        return PackPlan(added, replaced, same, kept, skipped)
+        return content(a) == content(b)
     }
 
     /** A new map's airline for [a]: its own, else that of its latest flight with one ([Flight.airlineName]), else its code. */

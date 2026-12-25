@@ -171,6 +171,7 @@ internal fun AircraftScreen(
                 SeatMapViewScreen(
                     typed, seatMap, SeatMaps.title(seatMap, aircraft, flights, ref), mine, all, maps, ref,
                     typeOf = { SeatMaps.typeCode(it, flights, ref) },
+                    airlineOf = { SeatMaps.defaultAirline(it, flights) },
                     onBack = { seatScreen = SeatScreen.NONE },
                     onEdit = { draft = null; seatScreen = SeatScreen.EDIT },
                     onUse = { ids -> if (seatMap.id != 0L) vm.useSeatMap(ids, seatMap.id) },

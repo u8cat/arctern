@@ -225,10 +225,8 @@ object Enricher {
     /**
      * Only the derived values of [enrich], for flights already saved (e.g. after a reference data update or the v2
      * migration): converts kept local times to UTC where the airports' zones are now known, recomputes duration and
-     * distance, and takes each airport's name, city and country from the record that clearly applied on the flight
-     * date, as [enrich] does (so a renamed airport shows the name it had then), and fills missing airline codes
-     * from the flight number or the airline's name. Without a clear record the stored names stay; other fields are
-     * left alone.
+     * distance, and fills missing airline codes from the flight number or the airline's name. Airport and airline
+     * names, cities and countries stay as stored, since the user may have changed them; other fields are left alone.
      */
     fun refreshDerived(stored: Flight, ref: ReferenceData): Flight {
         val flight = stored.withoutNullCodes()
@@ -244,12 +242,6 @@ object Enricher {
         return timed.copy(
             airlineIata = timed.airlineIata.ifEmpty { airline?.iata.orEmpty() },
             airlineIcao = timed.airlineIcao.ifEmpty { airline?.icao.orEmpty() },
-            departureName = depOn?.name ?: timed.departureName,
-            departureCity = depOn?.city ?: timed.departureCity,
-            departureCountry = depOn?.country ?: timed.departureCountry,
-            arrivalName = arrOn?.name ?: timed.arrivalName,
-            arrivalCity = arrOn?.city ?: timed.arrivalCity,
-            arrivalCountry = arrOn?.country ?: timed.arrivalCountry,
             durationMinutes = FlightTimes.minutesBetween(timed) ?: timed.durationMinutes,
             distance = timed.trackDistance ?: airportDistanceKm(dep, arr) ?: timed.distance,
         )

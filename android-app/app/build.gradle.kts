@@ -1,8 +1,4 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
-import java.io.ByteArrayOutputStream
-import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URI
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
@@ -124,19 +120,24 @@ aboutLibraries {
     }
 }
 
-// The map's bundled data is downloaded while building from arctern-data (ArcternData), not kept in git
-// (docs/technical.md, "Maps and globe"): the world map's low zoom levels, the label fonts and the stars, checked.
+// The map's bundled data comes from the arctern-data submodule (ArcternData), checked and copied in while building
+// (docs/technical.md, "Maps and globe"): the world map's low zoom levels, the label fonts and the stars.
+val arcternData: Directory = rootProject.layout.projectDirectory.dir("../data")
 val fetchWorldMap = tasks.register<FetchWorldMap>("fetchWorldMap") {
+    source.from(arcternData.file("world-map/world.pmtiles"))
     outputDir.set(layout.buildDirectory.dir("generated/map/world"))
 }
 val fetchMapFonts = tasks.register<FetchMapFonts>("fetchMapFonts") {
+    source.from(arcternData.dir("map-fonts"))
     outputDir.set(layout.buildDirectory.dir("generated/map/fonts"))
 }
 val fetchStars = tasks.register<FetchStars>("fetchStars") {
+    source.from(arcternData.file("stars/stars.bin"))
     outputDir.set(layout.buildDirectory.dir("generated/map/stars"))
 }
-// The exchange rates the app comes with, downloaded while building too, from arctern-data (docs/technical.md, "Spending").
+// The exchange rates the app comes with, from arctern-data too (docs/technical.md, "Spending").
 val fetchExchangeRates = tasks.register<FetchExchangeRates>("fetchExchangeRates") {
+    source.from(arcternData.file("exchange-rates/monthly.csv"))
     outputDir.set(layout.buildDirectory.dir("generated/rates"))
 }
 androidComponents {
@@ -185,52 +186,22 @@ dependencies {
     testImplementation("org.json:json:20240303")
 }
 
-object Http {
-    /**
-     * The whole of [url]. A read that stalls or breaks off is resumed where it stopped (an HTTP range request), so a
-     * slow connection still gets there; five failures in a row without progress give up, a 4xx answer at once.
-     */
-    fun all(url: String): ByteArray {
-        val out = ByteArrayOutputStream()
-        var total = -1L
-        var failures = 0
-        while (true) {
-            val before = out.size()
-            try {
-                val c = URI(url).toURL().openConnection() as HttpURLConnection
-                c.setRequestProperty("User-Agent", "Arctern build (github.com/u8cat/arctern)")
-                if (before > 0) c.setRequestProperty("Range", "bytes=$before-")
-                c.connectTimeout = 30_000
-                c.readTimeout = 120_000
-                val code = c.responseCode
-                if (code in 400..499) throw GradleException("$url: HTTP $code")
-                if (code == HttpURLConnection.HTTP_OK) {
-                    out.reset() // the whole file, also when a range was asked for and not given
-                    total = c.contentLengthLong
-                }
-                c.inputStream.use { it.copyTo(out) }
-                if (total >= 0 && out.size().toLong() != total) throw IOException("got ${out.size()} of $total bytes")
-                return out.toByteArray()
-            } catch (e: IOException) {
-                if (out.size() > before) failures = 0
-                if (++failures == 5) throw GradleException("Could not download $url", e)
-            }
-        }
-    }
-}
-
-/** Where the build downloads the data the app comes with from: the arctern-data repository, branch main. */
+/** The data the app comes with: the arctern-data repository, a git submodule at `data/` in this repository. */
 object ArcternData {
-    fun url(path: String) = "https://raw.githubusercontent.com/u8cat/arctern-data/main/" + path.replace(" ", "%20")
+    /** [file], arctern-data's [path]; when it isn't there, an error that says how to get it. */
+    fun read(file: File, path: String): ByteArray {
+        if (!file.isFile) throw GradleException("data/$path is missing: run `git submodule update --init` in the repository")
+        return file.readBytes()
+    }
 }
 
 /**
  * The world map's zoom levels 0 to [maxZoom] (land, water, borders, places) of a Protomaps basemap build with the
  * schema the app's styles are written for ([schema]), into `map/world.pmtiles`: arctern-data's copy (its
- * `tools/cache_world_map.py` cuts it out of the newest such build), checked for both. Done once: after that the file
- * is kept until the build folder is cleaned.
+ * `tools/cache_world_map.py` cuts it out of the newest such build), checked for both.
  */
 abstract class FetchWorldMap : DefaultTask() {
+    @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) abstract val source: ConfigurableFileCollection
     @get:OutputDirectory abstract val outputDir: DirectoryProperty
     @get:Input val maxZoom = 4
     @get:Input val schema = 4
@@ -238,8 +209,7 @@ abstract class FetchWorldMap : DefaultTask() {
     @TaskAction
     fun fetch() {
         val out = outputDir.get().file("map/world.pmtiles").asFile
-        if (out.isFile && out.length() > 0) return
-        val bytes = Http.all(ArcternData.url("world-map/world.pmtiles"))
+        val bytes = ArcternData.read(source.singleFile, "world-map/world.pmtiles")
         val version = PmTiles.check(bytes, schema, maxZoom)
         out.parentFile.mkdirs()
         // Written aside and then moved, so a build stopped half-way leaves no cut-off map behind.
@@ -256,6 +226,7 @@ abstract class FetchWorldMap : DefaultTask() {
  * is kept with the others in assets/licenses.
  */
 abstract class FetchMapFonts : DefaultTask() {
+    @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) abstract val source: ConfigurableFileCollection
     @get:OutputDirectory abstract val outputDir: DirectoryProperty
     @get:Input val commit = "028c18f713baecad011301ff7a69acc39bcc2ae7"
     @get:Input val fontNames = mapOf(
@@ -307,7 +278,7 @@ abstract class FetchMapFonts : DefaultTask() {
         for ((path, sha256) in files) {
             val out = target(path)
             if (out.isFile && sha256(out.readBytes()) == sha256) continue
-            val bytes = Http.all(ArcternData.url("map-fonts/$path"))
+            val bytes = ArcternData.read(File(source.singleFile, path), "map-fonts/$path")
             if (sha256(bytes) != sha256) throw GradleException("map-fonts/$path from arctern-data does not match its SHA-256")
             out.parentFile.mkdirs()
             out.writeBytes(bytes)
@@ -321,10 +292,10 @@ abstract class FetchMapFonts : DefaultTask() {
  * The stars behind the globe, into `map/stars.bin`: arctern-data's (its `tools/cache_stars.py` makes it from the HYG
  * database v4.4, CC BY-SA 4.0, by David Nash, at [commit] on Codeberg, checked against [sha256]), the stars to
  * magnitude [maxMagnitude] (CC BY-SA 4.0 too): the count (Int32), then for each star, brightest first, its direction
- * (Float32 x, y, z: equatorial, J2000) and magnitude (Int16, hundredths), all little-endian; checked for that. Done
- * once: kept until the build folder is cleaned.
+ * (Float32 x, y, z: equatorial, J2000) and magnitude (Int16, hundredths), all little-endian; checked for that.
  */
 abstract class FetchStars : DefaultTask() {
+    @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) abstract val source: ConfigurableFileCollection
     @get:OutputDirectory abstract val outputDir: DirectoryProperty
     @get:Input val commit = "53e3df311869e813ace5f1ad2ec4ce909f13256c"
     @get:Input val sha256 = "00b349893b9a53106dd488d8371e8d2fa586043e500bb3cdb8bff3931682197d"
@@ -333,8 +304,7 @@ abstract class FetchStars : DefaultTask() {
     @TaskAction
     fun fetch() {
         val out = outputDir.get().file("map/stars.bin").asFile
-        if (out.isFile && out.length() > 0) return
-        val bytes = Http.all(ArcternData.url("stars/stars.bin"))
+        val bytes = ArcternData.read(source.singleFile, "stars/stars.bin")
         val b = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         val count = if (bytes.size >= 4) b.getInt(0) else 0
         val magnitudes = if (count > 0 && 4L + 14L * count == bytes.size.toLong()) List(count) { b.getShort(16 + 14 * it).toInt() } else emptyList()
@@ -353,10 +323,10 @@ abstract class FetchStars : DefaultTask() {
  * The exchange rates the app comes with, into `rates/monthly.csv`: Arctern's own monthly averages since 1999, as units
  * per USD, for the major currencies the app offers ([currencies]), blended from free sources only (Federal Reserve
  * Board, ECB, National Bank of Kazakhstan, Colombia's TRM, U.S. Treasury, official pegs) by
- * `tools/cache_exchange_rates.py` in the arctern-data repository, which keeps the result there. A month later it is
- * downloaded again; if that fails, the kept file stays.
+ * `tools/cache_exchange_rates.py` in the arctern-data repository, which keeps the result there.
  */
 abstract class FetchExchangeRates : DefaultTask() {
+    @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) abstract val source: ConfigurableFileCollection
     @get:OutputDirectory abstract val outputDir: DirectoryProperty
 
     /** The same as ExchangeRates.CURRENCIES in the app. */
@@ -367,31 +337,10 @@ abstract class FetchExchangeRates : DefaultTask() {
         "ZAR",
     )
 
-    private val maxAgeMillis = 30L * 24 * 3_600_000
-
-    init {
-        outputs.upToDateWhen { fresh(file()) }
-    }
-
-    private val url = ArcternData.url("exchange-rates/monthly.csv")
-
-    private fun file(): File = outputDir.get().file("rates/monthly.csv").asFile
-
-    private fun fresh(f: File) = f.isFile && f.length() > 0 && System.currentTimeMillis() - f.lastModified() < maxAgeMillis
-
     @TaskAction
     fun fetch() {
-        val out = file()
-        if (fresh(out)) return
-        val csv = try {
-            Http.all(url).toString(Charsets.UTF_8)
-        } catch (e: Exception) {
-            if (out.isFile && out.length() > 0) {
-                logger.warn("Exchange rates not refreshed (${e.message}): keeping the ones downloaded before")
-                return
-            }
-            throw GradleException("Could not download the exchange rates from arctern-data", e)
-        }
+        val out = outputDir.get().file("rates/monthly.csv").asFile
+        val csv = ArcternData.read(source.singleFile, "exchange-rates/monthly.csv").toString(Charsets.UTF_8)
         val lines = csv.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
         if (lines.firstOrNull()?.replace(" ", "") != "date,base,quote,rate" || lines.size < 1000) {
             throw GradleException("arctern-data's exchange rates aren't as expected: ${lines.firstOrNull()}, ${lines.size} lines")

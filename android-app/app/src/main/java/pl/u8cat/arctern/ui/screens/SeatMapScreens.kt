@@ -229,12 +229,13 @@ internal fun SeatMapCard(a: Aircraft, map: SeatMap?, mine: List<MySeat>, onOpen:
 /**
  * Every seat map in Settings, by name ([SeatMaps.title]), each small with its seats and the user's seats on it (on the
  * aircraft of [all] using it, from [flights]); more than [LIST_ALL] (a seat map package's) under a search field, which
- * shows the maps with each word typed in their title, airline, name or type, or an aircraft using them (the first
+ * shows the maps with each word typed in their title, airline, name, type or its model, or an aircraft using them (the first
  * [SHOWN_MATCHES]); with nothing typed, the maps aircraft use, then every map under its airline, each airline's shown
  * when it is tapped ([query] and the airlines [opened], kept by the caller while a map shows). [onOpen] opens one. A new one gets its airline, type and name first
  * ([SeatMapNameDialog]) for [onAdd] to draw; one from a seat map file goes to [onImport] as the file has it (without a
- * name, named as a new map), unless one of the airline's maps has its name: then the user keeps that one (nothing
- * added), has the file's replace it (with its id, airline and name), or renames the file's ([NameClashDialog]).
+ * name, named as a new map), unless one of the airline's maps has its name: when the two are the same, the user is told
+ * so and can open it; else the user keeps that one (nothing added), has the file's replace it (with its id, airline and
+ * name), or renames the file's ([NameClashDialog]).
  */
 @Composable
 internal fun SeatMapList(
@@ -255,10 +256,16 @@ internal fun SeatMapList(
     var problem by remember { mutableStateOf<String?>(null) }
     // A file's map, and the user's map with its name.
     var clash by remember { mutableStateOf<Pair<SeatMap, SeatMap>?>(null) }
+    // The user's map a file's is the same as.
+    var had by remember { mutableStateOf<SeatMap?>(null) }
     fun imported(m: SeatMap) {
         val named = m.copy(id = 0, name = m.name.ifBlank { SeatMaps.defaultName(m.typeCode, "", m.airline, maps) })
         val same = SeatMaps.withName(named.airline, named.name, maps)
-        if (same == null) onImport(named) else clash = named to same
+        when {
+            same == null -> onImport(named)
+            SeatMaps.sameMap(same, named) -> had = same
+            else -> clash = named to same
+        }
     }
     val open = rememberSeatMapFile(onRead = ::imported, onProblem = { problem = it })
     val users = all.filter { it.seatMapId != null }.groupBy { it.seatMapId }
@@ -294,10 +301,12 @@ internal fun SeatMapList(
         )
         val q = query.trim()
         if (q.isNotEmpty()) {
-            // Each word somewhere in what the map is called or of, or an aircraft using it ("LATAM 77W").
+            // Each word somewhere in what the map is called or of (its type's model too: "A350"), or an aircraft using it
+            // ("LATAM 77W").
             val words = q.split(Regex("\\s+"))
             val found = listed.filter { (m, planes) ->
-                val texts = listOf(SeatMaps.title(m, planes.firstOrNull(), flights, ref), m.airline, m.name, m.typeCode) + planes.map { it.registration }
+                val texts = listOf(SeatMaps.title(m, planes.firstOrNull(), flights, ref), m.airline, m.name, m.typeCode, ref?.plane(m.typeCode)?.name.orEmpty()) +
+                    planes.map { it.registration }
                 words.all { word -> texts.any { it.contains(word, ignoreCase = true) } }
             }
             if (found.isEmpty()) Text("No seat map matches “$q”.", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
@@ -360,6 +369,15 @@ internal fun SeatMapList(
             onKeep = { clash = null },
             onReplace = { clash = null; onImport(m.copy(id = mine.id, airline = mine.airline, name = mine.name, typeCode = m.typeCode.ifBlank { mine.typeCode })) },
             onRename = { name -> clash = null; onImport(m.copy(name = name)) },
+        )
+    }
+    had?.let { mine ->
+        AlertDialog(
+            onDismissRequest = { had = null },
+            title = { Text("You have it already") },
+            text = { Text("The seat map in the file is the same as your ${mine.label}.") },
+            confirmButton = { TextButton(onClick = { had = null; onOpen(mine) }) { Text("Show it") } },
+            dismissButton = { TextButton(onClick = { had = null }) { Text("OK") } },
         )
     }
     problem?.let { CantOpenDialog(it) { problem = null } }
@@ -548,6 +566,7 @@ internal fun SeatMapPage(mapId: Long?, new: SeatMap?, onBack: () -> Unit, vm: Ar
             SeatMapViewScreen(
                 null, map, SeatMaps.title(map, users.firstOrNull(), flights, ref), mine, all, maps, ref,
                 typeOf = { SeatMaps.typeCode(it, flights, ref) },
+                airlineOf = { SeatMaps.defaultAirline(it, flights) },
                 onBack = onBack,
                 onEdit = { draft = null; screen = PageScreen.EDIT },
                 onUse = { ids -> vm.useSeatMap(ids, map.id) },
@@ -613,6 +632,7 @@ internal fun SeatMapViewScreen(
     onRename: (airline: String, name: String, typeCode: String) -> Unit,
     onFlight: ((Flight) -> Unit)?,
     typeOf: (Aircraft) -> String = { it.typeCode },
+    airlineOf: (Aircraft) -> String = { it.airline },
     scroll: ScrollState = rememberScrollState(),
 ) {
     BackHandler(onBack = onBack)
@@ -738,10 +758,10 @@ internal fun SeatMapViewScreen(
             }
         }
     }
-    if (sharing) SeatMapShareSheet(a, map, title, yours.map { it.id }.toSet(), all, text, onUse = onUse, onDismiss = { sharing = false }, typeOf = typeOf)
+    if (sharing) SeatMapShareSheet(a, map, title, yours.map { it.id }.toSet(), all, text, onUse = onUse, onDismiss = { sharing = false }, typeOf = typeOf, airlineOf = airlineOf)
     if (saving) {
         SeatMapShareSheet(
-            a, map, title, yours.map { it.id }.toSet(), all, text, onUse = onUse, onDismiss = { saving = false }, typeOf = typeOf,
+            a, map, title, yours.map { it.id }.toSet(), all, text, onUse = onUse, onDismiss = { saving = false }, typeOf = typeOf, airlineOf = airlineOf,
             onSave = { picture, marked ->
                 savedMarked = marked
                 val name = SeatMaps.fileName(map, a)
@@ -907,6 +927,7 @@ private fun SeatMapShareSheet(
     onDismiss: () -> Unit,
     onSave: ((picture: Boolean, marked: Boolean) -> Unit)? = null,
     typeOf: (Aircraft) -> String = { it.typeCode },
+    airlineOf: (Aircraft) -> String = { it.airline },
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -915,10 +936,10 @@ private fun SeatMapShareSheet(
     var marked by remember { mutableStateOf(mine.isNotEmpty()) }
     val kinds = map.facilities.map { it.kind }.toSet()
     val type = map.typeCode.ifBlank { a?.typeCode.orEmpty() }
-    val airline = map.airline.ifBlank { a?.airline.orEmpty() }
-    // Aircraft of its type, as their details or else their flights give it.
+    val airline = map.airline.ifBlank { a?.let(airlineOf).orEmpty() }
+    // Aircraft of its type and airline, as their details or else their flights give them.
     val others = all.filter { it.id != a?.id && it.seatMapId != map.id && type.isNotBlank() && typeOf(it).equals(type, ignoreCase = true) }
-        .sortedWith(compareBy({ !it.airline.equals(airline, ignoreCase = true) }, { it.registration }))
+        .sortedWith(compareBy({ !airlineOf(it).equals(airline, ignoreCase = true) }, { it.registration }))
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
             Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(palette.background).padding(14.dp)) {
@@ -981,7 +1002,8 @@ private fun SeatMapShareSheet(
                 HorizontalDivider(Modifier.padding(horizontal = 24.dp, vertical = 6.dp), color = colors.outlineVariant)
                 for (o in others.take(5)) {
                     val note = if (o.seatMapId != null) "Instead of the one it uses; later changes show on both" else "Later changes show on both"
-                    SheetItem(Icons.Outlined.FlightTakeoff, "Use it for ${o.registration} too", "${aircraftKind(o)} · $note") {
+                    val kind = listOf(airlineOf(o), typeOf(o).ifBlank { o.model }).filter { it.isNotBlank() }.joinToString(" ")
+                    SheetItem(Icons.Outlined.FlightTakeoff, "Use it for ${o.registration} too", if (kind.isEmpty()) note else "$kind · $note") {
                         onUse(listOf(o.id))
                         onDismiss()
                     }
@@ -1007,7 +1029,7 @@ private fun SheetItem(icon: ImageVector, title: String, detail: String, onClick:
 
 /**
  * Starting [a]'s seat map: from one of its type's usual cabins ([SeatMaps.templates], shown small), from another seat map
- * ([onUse]: the same map, shared; without [onUse], as a copy), from a seat map file, or empty. The map picked is named
+ * of [airline] ([onUse]: the same map, shared; without [onUse], as a copy), from a seat map file, or empty. The map picked is named
  * (its airline and name, or those of [preset], a map of no aircraft named before) and of [a]'s type unless it has one,
  * then opens in the editor ([onDraft]); nothing is kept until it is saved there. [a] is [standIn] for a map of none.
  */
@@ -1034,15 +1056,15 @@ internal fun SeatMapStartScreen(
     }
     val open = rememberSeatMapFile(onRead = ::pick, onProblem = { problem = it })
     val templates = remember(a) { SeatMaps.templates(a) }
-    // Other maps, of its type first (one without a type by an aircraft using it), then of its airline: all of its type,
-    // others to make three.
+    // Other maps of its airline (case aside): all of its type (one without a type by an aircraft using it), else three,
+    // of its type first.
     val users = all.filter { it.seatMapId != null }.groupBy { it.seatMapId }
     fun typeOf(m: SeatMap) = m.typeCode.ifBlank { users[m.id]?.firstOrNull { it.typeCode.isNotBlank() }?.typeCode.orEmpty() }
     // Its label; one from before names by the airline and type of the first aircraft using it.
     fun nameOf(m: SeatMap) = m.label.ifBlank { users[m.id]?.firstOrNull()?.let(::aircraftKind) ?: "Seat map" }
     val sameType = { m: SeatMap -> a.typeCode.isNotBlank() && typeOf(m).equals(a.typeCode, ignoreCase = true) }
-    val sorted = maps.filter { a.seatMapId != it.id }
-        .sortedWith(compareBy({ !sameType(it) }, { !it.airline.equals(airline, ignoreCase = true) }, { nameOf(it).lowercase(Locale.ROOT) }))
+    val sorted = maps.filter { a.seatMapId != it.id && it.airline.trim().equals(airline.trim(), ignoreCase = true) }
+        .sortedWith(compareBy({ !sameType(it) }, { nameOf(it).lowercase(Locale.ROOT) }))
     val others = sorted.filter(sameType).let { same -> if (same.size >= 3) same else sorted.take(3) }
     Scaffold(
         topBar = {
