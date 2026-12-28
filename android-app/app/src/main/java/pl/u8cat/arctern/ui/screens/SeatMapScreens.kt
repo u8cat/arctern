@@ -229,8 +229,8 @@ internal fun SeatMapCard(a: Aircraft, map: SeatMap?, mine: List<MySeat>, onOpen:
 /**
  * Every seat map in Settings, by name ([SeatMaps.title]), each small with its seats and the user's seats on it (on the
  * aircraft of [all] using it, from [flights]); more than [LIST_ALL] (a seat map package's) under a search field, which
- * shows the maps with each word typed in their title, airline, name, type or its model, or an aircraft using them (the first
- * [SHOWN_MATCHES]); with nothing typed, the maps aircraft use, then every map under its airline, each airline's shown
+ * shows the maps with each word typed in their title, airline, name, type or its model, or an aircraft using them (the
+ * [SHOWN_MATCHES] it finds best, [SeatMaps.relevance]); with nothing typed, the maps aircraft use, then every map under its airline, each airline's shown
  * when it is tapped ([query] and the airlines [opened], kept by the caller while a map shows). [onOpen] opens one. A new one gets its airline, type and name first
  * ([SeatMapNameDialog]) for [onAdd] to draw; one from a seat map file goes to [onImport] as the file has it (without a
  * name, named as a new map), unless one of the airline's maps has its name: when the two are the same, the user is told
@@ -302,13 +302,11 @@ internal fun SeatMapList(
         val q = query.trim()
         if (q.isNotEmpty()) {
             // Each word somewhere in what the map is called or of (its type's model too: "A350"), or an aircraft using it
-            // ("LATAM 77W").
-            val words = q.split(Regex("\\s+"))
-            val found = listed.filter { (m, planes) ->
-                val texts = listOf(SeatMaps.title(m, planes.firstOrNull(), flights, ref), m.airline, m.name, m.typeCode, ref?.plane(m.typeCode)?.name.orEmpty()) +
-                    planes.map { it.registration }
-                words.all { word -> texts.any { it.contains(word, ignoreCase = true) } }
-            }
+            // ("LATAM 77W"); the best found first, alphabetically among equals (a stable sort of the list).
+            val found = listed.map { (m, planes) ->
+                val title = SeatMaps.title(m, planes.firstOrNull(), flights, ref)
+                (m to planes) to SeatMaps.relevance(q, title, listOf(m.airline, m.name) + planes.map { it.registration }, m.typeCode, ref?.plane(m.typeCode)?.name.orEmpty())
+            }.filter { it.second > 0.0 }.sortedByDescending { it.second }.map { it.first }
             if (found.isEmpty()) Text("No seat map matches “$q”.", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
             for ((map, planes) in found.take(SHOWN_MATCHES)) PanelCard(onClick = { onOpen(map) }) { SeatMapEntry(map, planes, flights, ref) }
             if (found.size > SHOWN_MATCHES) {

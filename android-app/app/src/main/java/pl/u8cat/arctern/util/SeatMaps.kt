@@ -55,6 +55,53 @@ object SeatMaps {
             ).filter { it.isNotBlank() }.joinToString(" ")
         ).ifBlank { "Seat map" }
 
+    /**
+     * How well a search for [query] finds a map called [title] that has [named] (its airline, name and the registrations
+     * of aircraft using it), type [typeCode] and that type's [model]: 0 when one of the query's words is in none of them,
+     * else 0.6 × how well its words are found + 0.4 × how the whole query stands in the title, at most 1. A word found
+     * scores, at its best place, 1 in the title or [named], 0.8 in the type code and 0.6 in the model, times 1 as a whole
+     * word, 0.75 at a word's start and 0.5 inside one ([placed]); the words' scores are averaged. The query scores 1 when
+     * it is the title, 0.75 when the title starts with it (ending where a word does), 0.5 when it is whole words
+     * elsewhere in the title, else 0.25 when the title starts with its first word: "United Airlines 73G" finds that map
+     * before "China United Airlines 73G". Case and runs of spaces don't count.
+     */
+    fun relevance(query: String, title: String, named: List<String>, typeCode: String, model: String): Double {
+        fun words(text: String) = text.lowercase(Locale.ROOT).split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val typed = words(query)
+        if (typed.isEmpty()) return 0.0
+        val t = words(title).joinToString(" ")
+        val places = (listOf(t) + named.map { it.lowercase(Locale.ROOT) }).map { it to 1.0 } +
+            listOf(typeCode.lowercase(Locale.ROOT) to 0.8, model.lowercase(Locale.ROOT) to 0.6)
+        var found = 0.0
+        for (word in typed) {
+            val best = places.maxOf { (text, weight) -> weight * placed(word, text) }
+            if (best == 0.0) return 0.0
+            found += best
+        }
+        val phrase = typed.joinToString(" ")
+        val stands = when {
+            t == phrase -> 1.0
+            t.startsWith(phrase) && !t[phrase.length].isLetterOrDigit() -> 0.75
+            placed(phrase, t) == 1.0 -> 0.5
+            t.startsWith(typed.first()) -> 0.25
+            else -> 0.0
+        }
+        return 0.6 * found / typed.size + 0.4 * stands
+    }
+
+    /** How [word] stands in [text] at its best place: 1 as a whole word, 0.75 at a word's start, 0.5 inside one, else 0. */
+    private fun placed(word: String, text: String): Double {
+        var best = 0.0
+        var at = text.indexOf(word)
+        while (at >= 0) {
+            val starts = at == 0 || !text[at - 1].isLetterOrDigit()
+            val ends = at + word.length == text.length || !text[at + word.length].isLetterOrDigit()
+            best = maxOf(best, if (starts && ends) 1.0 else if (starts) 0.75 else 0.5)
+            at = text.indexOf(word, at + 1)
+        }
+        return best
+    }
+
     /** [map]'s type: its own ([SeatMap.typeCode]), else that of the first of [users] (aircraft using it) with one ([typeCode]). */
     fun typeOf(map: SeatMap, users: List<Aircraft>, flights: List<Flight>, ref: ReferenceData?): String =
         map.typeCode.ifBlank { users.firstNotNullOfOrNull { a -> typeCode(a, flights, ref).takeIf { it.isNotBlank() } }.orEmpty() }
@@ -414,30 +461,38 @@ object SeatMaps {
         "SU95" to shape(27f, 0f, 2.6f, 0.85f, 2f, 0.9f), "AJ27" to shape(27f, 0.3f, 1.65f, 0.935f, 3.7f, 0.875f),
         "MD8" to shape(25f, 0f, 3f, 0.8f, 3f, 0.8f), "MD9" to shape(25f, 0f, 3f, 0.8f, 3f, 0.8f),
         "DC9" to shape(25f, 0f, 3f, 0.8f, 3f, 0.8f), "B712" to shape(26.8f, 1.6f, 1.6f, 0.93f, 2.7f, 0.9f),
-        "AT4" to shape(3f, 0f, 1.95f, 0.79f, 0f, 1f), "AT7" to shape(3f, 0f, 1.95f, 0.79f, 0f, 1f),
+        "AT4" to shape(3f, 0f, 1.95f, 0.79f, 0f, 1f), "AT7" to shape(0f, 0f, 1.95f, 0.79f, 0f, 1f),
+        "DH8A" to shape(0f, 0f, 0f, 1f, 0f, 1f), "DH8B" to shape(0f, 0f, 0f, 1f, 0f, 1f), "DH8C" to shape(0f, 0f, 0f, 1f, 0f, 1f),
         "DH8" to shape(6.5f, 0.5f, 0f, 1f, 0f, 1f),
+        "F70" to shape(28.7f, 4.1f, 0f, 1f, 0f, 1f), "F100" to shape(28.7f, 4.1f, 0f, 1f, 0f, 1f),
+        "T20" to shape(30f, 0f, 0f, 1f, 0f, 1f), "T21" to shape(30f, 0f, 0f, 1f, 0f, 1f),
     )
 
     /**
      * Where a type's wing root spans front to back (its first to its last cell, cm from the cabin's front), the main
      * deck's and the upper deck's for a type with one, by ICAO type code prefix, the first that fits: the average of the
-     * type's scale drawings (seat maps of one type share their cabin's length), close relatives alike.
+     * type's scale drawings (seat maps of one type share their cabin's length), close relatives alike; for types without
+     * one (737 Classic, 767-200, Fokker 70/100, Tu-204/214, Superjet, Dash 8-100/300), from the maker's drawings, placed
+     * by the doors nearest the wing.
      */
     private val WINGS = listOf(
         "A319" to (689..1318 to null), "A19N" to (689..1318 to null), "A320" to (870..1500 to null), "A20N" to (870..1500 to null),
         "A321" to (1234..1866 to null), "A21N" to (1234..1866 to null), "C919" to (985..1660 to null),
         "A332" to (1392..2612 to null), "A333" to (1743..2954 to null), "A339" to (1743..2954 to null), "A343" to (1743..2954 to null),
         "A346" to (2373..3585 to null), "A359" to (1691..3068 to null), "A35K" to (2094..3474 to null), "A388" to (1432..3826 to 999..3270),
-        "B712" to (1166..1649 to null), "B737" to (799..1493 to null), "B738" to (1040..1734 to null), "B38M" to (1040..1734 to null),
+        "B712" to (1166..1649 to null), "B733" to (820..1498 to null), "B734" to (1095..1784 to null), "B735" to (699..1405 to null),
+        "B737" to (799..1493 to null), "B738" to (1040..1734 to null), "B38M" to (1040..1734 to null),
         "B739" to (1196..1891 to null), "B39M" to (1196..1891 to null), "B752" to (1384..2271 to null), "B753" to (1738..2626 to null),
-        "B763" to (1472..2529 to null), "B764" to (1835..2889 to null), "B744" to (1893..3452 to 1265..1842), "B748" to (2236..3795 to 1600..2215),
+        "B762" to (1090..2150 to null), "B763" to (1472..2529 to null), "B764" to (1835..2889 to null), "B744" to (1893..3452 to 1265..1842), "B748" to (2236..3795 to 1600..2215),
         "B772" to (1713..3080 to null), "B77L" to (1713..3080 to null), "B77W" to (2200..3564 to null), "B773" to (2200..3564 to null),
         "B788" to (1408..2753 to null), "B789" to (1740..3086 to null), "B78X" to (2061..3369 to null),
         "BCS1" to (716..1382 to null), "BCS3" to (925..1590 to null), "E170" to (718..1232 to null), "E75L" to (807..1386 to null),
         "E190" to (980..1559 to null), "E195" to (1061..1640 to null), "E290" to (820..1547 to null), "E295" to (1144..1871 to null),
         "E145" to (930..1380 to null), "CRJ2" to (630..1044 to null), "CRJ7" to (1010..1534 to null), "CRJ9" to (1191..1751 to null),
         "CRJX" to (1404..1933 to null), "AJ27" to (852..1344 to null), "AT72" to (756..1004 to null), "AT76" to (756..1004 to null),
-        "DH8C" to (588..888 to null), "DH8D" to (965..1263 to null),
+        "DH8A" to (437..690 to null), "DH8C" to (626..879 to null), "DH8D" to (965..1263 to null),
+        "F70" to (941..1466 to null), "F100" to (1154..1679 to null), "T204" to (1223..2042 to null), "T214" to (1223..2042 to null),
+        "SU95" to (598..1191 to null),
     )
 
     /** The cells [typeCode]'s wing root spans on its [deck] ([WINGS]); null when not known. */

@@ -623,6 +623,32 @@ class SeatMapTest {
     }
 
     @Test
+    fun search_findsTheBestFirst() {
+        fun r(q: String, title: String, named: List<String> = emptyList(), type: String = "", model: String = "") =
+            SeatMaps.relevance(q, title, named, type, model)
+        // A map's own title first: before a longer title holding it, and before one whose type code has a word typed.
+        assertEquals(1.0, r("  UNITED   airlines 73g ", "United Airlines  73G"), 1e-9)
+        assertTrue(r("United Airlines 73G", "United Airlines 73G") > r("United Airlines 73G", "China United Airlines 73G"))
+        assertEquals(0.6 + 0.4 * 0.5, r("United Airlines 73G", "China United Airlines 73G"), 1e-9)
+        val other = r("China Southern Airlines 359", "China Southern Airlines 350", type = "A359")
+        assertEquals(0.6 * (3 + 0.8 * 0.5) / 4 + 0.4 * 0.25, other, 1e-9)
+        assertTrue(r("China Southern Airlines 359", "China Southern Airlines 359", type = "A359") > other)
+        // Some of a title: one starting with the first word typed first.
+        assertTrue(r("united 73g", "United Airlines 73G") > r("united 73g", "China United Airlines 73G"))
+        // A whole word, before a word's start, before the inside of one.
+        assertEquals(0.6 + 0.4 * 0.75, r("air", "Air India 320"), 1e-9)
+        assertEquals(0.6 * 0.75, r("air", "Sichuan Airlines 320"), 1e-9)
+        assertEquals(0.6 * 0.5, r("ines", "Sichuan Airlines 320"), 1e-9)
+        // A registration counts as the title does; the type code less, its model less again.
+        assertEquals(0.6, r("N123AB", "Delta 359", named = listOf("Delta", "359", "N123AB")), 1e-9)
+        assertEquals(0.6 * 0.8 * 0.5, r("359", "Lufthansa 35P", type = "A359"), 1e-9)
+        assertEquals(0.6 * 0.6, r("a350", "Lufthansa 359", type = "A359", model = "Airbus A350-900"), 1e-9)
+        // Not found: a word in none of them, or nothing typed.
+        assertEquals(0.0, r("delta 777", "Delta 359", type = "A359", model = "Airbus A350-900"), 0.0)
+        assertEquals(0.0, r("  ", "Delta 359"), 0.0)
+    }
+
+    @Test
     fun newMaps_putTheWingWhereTheirTypesIs() {
         // An A320's wing, from its scale drawings, where the deck reaches that far.
         val plane = Aircraft(1, "N123AB", typeCode = "A320", seats = "C12 Y150")
@@ -632,14 +658,23 @@ class SeatMapTest {
         assertNull(SeatMaps.wingOf("A320", UPPER))
         // A deck too short for it, or a type without one, keeps the wing it had.
         assertEquals(300..600, SeatMaps.usualWing("A320", MAIN, Deck(length = 1200), 300..600))
-        assertNull(SeatMaps.wingOf("B762", MAIN))
-        assertEquals(300..600, SeatMaps.usualWing("B762", MAIN, Deck(length = 3000), 300..600))
+        assertNull(SeatMaps.wingOf("MD11", MAIN))
+        assertEquals(300..600, SeatMaps.usualWing("MD11", MAIN, Deck(length = 3000), 300..600))
+        // Types with no scale drawing of their cabin: from the maker's drawings.
+        assertEquals(699..1405, SeatMaps.wingOf("B735", MAIN))
+        assertEquals(1090..2150, SeatMaps.wingOf("B762", MAIN))
+        assertEquals(437..690, SeatMaps.wingOf("DH8A", MAIN))
         // Wing angles from the scale drawings: a 737's leading edge swept back more than an A320's.
         assertEquals(36.7f, SeatMaps.shapeOf("B738")!!.wing.sweep, 0.01f)
         assertEquals(26.1f, SeatMaps.shapeOf("A20N")!!.wing.sweep, 0.01f)
         assertEquals(19.1f, SeatMaps.shapeOf("CRJ2")!!.wing.sweep, 0.01f)
         assertEquals(29.1f, SeatMaps.shapeOf("CRJ9")!!.wing.sweep, 0.01f)
         assertEquals(-4.8f, SeatMaps.shapeOf("E145")!!.wing.trailing, 0.01f)
+        // A Dash 8-300's and an ATR's center wing square to the fuselage; a Fokker 100's trailing edge swept forward.
+        assertEquals(0f, SeatMaps.shapeOf("DH8C")!!.wing.sweep, 0.01f)
+        assertEquals(6.5f, SeatMaps.shapeOf("DH8D")!!.wing.sweep, 0.01f)
+        assertEquals(0f, SeatMaps.shapeOf("AT76")!!.wing.sweep, 0.01f)
+        assertEquals(4.1f, SeatMaps.shapeOf("F100")!!.wing.trailing, 0.01f)
     }
 
     @Test
