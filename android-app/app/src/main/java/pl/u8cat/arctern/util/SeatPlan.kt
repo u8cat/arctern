@@ -28,7 +28,7 @@ class SeatPlan(val map: SeatMap, val width: Float, val deck: Int = SeatMap.MAIN,
     class Point(val x: Float, val y: Float)
 
     /**
-     * A seat: its [cells] and the cushion drawn in them ([box]: 1.5 in from each side, its room behind it left free),
+     * A seat: its [cells] and the cushion drawn in them ([box]: 1 in from each side, its room behind its back left free),
      * turned [turn] degrees clockwise when drawn (its angle, and round when it faces backward); [labelled] when its letter
      * shows (the column's seat ahead of it has another, or there is none).
      */
@@ -201,7 +201,7 @@ class SeatPlan(val map: SeatMap, val width: Float, val deck: Int = SeatMap.MAIN,
             // where the walls come in stays in its column).
             val ahead = list.filter { it !== s && it.y + it.h <= s.y && minOf(it.x + it.w, s.x + s.w) - maxOf(it.x, s.x) >= s.w / 2 }.maxByOrNull { it.y }
             val labelled = ahead == null || ahead.letter != s.letter || ahead.cabin != s.cabin
-            seats += Seat(s, c, Box(c.x + GAP / 2f, c.y, c.w - GAP, c.h - ROW_GAP), labelled)
+            seats += Seat(s, c, Box(c.x + GAP / 2f, if (s.facesBack) c.y + ROW_GAP else c.y, c.w - GAP, c.h - ROW_GAP), labelled)
         }
         // Each row's number beside its seats where most of them are.
         for ((row, inRow) in list.groupBy { it.row }) {
@@ -404,8 +404,16 @@ class SeatPlan(val map: SeatMap, val width: Float, val deck: Int = SeatMap.MAIN,
         return if (cx in 0 until cells.width && cy in 0 until cells.length) cx to cy else null
     }
 
-    /** The seat at [x], [y], if any. */
-    fun seatAt(x: Float, y: Float): Seat? = seats.firstOrNull { it.cells.contains(x, y) }
+    /** The seat at [x], [y], if any: the one drawn there (turned), else the one whose cells are there. */
+    fun seatAt(x: Float, y: Float): Seat? = seats.firstOrNull { s ->
+        val b = s.box
+        val a = Math.toRadians(-s.turn.toDouble())
+        val dx = x - (b.x + b.w / 2f)
+        val dy = y - (b.y + b.h / 2f)
+        val u = (dx * kotlin.math.cos(a) - dy * kotlin.math.sin(a)).toFloat()
+        val v = (dx * kotlin.math.sin(a) + dy * kotlin.math.cos(a)).toFloat()
+        kotlin.math.abs(u) <= b.w / 2f && kotlin.math.abs(v) <= b.h / 2f
+    } ?: seats.firstOrNull { it.cells.contains(x, y) }
 
     /** The facility (by index in the deck's) drawn at [x], [y], if any. */
     fun facilityAt(x: Float, y: Float): Int? =

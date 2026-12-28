@@ -388,30 +388,69 @@ object SeatMaps {
     /** The wing of a type without a [Shape]: swept back as most airliners', its trailing edge square to the fuselage. */
     val USUAL_WING = SeatMap.WingShape(29f, 0f)
 
-    /** By ICAO type code prefix, the first that fits: measured on scale drawings of the types, close relatives alike. */
+    /**
+     * By ICAO type code prefix, the first that fits: measured on scale drawings of the types, close relatives alike; the
+     * wings' angles the average of the types' scale drawings where they show them.
+     */
     private val SHAPES = listOf(
-        "A318" to shape(28f, 0f, 3.7f, 0.74f, 2.1f, 0.92f), "A319" to shape(28f, 0f, 3.7f, 0.74f, 2.1f, 0.92f),
-        "A32" to shape(28f, 0f, 3.7f, 0.74f, 2.1f, 0.92f), "A19N" to shape(28f, 0f, 3.7f, 0.74f, 2.1f, 0.92f),
-        "A20N" to shape(28f, 0f, 3.7f, 0.74f, 2.1f, 0.92f), "A21N" to shape(28f, 0f, 3.7f, 0.74f, 2.1f, 0.92f),
-        "C919" to shape(28f, 0f, 3.8f, 0.76f, 1.9f, 0.915f),
-        "B73" to shape(28f, 0f, 4.2f, 0.775f, 4f, 0.775f), "B37M" to shape(28f, 0f, 4.2f, 0.775f, 4f, 0.775f),
-        "B38M" to shape(28f, 0f, 4.2f, 0.775f, 4f, 0.775f), "B39M" to shape(28f, 0f, 4.4f, 0.775f, 4f, 0.775f),
-        "B3XM" to shape(28f, 0f, 4.4f, 0.775f, 4f, 0.775f), "B75" to shape(28f, 0f, 4f, 0.785f, 3.2f, 0.84f),
-        "B76" to shape(33f, 0f, 3.4f, 0.78f, 2.3f, 0.785f), "B77" to shape(34f, 0f, 6.6f, 0.65f, 5.35f, 0.66f),
-        "B78" to shape(35f, 5f, 6.45f, 0.7f, 4.45f, 0.775f), "B74" to Shape(SeatMap.WingShape(40f, 5f), 8.1f, 0.65f, 10.85f, 0.25f, upper = shape(40f, 5f, 5.7f, 0.56f, 4.3f, 0.79f)),
+        "A318" to shape(26.1f, 0f, 3.7f, 0.74f, 2.1f, 0.92f), "A319" to shape(26.1f, 0f, 3.7f, 0.74f, 2.1f, 0.92f),
+        "A32" to shape(26.1f, 0f, 3.7f, 0.74f, 2.1f, 0.92f), "A19N" to shape(26.1f, 0f, 3.7f, 0.74f, 2.1f, 0.92f),
+        "A20N" to shape(26.1f, 0f, 3.7f, 0.74f, 2.1f, 0.92f), "A21N" to shape(26.1f, 0f, 3.7f, 0.74f, 2.1f, 0.92f),
+        "C919" to shape(26.2f, 0f, 3.8f, 0.76f, 1.9f, 0.915f),
+        "B73" to shape(36.7f, 0f, 4.2f, 0.775f, 4f, 0.775f), "B37M" to shape(36.7f, 0f, 4.2f, 0.775f, 4f, 0.775f),
+        "B38M" to shape(36.7f, 0f, 4.2f, 0.775f, 4f, 0.775f), "B39M" to shape(36.7f, 0f, 4.4f, 0.775f, 4f, 0.775f),
+        "B3XM" to shape(36.7f, 0f, 4.4f, 0.775f, 4f, 0.775f), "B75" to shape(34.8f, 0.1f, 4f, 0.785f, 3.2f, 0.84f),
+        "B76" to shape(34.4f, 5f, 3.4f, 0.78f, 2.3f, 0.785f), "B77" to shape(36f, 0f, 6.6f, 0.65f, 5.35f, 0.66f),
+        "B78" to shape(33.7f, 4f, 6.45f, 0.7f, 4.45f, 0.775f), "B74" to Shape(SeatMap.WingShape(40f, 5f), 8.1f, 0.65f, 10.85f, 0.25f, upper = shape(40f, 5f, 5.7f, 0.56f, 4.3f, 0.79f)),
         "MD11" to shape(35f, 5f, 9f, 0.65f, 4.5f, 0.75f), "DC10" to shape(35f, 5f, 9f, 0.65f, 4.5f, 0.75f),
         "A30" to shape(30f, 5f, 9f, 0.65f, 4.5f, 0.76f), "A31" to shape(30f, 5f, 9f, 0.65f, 4.5f, 0.76f),
-        "A33" to shape(32f, 0f, 9.8f, 0.6f, 4.7f, 0.695f), "A34" to shape(32f, 0f, 9.8f, 0.6f, 4.7f, 0.695f),
-        "A35" to shape(35f, 10f, 6.2f, 0.685f, 5.3f, 0.695f), "A38" to Shape(SeatMap.WingShape(36f, 10f), 5.3f, 0.745f, 6.55f, 0.7f, upper = shape(36f, 10f, 5f, 0.72f, 5.1f, 0.67f)),
-        "E17" to shape(27f, 0f, 2.5f, 0.83f, 2.3f, 0.935f), "E19" to shape(27f, 0f, 2.5f, 0.83f, 2.3f, 0.935f),
-        "E75" to shape(27f, 0f, 2.5f, 0.83f, 2.3f, 0.935f), "E29" to shape(27f, 0f, 2.5f, 0.83f, 2.3f, 0.935f),
-        "BCS" to shape(28f, 0f, 2.4f, 0.83f, 1.8f, 0.9f), "CRJ" to shape(28f, 0f, 0f, 1f, 0f, 1f),
-        "SU95" to shape(27f, 0f, 2.6f, 0.85f, 2f, 0.9f), "AJ27" to shape(27f, 0f, 1.65f, 0.935f, 3.7f, 0.875f),
+        "A33" to shape(28.7f, 4.2f, 9.8f, 0.6f, 4.7f, 0.695f), "A34" to shape(28.7f, 4.2f, 9.8f, 0.6f, 4.7f, 0.695f),
+        "A35" to shape(38.3f, 4.8f, 6.2f, 0.685f, 5.3f, 0.695f), "A38" to Shape(SeatMap.WingShape(41.7f, 10f), 5.3f, 0.745f, 6.55f, 0.7f, upper = shape(41.7f, 10f, 5f, 0.72f, 5.1f, 0.67f)),
+        "E17" to shape(26.3f, 0f, 2.5f, 0.83f, 2.3f, 0.935f), "E19" to shape(26.3f, 0f, 2.5f, 0.83f, 2.3f, 0.935f),
+        "E75" to shape(26.3f, 0f, 2.5f, 0.83f, 2.3f, 0.935f), "E29" to shape(28.1f, 0f, 2.5f, 0.83f, 2.3f, 0.935f),
+        "E13" to shape(26f, -4.8f, 0f, 1f, 0f, 1f), "E14" to shape(26f, -4.8f, 0f, 1f, 0f, 1f),
+        "BCS" to shape(28.9f, 0.2f, 2.4f, 0.83f, 1.8f, 0.9f),
+        "CRJ1" to shape(19.1f, 3.3f, 0f, 1f, 0f, 1f), "CRJ2" to shape(19.1f, 3.3f, 0f, 1f, 0f, 1f), "CRJ" to shape(29.1f, 4.4f, 0f, 1f, 0f, 1f),
+        "SU95" to shape(27f, 0f, 2.6f, 0.85f, 2f, 0.9f), "AJ27" to shape(27f, 0.3f, 1.65f, 0.935f, 3.7f, 0.875f),
         "MD8" to shape(25f, 0f, 3f, 0.8f, 3f, 0.8f), "MD9" to shape(25f, 0f, 3f, 0.8f, 3f, 0.8f),
-        "DC9" to shape(25f, 0f, 3f, 0.8f, 3f, 0.8f), "B712" to shape(25f, 0f, 1.6f, 0.93f, 2.7f, 0.9f),
+        "DC9" to shape(25f, 0f, 3f, 0.8f, 3f, 0.8f), "B712" to shape(26.8f, 1.6f, 1.6f, 0.93f, 2.7f, 0.9f),
         "AT4" to shape(3f, 0f, 1.95f, 0.79f, 0f, 1f), "AT7" to shape(3f, 0f, 1.95f, 0.79f, 0f, 1f),
-        "DH8" to shape(3f, 0f, 0f, 1f, 0f, 1f),
+        "DH8" to shape(6.5f, 0.5f, 0f, 1f, 0f, 1f),
     )
+
+    /**
+     * Where a type's wing root spans front to back (its first to its last cell, cm from the cabin's front), the main
+     * deck's and the upper deck's for a type with one, by ICAO type code prefix, the first that fits: the average of the
+     * type's scale drawings (seat maps of one type share their cabin's length), close relatives alike.
+     */
+    private val WINGS = listOf(
+        "A319" to (689..1318 to null), "A19N" to (689..1318 to null), "A320" to (870..1500 to null), "A20N" to (870..1500 to null),
+        "A321" to (1234..1866 to null), "A21N" to (1234..1866 to null), "C919" to (985..1660 to null),
+        "A332" to (1392..2612 to null), "A333" to (1743..2954 to null), "A339" to (1743..2954 to null), "A343" to (1743..2954 to null),
+        "A346" to (2373..3585 to null), "A359" to (1691..3068 to null), "A35K" to (2094..3474 to null), "A388" to (1432..3826 to 999..3270),
+        "B712" to (1166..1649 to null), "B737" to (799..1493 to null), "B738" to (1040..1734 to null), "B38M" to (1040..1734 to null),
+        "B739" to (1196..1891 to null), "B39M" to (1196..1891 to null), "B752" to (1384..2271 to null), "B753" to (1738..2626 to null),
+        "B763" to (1472..2529 to null), "B764" to (1835..2889 to null), "B744" to (1893..3452 to 1265..1842), "B748" to (2236..3795 to 1600..2215),
+        "B772" to (1713..3080 to null), "B77L" to (1713..3080 to null), "B77W" to (2200..3564 to null), "B773" to (2200..3564 to null),
+        "B788" to (1408..2753 to null), "B789" to (1740..3086 to null), "B78X" to (2061..3369 to null),
+        "BCS1" to (716..1382 to null), "BCS3" to (925..1590 to null), "E170" to (718..1232 to null), "E75L" to (807..1386 to null),
+        "E190" to (980..1559 to null), "E195" to (1061..1640 to null), "E290" to (820..1547 to null), "E295" to (1144..1871 to null),
+        "E145" to (930..1380 to null), "CRJ2" to (630..1044 to null), "CRJ7" to (1010..1534 to null), "CRJ9" to (1191..1751 to null),
+        "CRJX" to (1404..1933 to null), "AJ27" to (852..1344 to null), "AT72" to (756..1004 to null), "AT76" to (756..1004 to null),
+        "DH8C" to (588..888 to null), "DH8D" to (965..1263 to null),
+    )
+
+    /** The cells [typeCode]'s wing root spans on its [deck] ([WINGS]); null when not known. */
+    fun wingOf(typeCode: String, deck: Int): IntRange? {
+        val code = typeCode.trim().uppercase(Locale.ROOT)
+        if (code.isEmpty()) return null
+        val (main, upper) = WINGS.firstOrNull { code.startsWith(it.first) }?.second ?: return null
+        return if (deck == SeatMap.MAIN) main else upper
+    }
+
+    /** [d]'s wing where [typeCode]'s is ([wingOf]) when [d] reaches that far, else [otherwise]. */
+    fun usualWing(typeCode: String, deck: Int, d: SeatMap.Deck, otherwise: IntRange?): IntRange? =
+        wingOf(typeCode, deck)?.takeIf { it.last < d.length } ?: otherwise
 
     /** [typeCode]'s [Shape]; null when not known. */
     fun shapeOf(typeCode: String): Shape? {
@@ -469,7 +508,8 @@ object SeatMaps {
      * economy only, each with its type's usual seats across ([usual]); an A380's business is on its upper deck. Rows are
      * numbered from 1 without a row 13, deck after deck, the last row of a cabin keeping only the seats its count leaves;
      * each deck's front has exit doors, a lavatory and a galley, its back two lavatories and then a galley between exit
-     * doors; the wing spans the rows from about a third to three fifths of the way back.
+     * doors; the wing where its type's is ([wingOf]) when the deck reaches that far, else over the rows from about a
+     * third to three fifths of the way back.
      */
     fun templates(a: Aircraft): List<Template> {
         val usual = usual(a.typeCode)
@@ -479,7 +519,14 @@ object SeatMaps {
         if (counts.isNotEmpty()) OldTemplates.build(counts, usual, upper)?.let { out += it }
         val economy = counts.values.sum().takeIf { it > 0 } ?: (usual.rows * usual.economy.count { it != ' ' })
         OldTemplates.build(mapOf('Y' to economy), usual, upper)?.let { t -> if (out.none { it.split == t.split }) out += t }
-        return out
+        return out.map { t ->
+            var map = t.map
+            for (deck in listOf(SeatMap.MAIN, SeatMap.UPPER)) {
+                val d = map.deck(deck) ?: continue
+                map = map.withDeck(deck, d.copy(wing = usualWing(a.typeCode, deck, d, d.wing)))
+            }
+            Template(t.title, t.split, t.note, map)
+        }
     }
 
     /** An empty start: [rows] rows of economy with [a]'s type's usual seats across, nothing else. */

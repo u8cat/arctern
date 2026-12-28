@@ -348,11 +348,11 @@ class SeatMapTest {
         val d = a320.main
         // Moved a cell at a time, while there is room.
         val rows4 = d.seats.filter { it.row == 4 }.map { it.label }.toSet()
-        assertNull(SeatEdits.moved(d, rows4, 0, -1)) // into row 3
+        assertNull(SeatEdits.moved(d, rows4, 0, -2)) // into row 3's seats (a cell into the room behind them is free)
         assertNull(SeatEdits.moved(d, rows4, -4, 0)) // past the wall
         val left = SeatEdits.moved(d, setOf("4A", "4B", "4C"), -1, 0)!!
         assertEquals(2, left.seats.first { it.label == "4A" }.x)
-        assertNull(SeatEdits.resized(d, setOf("4A"), 4, null)) // into 4B
+        assertNull(SeatEdits.resized(d, setOf("4A"), 6, null)) // into 4B's seat (into the room beside it is free)
         assertEquals(5, SeatEdits.resized(d, setOf("12F"), null, 5)!!.seats.first { it.label == "12F" }.h)
         // The seats between two, in the box they make.
         val a = d.seats.first { it.label == "5B" }
@@ -395,7 +395,7 @@ class SeatMapTest {
     @Test
     fun facilitiesStandOnFreeCells_andGrowByJoinedOnes() {
         val d = a320.main
-        assertNull(SeatEdits.withFacility(d, Kind.GALLEY, Cells(0, 5, 3, 2))) // over 1A
+        assertNull(SeatEdits.withFacility(d, Kind.GALLEY, Cells(0, 5, 4, 2))) // over 1A (its seat, not only the room beside it)
         val galley = SeatEdits.withFacility(d, Kind.CLOSET, Cells(9, 0, 6, 5))!!
         val index = galley.facilities.lastIndex
         assertNull(SeatEdits.withBox(galley, index, Cells(20, 20, 1, 1))) // apart from it
@@ -620,6 +620,26 @@ class SeatMapTest {
         assertEquals("ABC DEF", SeatMaps.usual("A319").economy)
         assertEquals("ABC DEF GHK", SeatMaps.usual("B789").economy)
         assertEquals(10, SeatMaps.empty(plane).main.rows.size)
+    }
+
+    @Test
+    fun newMaps_putTheWingWhereTheirTypesIs() {
+        // An A320's wing, from its scale drawings, where the deck reaches that far.
+        val plane = Aircraft(1, "N123AB", typeCode = "A320", seats = "C12 Y150")
+        assertEquals(870..1500, SeatMaps.wingOf("a20n", MAIN))
+        assertEquals(870..1500, SeatMaps.templates(plane).first().map.main.wing)
+        assertEquals(999..3270, SeatMaps.wingOf("A388", UPPER))
+        assertNull(SeatMaps.wingOf("A320", UPPER))
+        // A deck too short for it, or a type without one, keeps the wing it had.
+        assertEquals(300..600, SeatMaps.usualWing("A320", MAIN, Deck(length = 1200), 300..600))
+        assertNull(SeatMaps.wingOf("B762", MAIN))
+        assertEquals(300..600, SeatMaps.usualWing("B762", MAIN, Deck(length = 3000), 300..600))
+        // Wing angles from the scale drawings: a 737's leading edge swept back more than an A320's.
+        assertEquals(36.7f, SeatMaps.shapeOf("B738")!!.wing.sweep, 0.01f)
+        assertEquals(26.1f, SeatMaps.shapeOf("A20N")!!.wing.sweep, 0.01f)
+        assertEquals(19.1f, SeatMaps.shapeOf("CRJ2")!!.wing.sweep, 0.01f)
+        assertEquals(29.1f, SeatMaps.shapeOf("CRJ9")!!.wing.sweep, 0.01f)
+        assertEquals(-4.8f, SeatMaps.shapeOf("E145")!!.wing.trailing, 0.01f)
     }
 
     @Test

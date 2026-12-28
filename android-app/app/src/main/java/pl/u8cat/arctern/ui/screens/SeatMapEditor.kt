@@ -946,7 +946,7 @@ private fun WingPanel(map: SeatMap, deck: Int, type: String, step: Int, onMap: (
         fontSize = 13.sp, color = colors.onSurfaceVariant,
     )
     if (wing == null) {
-        Button(onClick = { set((d.length / 3)..(d.length * 3 / 5)) }) { Text("Draw the wing") }
+        Button(onClick = { set(SeatMaps.usualWing(type, deck, d, (d.length / 3)..(d.length * 3 / 5))) }) { Text("Draw the wing") }
         return
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

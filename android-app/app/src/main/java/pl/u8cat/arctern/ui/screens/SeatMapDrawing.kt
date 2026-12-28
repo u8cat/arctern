@@ -471,27 +471,18 @@ internal fun DrawScope.drawSeatPlan(plan: SeatPlan, p: SeatPalette, text: TextMe
         path(edge + edge.reversed().map { SeatPlan.Point(2 * plan.fx + plan.fw - it.x, it.y) })
     }
     if (walls == null) plan.shapes.forEach { shape(it, p) } else clipPath(walls) { plan.shapes.forEach { shape(it, p) } }
-    // The seats, each a cushion with its back's shadow; each column's first seat lettered, and the user's seats. A turned
-    // seat (toward an aisle, or round to face backward) is a cushion of a seat's proportions in the middle of its cells
-    // (as deep as wide to 1.6 times as deep: a wide or long shell's seat isn't drawn as a bench across it), turned about
-    // its middle, smaller where it would reach out of its cells; its letter stays upright.
+    // The seats, each a cushion with its back's shadow; each column's first seat lettered, and the user's seats. A seat's
+    // width and length are its cushion's (its solid part), in its cells; a turned seat (toward an aisle, or round to face
+    // backward) is that whole cushion turned about its middle by its angle; its letter stays upright.
     for (s in plan.seats) {
         val id = s.id
         val turned = s.turn % 360f != 0f
-        val box = if (!turned) s.box else s.box.let { c ->
-            val r = (c.h / c.w).coerceIn(1f, 1.6f)
-            val w = min(c.w, c.h / r)
-            SeatPlan.Box(c.x + (c.w - w) / 2f, c.y + (c.h - w * r) / 2f, w, w * r)
-        }
+        val box = s.box
         val top = min(box.w * 0.39f, 12f)
         val bottom = min(box.w * 0.22f, 7f)
         val shape = roundRect(box.x, box.y, box.w, box.h, top, bottom)
         val center = Offset(box.x + box.w / 2f, box.y + box.h / 2f)
-        val a = Math.toRadians(s.turn.toDouble())
-        val cos = kotlin.math.abs(kotlin.math.cos(a)).toFloat()
-        val sin = kotlin.math.abs(kotlin.math.sin(a)).toFloat()
-        val fit = minOf(1f, s.cells.w / (box.w * cos + box.h * sin), s.cells.h / (box.w * sin + box.h * cos))
-        fun turned(block: DrawScope.() -> Unit) = if (!turned) block() else withTransform({ rotate(s.turn, center); scale(fit, fit, center) }, block)
+        fun turned(block: DrawScope.() -> Unit) = if (!turned) block() else withTransform({ rotate(s.turn, center) }, block)
         val own = id in marks.mine
         val blocked = s.seat.blocked
         val paint = if (own) p.mine else p.cabins[s.cabin] ?: p.cabins.getValue('Y')

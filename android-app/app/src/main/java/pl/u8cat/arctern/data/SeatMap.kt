@@ -13,6 +13,8 @@ import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 import java.util.Locale
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
  * A seat map (DB v6), as the user drew it on a grid of cells ([CELL], 1 cm of the real cabin across and front to back
@@ -59,24 +61,31 @@ data class SeatMap(
         /** Row numbers on the deck, in order. */
         val rows: List<Int> get() = seats.map { it.row }.distinct().sorted()
 
-        /** The seat over cell [x], [y], if any. */
-        fun seatAt(x: Int, y: Int): Seat? = seats.firstOrNull { it.cells.contains(x, y) }
+        /** The seat at cell [x], [y], if any: the one whose solid part is there, else whose cells are. */
+        fun seatAt(x: Int, y: Int): Seat? =
+            seats.firstOrNull { contains(it.cushion, x + 0.5f, y + 0.5f) } ?: seats.firstOrNull { it.cells.contains(x, y) }
 
         /** The facility (by index) with a box over cell [x], [y], if any; a line's cells are those it runs along, above or left of it. */
         fun facilityAt(x: Int, y: Int): Int? = facilities.indexOfLast { f -> f.boxes.any { it.covers(x, y) } }.takeIf { it >= 0 }
 
-        /** Whether a seat or a facility's box (but lines) is over any of [c]'s cells, those of [seats] and facility [facility] aside. */
+        /** Whether a seat's solid part or a facility's box (but lines) is over any of [c]'s cells, those of [seats] and facility [facility] aside. */
         fun taken(c: Cells, seats: Set<String> = emptySet(), facility: Int? = null): Boolean =
-            this.seats.any { it.label !in seats && it.cells.overlaps(c) } ||
+            this.seats.any { it.label !in seats && it.overlaps(c) } ||
                 facilities.withIndex().any { (i, f) -> i != facility && f.boxes.any { it.overlaps(c) } }
+
+        /** Whether another seat's solid part (but those of [seats]) or a facility's box (but lines) is over [s]'s solid part. */
+        fun taken(s: Seat, seats: Set<String> = emptySet()): Boolean =
+            this.seats.any { it.label !in seats && it.label != s.label && it.overlaps(s) } ||
+                facilities.any { f -> f.boxes.any { s.overlaps(it) } }
 
         /** Whether [c] is within the deck's cells. */
         fun inside(c: Cells): Boolean = c.x >= 0 && c.y >= 0 && c.right <= width && c.bottom <= length
     }
 
     /**
-     * A seat: [row] and [letter] ("12F", [label]), of [cabin] (F, C, W or Y), over [w] × [h] cells from [x], [y] (its
-     * room around it included); turned [angle] degrees clockwise (−60 to 60), and round when it [facesBack]; with its [marks].
+     * A seat: [row] and [letter] ("12F", [label]), of [cabin] (F, C, W or Y), over [w] × [h] cells from [x], [y], the size
+     * of its solid part (drawn a little smaller: [cushion]); turned [angle] degrees clockwise (−60 to 60), the whole of it
+     * about its middle, and round when it [facesBack]; with its [marks].
      */
     data class Seat(
         val row: Int,
@@ -97,6 +106,35 @@ data class SeatMap(
 
         /** Not sold: not counted among the aircraft's seats. */
         val blocked: Boolean get() = Mark.BLOCKED in marks
+
+        /**
+         * Its solid part as drawn, the corners in cells: its cells less [CUSHION_SIDE] at each side and [CUSHION_BACK]
+         * behind its back (at the front of its cells when it faces backward; each a quarter of its cells at most),
+         * turned clockwise about its middle by its [angle].
+         */
+        val cushion: List<Pair<Float, Float>>
+            get() {
+                val side = minOf(CUSHION_SIDE, w / 4f)
+                val back = minOf(CUSHION_BACK, h / 4f)
+                val bw = w - 2 * side
+                val bh = h - back
+                val cx = x + side + bw / 2f
+                val cy = (if (facesBack) y + back else y.toFloat()) + bh / 2f
+                val a = Math.toRadians(angle.toDouble())
+                val c = cos(a).toFloat()
+                val s = sin(a).toFloat()
+                return listOf(-1f to -1f, 1f to -1f, 1f to 1f, -1f to 1f).map { (i, j) ->
+                    val dx = i * bw / 2f
+                    val dy = j * bh / 2f
+                    (cx + dx * c - dy * s) to (cy + dx * s + dy * c)
+                }
+            }
+
+        /** Whether its solid part and [o]'s overlap (touching isn't). */
+        fun overlaps(o: Seat): Boolean = overlap(cushion, o.cushion)
+
+        /** Whether its solid part and the cells [c] overlap (a line never does). */
+        fun overlaps(c: Cells): Boolean = !c.line && overlap(cushion, c.corners)
     }
 
     /**
@@ -110,6 +148,10 @@ data class SeatMap(
 
         /** Whether the two share a cell (lines share none). */
         fun overlaps(o: Cells): Boolean = !line && !o.line && x < o.right && o.x < right && y < o.bottom && o.y < bottom
+
+        /** Its corners, clockwise from the front left. */
+        val corners: List<Pair<Float, Float>>
+            get() = listOf(x.toFloat() to y.toFloat(), right.toFloat() to y.toFloat(), right.toFloat() to bottom.toFloat(), x.toFloat() to bottom.toFloat())
 
         /** Whether cell [cx], [cy] is one of these. */
         fun contains(cx: Int, cy: Int): Boolean = cx >= x && cx < right && cy >= y && cy < bottom
@@ -328,14 +370,14 @@ data class SeatMap(
 
     /**
      * What [row][letter] is like, for a list of the user's seats: "Window · business · extra legroom, behind an exit",
-     * "Aisle · upper deck"; the cabin only when it isn't economy, the deck only on a double-decker's upper deck. Null
-     * when the map hasn't the seat.
+     * "Aisle · upper deck"; the cabin only when it isn't economy (never without [cabin]), the deck only on a
+     * double-decker's upper deck. Null when the map hasn't the seat.
      */
-    fun describe(row: Int, letter: Char): String? {
+    fun describe(row: Int, letter: Char, cabin: Boolean = true): String? {
         val position = position(row, letter) ?: return null
         val (d, s) = find(row, letter) ?: return null
         val parts = mutableListOf(positionText(position, s.marks))
-        if (s.cabin != 'Y') parts += CABIN_NAMES.getValue(s.cabin).lowercase(Locale.ROOT)
+        if (cabin && s.cabin != 'Y') parts += CABIN_NAMES.getValue(s.cabin).lowercase(Locale.ROOT)
         if (d == UPPER) parts += "upper deck"
         val notes = (listOfNotNull("exit row".takeIf { exitBeside(row) }) + aheadText(row, letter)).toMutableList()
         if (s.facesBack) notes += "faces backward"
@@ -352,9 +394,9 @@ data class SeatMap(
 
     /**
      * As kept: each deck's size within bounds; seats within it, of a cabin, at most [MAX_SEAT] cells each way, turned
-     * −60 to 60 degrees, a seat ("12F") only once on the map (the first), none over another's cells; facilities' boxes
-     * within the deck (lines for thin kinds, else at least a cell each way), none over a seat's or an earlier box's
-     * cells, each facility the parts that join up, those without boxes gone; doors within the walls, those meeting on
+     * −60 to 60 degrees, a seat ("12F") only once on the map (the first), none whose solid part ([Seat.cushion])
+     * overlaps an earlier one's; facilities' boxes within the deck (lines for thin kinds, else at least a cell each way),
+     * none over a seat's solid part or an earlier box's cells, each facility the parts that join up, those without boxes gone; doors within the walls, those meeting on
      * one side as one; the wing and the taper within the deck (or gone), the taper's width 0.3 to 1; names trimmed.
      */
     fun normalized(): SeatMap {
@@ -364,21 +406,25 @@ data class SeatMap(
             val length = d.length.coerceIn(MIN_SIZE, MAX_LENGTH)
             val sized = d.copy(width = width, length = length)
             val seats = mutableListOf<Seat>()
+            val solids = mutableListOf<List<Pair<Float, Float>>>() // the seats' solid parts, worked out once
             for (s in d.seats) {
                 val t = s.copy(letter = s.letter.uppercaseChar(), angle = s.angle.coerceIn(-60, 60), marks = s.marks)
                 if (t.row !in 1..MAX_ROW || t.letter !in 'A'..'Z' || t.cabin !in Aircraft.CABINS) continue
                 if (t.w !in 1..MAX_SEAT || t.h !in 1..MAX_SEAT || !sized.inside(t.cells)) continue
-                if (t.label in labels || seats.any { it.cells.overlaps(t.cells) }) continue
+                if (t.label in labels) continue
+                val solid = t.cushion
+                if (solids.any { overlap(it, solid) }) continue
                 labels += t.label
                 seats += t
+                solids += solid
             }
             val placed = mutableListOf<Cells>()
-            placed += seats.map { it.cells }
             val things = d.facilities.flatMap { f ->
                 val boxes = f.boxes.filter { b ->
                     val shape = if (f.kind.thin) b.line && (b.w > 0 || b.h > 0) && b.w >= 0 && b.h >= 0 else b.w > 0 && b.h > 0
                     val within = b.x >= 0 && b.y >= 0 && b.right <= width && b.bottom <= length
-                    (shape && within && placed.none { it.overlaps(b) }).also { if (it && !b.line) placed += b }
+                    (shape && within && (b.line || b.corners.let { c -> solids.none { overlap(it, c) } }) && placed.none { it.overlaps(b) })
+                        .also { if (it && !b.line) placed += b }
                 }.distinct()
                 parts(boxes).map { Facility(f.kind, it) }
             }
@@ -420,6 +466,50 @@ data class SeatMap(
 
         /** The most cells a seat spans either way (a first-class suite's 2.4 m). */
         const val MAX_SEAT = 400
+
+        /**
+         * A seat is drawn this many cells in from each side of its cells, and this many short of their back, so that
+         * neighbours stand apart: [pl.u8cat.arctern.util.SeatPlan.GAP] / 2 and [pl.u8cat.arctern.util.SeatPlan.ROW_GAP]
+         * at [CELL] dp a cell.
+         */
+        const val CUSHION_SIDE = 3.125f
+        const val CUSHION_BACK = 15.625f
+
+        /** Whether convex polygons [p] and [q] overlap by more than a hundredth of a cell (separating axes). */
+        fun overlap(p: List<Pair<Float, Float>>, q: List<Pair<Float, Float>>): Boolean {
+            if (p.maxOf { it.first } <= q.minOf { it.first } || q.maxOf { it.first } <= p.minOf { it.first } ||
+                p.maxOf { it.second } <= q.minOf { it.second } || q.maxOf { it.second } <= p.minOf { it.second }) return false
+            for (poly in listOf(p, q)) {
+                for (i in poly.indices) {
+                    val (x1, y1) = poly[i]
+                    val (x2, y2) = poly[(i + 1) % poly.size]
+                    val ax = y1 - y2
+                    val ay = x2 - x1
+                    val n = kotlin.math.sqrt(ax * ax + ay * ay)
+                    if (n == 0f) continue
+                    val pa = p.map { (it.first * ax + it.second * ay) / n }
+                    val pb = q.map { (it.first * ax + it.second * ay) / n }
+                    if (minOf(pa.max(), pb.max()) - maxOf(pa.min(), pb.min()) <= 0.01f) return false
+                }
+            }
+            return true
+        }
+
+        /** Whether point [px], [py] is inside convex polygon [p] (its corners in order). */
+        fun contains(p: List<Pair<Float, Float>>, px: Float, py: Float): Boolean {
+            var sign = 0
+            for (i in p.indices) {
+                val (x1, y1) = p[i]
+                val (x2, y2) = p[(i + 1) % p.size]
+                val c = (x2 - x1) * (py - y1) - (y2 - y1) * (px - x1)
+                val s = if (c > 0) 1 else if (c < 0) -1 else 0
+                if (s != 0) {
+                    if (sign != 0 && s != sign) return false
+                    sign = s
+                }
+            }
+            return true
+        }
 
         /** A seat's usual cells by cabin, across and front to back (its room around it included): economy 50 cm by an 80 cm pitch. */
         val FOOTPRINTS = mapOf('F' to (80 to 130), 'C' to (70 to 100), 'W' to (60 to 100), 'Y' to (50 to 80))

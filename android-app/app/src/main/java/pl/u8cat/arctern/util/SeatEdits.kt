@@ -7,13 +7,14 @@ import pl.u8cat.arctern.data.SeatMap.Seat
 
 /**
  * The seat map editor's changes, each to many seats at once where it can: a change that would put something outside
- * its deck or over another's cells, or give two seats one number and letter, is refused (null).
+ * its deck or over another (a seat's solid part, a box's cells), or give two seats one number and letter, is refused
+ * (null).
  */
 object SeatEdits {
-    /** Whether [seats] (of [d], replacing [picked]) all fit: inside the deck, over no other seat's or box's cells. */
+    /** Whether [seats] (of [d], replacing [picked]) all fit: inside the deck, their solid parts over no other seat's or box. */
     private fun fits(d: Deck, picked: Set<String>, seats: List<Seat>): Boolean =
-        seats.all { s -> d.inside(s.cells) && !d.taken(s.cells, picked) } &&
-            seats.indices.all { i -> (i + 1 until seats.size).none { j -> seats[i].cells.overlaps(seats[j].cells) } }
+        seats.all { s -> d.inside(s.cells) && !d.taken(s, picked) } &&
+            seats.indices.all { i -> (i + 1 until seats.size).none { j -> seats[i].overlaps(seats[j]) } }
 
     private fun replaced(d: Deck, picked: Set<String>, seats: List<Seat>): Deck =
         d.copy(seats = (d.seats.filter { it.label !in picked } + seats).sortedWith(compareBy({ it.row }, { it.x }, { it.letter })))

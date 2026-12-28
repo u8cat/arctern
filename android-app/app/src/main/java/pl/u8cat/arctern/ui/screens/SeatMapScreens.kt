@@ -677,6 +677,8 @@ internal fun SeatMapViewScreen(
     // A double-decker opens on the deck of the user's latest seat on it.
     var deck by remember(map.id) { mutableIntStateOf(yours.firstOrNull()?.let { map.find(it.row, it.letter)?.first } ?: map.decks.firstOrNull() ?: SeatMap.MAIN) }
     if (deck !in map.decks) deck = map.decks.firstOrNull() ?: SeatMap.MAIN
+    // The seat tapped, to read about it in the bar below.
+    var picked by remember(map.id, deck) { mutableStateOf<String?>(null) }
     val shared = all.filter { it.id != a?.id && it.seatMapId == map.id }
     val type = map.typeCode.ifBlank { a?.typeCode.orEmpty() }
     val of = a?.registration ?: title
@@ -703,6 +705,9 @@ internal fun SeatMapViewScreen(
                     }
                 },
             )
+        },
+        bottomBar = {
+            picked?.let { id -> PickedSeatBar(map, id, palette, yours.filter { it.id == id }, onFlight, onClose = { picked = null }) }
         },
         snackbarHost = { SnackbarHost(snackbar) },
         contentWindowInsets = WindowInsets(0),
@@ -732,10 +737,9 @@ internal fun SeatMapViewScreen(
                     map to deck, { w -> SeatPlan(map, w, deck = deck, typeCode = type) }, text,
                     "Seat map of $of" + (if (map.decks.size > 1) ", " + SeatMap.DECK_NAMES.getValue(deck).lowercase(Locale.ROOT) else "") +
                         " drawn as the aircraft from above, nose at the top" + if (ids.isEmpty()) "" else ", your seats marked",
-                    marks = SeatPlanMarks(mine = ids),
-                    onTap = if (onFlight == null) null else { plan, x, y ->
-                        plan.seatAt(x, y)?.let { seat -> yours.firstOrNull { it.id == seat.id }?.let { onFlight(it.flight) } }
-                    },
+                    marks = SeatPlanMarks(mine = ids, seat = picked),
+                    // A tap on a seat picks it to read about (again, or beside the seats: none).
+                    onTap = { plan, x, y -> picked = plan.seatAt(x, y)?.id?.takeIf { it != picked } },
                 )
             }
             Legend(palette, map.facilities.map { it.kind }.toSet(), map.hasExits)
@@ -794,6 +798,43 @@ internal fun SeatMapViewScreen(
             confirmButton = { TextButton(onClick = { removing = false; onRemove() }) { Text(if (a != null) "Remove" else "Delete") } },
             dismissButton = { TextButton(onClick = { removing = false }) { Text("Cancel") } },
         )
+    }
+}
+
+/**
+ * Below the map, the seat [id] tapped on it: its number, cabin and what it is like ([SeatMap.describe]), and the user's
+ * flights in it ([mine]), each opening its flight ([onFlight]); [onClose] to put it away.
+ */
+@Composable
+private fun PickedSeatBar(map: SeatMap, id: String, p: SeatPalette, mine: List<MySeat>, onFlight: ((Flight) -> Unit)?, onClose: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val (row, letter) = SeatMap.parseSeat(id) ?: return
+    val seat = map.find(row, letter)?.second ?: return
+    Column(
+        Modifier.fillMaxWidth().background(colors.surfaceContainer).padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            val paint = if (mine.isNotEmpty()) p.mine else p.cabins[seat.cabin] ?: p.cabins.getValue('Y')
+            Box(Modifier.size(56.dp, 40.dp).clip(RoundedCornerShape(10.dp)).background(paint.fill), contentAlignment = Alignment.Center) {
+                Text(id, fontFamily = FontFamily.Monospace, fontSize = 16.sp, color = paint.ink)
+            }
+            Column(Modifier.weight(1f)) {
+                Text(SeatMap.CABIN_NAMES[seat.cabin].orEmpty(), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                map.describe(row, letter, cabin = false)?.let { Text(it, fontSize = 13.sp, color = colors.onSurfaceVariant) }
+            }
+            IconButton(onClick = onClose) { Icon(Icons.Default.Close, contentDescription = "Close") }
+        }
+        for (s in mine) {
+            val f = s.flight
+            val route = "${Format.code(f.departureIata, f.departureIcao)} → ${Format.code(f.arrivalIata, f.arrivalIcao)}"
+            val open = onFlight?.let { Modifier.clickable(onClickLabel = "Open the flight") { it(f) } } ?: Modifier
+            Text(
+                "Your seat on " + listOf(Format.date(f.flightDate), route, f.flightNumber).filter { it.isNotBlank() }.joinToString(" · "),
+                fontSize = 13.sp, color = if (onFlight != null) colors.primary else colors.onSurfaceVariant,
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).then(open).padding(vertical = 6.dp),
+            )
+        }
     }
 }
 
