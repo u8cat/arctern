@@ -218,6 +218,7 @@ data class SeatMap(
         CURTAIN("curtain", "Curtain", "a curtain"),
         JUMP_SEAT("jumpSeat", "Jump seat", "a jump seat"),
         TABLE("table", "Table", "a table"),
+        OTTOMAN("ottoman", "Ottoman", "an ottoman"),
         BASSINET("bassinet", "Bassinet", "a bassinet");
 
         val monument: Boolean get() = this != BASSINET && this != JUMP_SEAT && !thin
@@ -336,8 +337,8 @@ data class SeatMap(
             if (!across(b) || b.bottom > s.y) continue
             if (b.bottom > stop || (b.bottom == stop && seatAhead)) {
                 stop = b.bottom
-                // A side table or a jump seat ahead is nothing to sit behind.
-                what = f.kind.takeIf { it != Kind.TABLE && it != Kind.JUMP_SEAT }
+                // A side table, an ottoman or a jump seat ahead is nothing to sit behind.
+                what = f.kind.takeIf { it != Kind.TABLE && it != Kind.OTTOMAN && it != Kind.JUMP_SEAT }
                 seatAhead = false
             }
         }

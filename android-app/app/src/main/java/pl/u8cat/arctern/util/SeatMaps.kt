@@ -458,12 +458,12 @@ object SeatMaps {
         "E13" to shape(26f, -4.8f, 0f, 1f, 0f, 1f), "E14" to shape(26f, -4.8f, 0f, 1f, 0f, 1f),
         "BCS" to shape(28.9f, 0.2f, 2.4f, 0.83f, 1.8f, 0.9f),
         "CRJ1" to shape(19.1f, 3.3f, 0f, 1f, 0f, 1f), "CRJ2" to shape(19.1f, 3.3f, 0f, 1f, 0f, 1f), "CRJ" to shape(29.1f, 4.4f, 0f, 1f, 0f, 1f),
-        "SU95" to shape(27f, 0f, 2.6f, 0.85f, 2f, 0.9f), "AJ27" to shape(27f, 0.3f, 1.65f, 0.935f, 3.7f, 0.875f),
+        "SU95" to shape(32f, 0f, 2.6f, 0.85f, 2f, 0.9f), "AJ27" to shape(27f, 0.3f, 1.65f, 0.935f, 3.7f, 0.875f),
         "MD8" to shape(25f, 0f, 3f, 0.8f, 3f, 0.8f), "MD9" to shape(25f, 0f, 3f, 0.8f, 3f, 0.8f),
         "DC9" to shape(25f, 0f, 3f, 0.8f, 3f, 0.8f), "B712" to shape(26.8f, 1.6f, 1.6f, 0.93f, 2.7f, 0.9f),
         "AT4" to shape(3f, 0f, 1.95f, 0.79f, 0f, 1f), "AT7" to shape(0f, 0f, 1.95f, 0.79f, 0f, 1f),
         "DH8A" to shape(0f, 0f, 0f, 1f, 0f, 1f), "DH8B" to shape(0f, 0f, 0f, 1f, 0f, 1f), "DH8C" to shape(0f, 0f, 0f, 1f, 0f, 1f),
-        "DH8" to shape(6.5f, 0.5f, 0f, 1f, 0f, 1f),
+        "DH8" to shape(4.9f, 0f, 0f, 1f, 0f, 1f),
         "F70" to shape(28.7f, 4.1f, 0f, 1f, 0f, 1f), "F100" to shape(28.7f, 4.1f, 0f, 1f, 0f, 1f),
         "T20" to shape(30f, 0f, 0f, 1f, 0f, 1f), "T21" to shape(30f, 0f, 0f, 1f, 0f, 1f),
     )
@@ -472,7 +472,7 @@ object SeatMaps {
      * Where a type's wing root spans front to back (its first to its last cell, cm from the cabin's front), the main
      * deck's and the upper deck's for a type with one, by ICAO type code prefix, the first that fits: the average of the
      * type's scale drawings (seat maps of one type share their cabin's length), close relatives alike; for types without
-     * one (737 Classic, 767-200, Fokker 70/100, Tu-204/214, Superjet, Dash 8-100/300), from the maker's drawings, placed
+     * one (737 Classic, 767-200, Fokker 70/100, Tu-204/214, Superjet, Dash 8-100/300/400), from the maker's drawings, placed
      * by the doors nearest the wing.
      */
     private val WINGS = listOf(
@@ -492,7 +492,7 @@ object SeatMaps {
         "CRJX" to (1404..1933 to null), "AJ27" to (852..1344 to null), "AT72" to (756..1004 to null), "AT76" to (756..1004 to null),
         "DH8A" to (437..690 to null), "DH8C" to (626..879 to null), "DH8D" to (965..1263 to null),
         "F70" to (941..1466 to null), "F100" to (1154..1679 to null), "T204" to (1223..2042 to null), "T214" to (1223..2042 to null),
-        "SU95" to (598..1191 to null),
+        "SU95" to (666..1200 to null),
     )
 
     /** The cells [typeCode]'s wing root spans on its [deck] ([WINGS]); null when not known. */

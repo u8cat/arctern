@@ -151,6 +151,11 @@ class SeatMapTest {
         // Behind a partition across its cells' front edge, the open floor aside.
         val parted = a320.copy(main = a320.main.copy(facilities = a320.main.facilities + Facility(Kind.CURTAIN, listOf(Cells(0, 230, 270, 0)))))
         assertEquals("Window · behind a curtain", parted.describe(4, 'A'))
+        // An ottoman ahead is a footrest, nothing to sit behind; a galley in its place is.
+        assertEquals(Kind.OTTOMAN, Kind.of("ottoman"))
+        fun ahead(kind: Kind) = scaled(SeatMap(main = Deck(27, 30, row(1, "ABC DEF", 4), facilities = listOf(Facility(kind, listOf(Cells(0, 2, 27, 2))))))).describe(1, 'A')!!
+        assertFalse(ahead(Kind.OTTOMAN), "behind" in ahead(Kind.OTTOMAN))
+        assertTrue(ahead(Kind.GALLEY), "behind a galley" in ahead(Kind.GALLEY))
         // Behind an exit: a door in the walls of the floor in front of a row.
         val exit = scaled(SeatMap(main = Deck(27, 30, row(1, "ABC DEF", 0) + row(2, "ABC DEF", 8) + row(3, "ABC DEF", 14), doors = listOf(Door(false, 4, 4)))))
         assertEquals("Window · extra legroom, behind an exit", exit.describe(2, 'A'))
@@ -672,7 +677,7 @@ class SeatMapTest {
         assertEquals(-4.8f, SeatMaps.shapeOf("E145")!!.wing.trailing, 0.01f)
         // A Dash 8-300's and an ATR's center wing square to the fuselage; a Fokker 100's trailing edge swept forward.
         assertEquals(0f, SeatMaps.shapeOf("DH8C")!!.wing.sweep, 0.01f)
-        assertEquals(6.5f, SeatMaps.shapeOf("DH8D")!!.wing.sweep, 0.01f)
+        assertEquals(4.9f, SeatMaps.shapeOf("DH8D")!!.wing.sweep, 0.01f)
         assertEquals(0f, SeatMaps.shapeOf("AT76")!!.wing.sweep, 0.01f)
         assertEquals(4.1f, SeatMaps.shapeOf("F100")!!.wing.trailing, 0.01f)
     }

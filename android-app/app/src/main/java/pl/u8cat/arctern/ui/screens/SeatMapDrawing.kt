@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.Shower
 import androidx.compose.material.icons.filled.Stairs
 import androidx.compose.material.icons.filled.TableRestaurant
 import androidx.compose.material.icons.filled.Wc
+import androidx.compose.material.icons.filled.Weekend
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
@@ -109,6 +110,9 @@ internal class SeatPalette(
     /** A seat's side table. */
     val table: Color,
     val onTable: Color,
+    /** An ottoman (a padded footrest), and its seam. */
+    val ottoman: Color,
+    val onOttoman: Color,
     val bassinet: Color,
     val select: Color,
     val selectFill: Color,
@@ -138,6 +142,7 @@ private val LightSeats = SeatPalette(
     partition = Color(0xFF475569),
     jumpSeat = Color(0xFFE2E8F0), onJumpSeat = Color(0xFF64748B),
     table = Color(0xFFE2C196), onTable = Color(0xFF7C4A1E),
+    ottoman = Color(0xFFD6D3D1), onOttoman = Color(0xFF78716C),
     bassinet = Color(0xFF0F766E),
     select = Color(0xFF2563EB), selectFill = Color(0x1A2563EB), place = Color(0xFFD97706),
     blocked = Color(0xFF94A3B8), shade = Color(0x2E0F172A),
@@ -164,6 +169,7 @@ private val DarkSeats = SeatPalette(
     partition = Color(0xFFA8B4C4),
     jumpSeat = Color(0xFF475569), onJumpSeat = Color(0xFFA8B4C4),
     table = Color(0xFF6B4A2B), onTable = Color(0xFFF3DDC0),
+    ottoman = Color(0xFF57534E), onOttoman = Color(0xFFA8A29E),
     bassinet = Color(0xFF5EEAD4),
     select = Color(0xFF60A5FA), selectFill = Color(0x2660A5FA), place = Color(0xFFF59E0B),
     blocked = Color(0xFF475569), shade = Color(0x40000000),
@@ -188,6 +194,7 @@ internal fun kindIcon(kind: SeatMap.Kind): ImageVector? = when (kind) {
     SeatMap.Kind.CURTAIN -> Icons.Filled.Curtains
     SeatMap.Kind.JUMP_SEAT -> Icons.Filled.EventSeat
     SeatMap.Kind.TABLE -> Icons.Filled.TableRestaurant
+    SeatMap.Kind.OTTOMAN -> Icons.Filled.Weekend
     SeatMap.Kind.BASSINET -> Icons.Filled.Crib
 }
 
@@ -203,6 +210,7 @@ internal fun kindColors(kind: SeatMap.Kind, p: SeatPalette): Pair<Color, Color> 
     SeatMap.Kind.PARTITION, SeatMap.Kind.CURTAIN -> Color.Transparent to p.partition
     SeatMap.Kind.JUMP_SEAT -> p.jumpSeat to p.onJumpSeat
     SeatMap.Kind.TABLE -> p.table to p.onTable
+    SeatMap.Kind.OTTOMAN -> p.ottoman to p.onOttoman
     SeatMap.Kind.BASSINET -> Color.Transparent to p.bassinet
 }
 
@@ -341,6 +349,25 @@ private fun DrawScope.shape(it: SeatPlan.Shape, p: SeatPalette) {
         return
     }
     val b = it.rects.first()
+    if (it.kind == SeatMap.Kind.OTTOMAN) {
+        // A padded cushion: a soft box with a seam just inside its edge, its boxes as one where there are several.
+        val all = if (it.rects.size > 1) union(it.rects) else null
+        if (all != null) {
+            rounded(all, fill, 4f)
+            rounded(all, ink.copy(alpha = 0.6f), 4f, stroke = 1f)
+        } else {
+            drawRoundRect(fill, Offset(b.x, b.y), Size(b.w, b.h), CornerRadius(4f))
+            drawRoundRect(ink.copy(alpha = 0.6f), Offset(b.x + 0.5f, b.y + 0.5f), Size(b.w - 1f, b.h - 1f), CornerRadius(4f), style = Stroke(1f))
+            val inset = min(2.5f, min(b.w, b.h) / 4f)
+            if (b.w > 2 * inset + 2f && b.h > 2 * inset + 2f) {
+                drawRoundRect(
+                    ink.copy(alpha = 0.45f), Offset(b.x + inset, b.y + inset), Size(b.w - 2 * inset, b.h - 2 * inset), CornerRadius(2.5f),
+                    style = Stroke(0.75f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(1.5f, 1.5f))),
+                )
+            }
+        }
+        return
+    }
     if (it.kind == SeatMap.Kind.TABLE) {
         // A plain board: one box, or the outline of its boxes together (an L-shaped console).
         if (it.rects.size > 1) {
