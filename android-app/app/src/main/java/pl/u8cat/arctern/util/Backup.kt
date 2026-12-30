@@ -6,6 +6,7 @@ import pl.u8cat.arctern.data.Payee
 import pl.u8cat.arctern.data.Payment
 import pl.u8cat.arctern.data.PaymentBook
 import pl.u8cat.arctern.data.PaymentMethod
+import pl.u8cat.arctern.data.ReferenceData
 import pl.u8cat.arctern.data.SeatMap
 import org.json.JSONArray
 import org.json.JSONObject
@@ -193,8 +194,11 @@ object Backup {
     /** A seat map package's [maps] that can be used, and how many of its files can't ([unreadable]). */
     class PackMaps(val maps: List<SeatMap>, val unreadable: Int)
 
-    /** Opens a backup ZIP, an airline icon pack or a seat map package, checking it is one this version understands. */
-    fun open(file: File, maxEntryBytes: Long = MAX_ENTRY_BYTES): Archive {
+    /**
+     * Opens a backup ZIP, an airline icon pack or a seat map package, checking it is one this version understands. [ref]
+     * names the types of the flights of aircraft using seat maps from before the grid without a type of their own.
+     */
+    fun open(file: File, maxEntryBytes: Long = MAX_ENTRY_BYTES, ref: ReferenceData? = null): Archive {
         val zip = try {
             ZipFile(file)
         } catch (e: Exception) {
@@ -264,7 +268,13 @@ object Backup {
             val photos = aircraftJson.mapIndexedNotNull { i, o ->
                 zip.getEntry(o.optString("photoFile"))?.takeIf { !it.isDirectory }?.let { aircraft[i].id to it }
             }.toMap()
-            val seatMaps = list("seatMaps").mapNotNull { o -> o.optLong("id").takeIf { it > 0 }?.let { SeatMaps.fromJson(o, it) } }
+            // A map from before the grid without a type is put on it of the type of the aircraft using it, as they draw it
+            // ([SeatMaps.usersType]): their flights theirs by registration, as restoring links them.
+            val byRegistration = aircraft.associateBy { it.registration }
+            val linked = flights.map { f -> f.copy(aircraftId = byRegistration[Aircraft.key(f.registration)]?.id) }
+            val seatMaps = list("seatMaps").mapNotNull { o ->
+                o.optLong("id").takeIf { it > 0 }?.let { id -> SeatMaps.fromJson(o, id, SeatMaps.usersType(aircraft.filter { it.seatMapId == id }, linked, ref)) }
+            }
             return Archive(
                 zip, paid, tracks, connectionsKnown, icons, iconsOnly, settings, book, aircraft, photos, seatMaps,
                 hasBook = json.has("paymentMethods") || json.has("aircraft"),

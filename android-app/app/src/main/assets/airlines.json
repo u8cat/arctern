@@ -34,7 +34,8 @@
     "iata": "JO",
     "icao": "",
     "callsign": "JONIKA",
-    "logo": "https://pics.avs.io/200/200/JO@2x.png"
+    "logo": "https://pics.avs.io/200/200/JO@2x.png",
+    "validFrom": "2023-10-31"
   },
   {
     "name": "Russian Railways",
@@ -56,7 +57,7 @@
     "icao": "EPA",
     "callsign": "DONGHAI",
     "logo": "https://pics.avs.io/200/200/DZ@2x.png",
-    "validFrom": "2002-01-01"
+    "validFrom": "2009-04-02"
   },
   {
     "name": "CommutAir",
@@ -64,14 +65,15 @@
     "icao": "UCA",
     "callsign": "COMMUTAIR",
     "logo": "https://pics.avs.io/200/200/C5@2x.png",
-    "validFrom": "1989-01-01"
+    "validFrom": "1996-01-01"
   },
   {
     "name": "Amtrak",
     "iata": "2V",
     "icao": "AMT",
     "callsign": "AMTRAK",
-    "logo": "https://pics.avs.io/200/200/2V@2x.png"
+    "logo": "https://pics.avs.io/200/200/2V@2x.png",
+    "validFrom": "2009-01-01"
   },
   {
     "name": "Ellinair",
@@ -93,7 +95,8 @@
     "iata": "R1",
     "icao": "ZIN",
     "callsign": "ZAPWAYS,",
-    "logo": "https://pics.avs.io/200/200/R1@2x.png"
+    "logo": "https://pics.avs.io/200/200/R1@2x.png",
+    "validFrom": "2015-01-01"
   },
   {
     "name": "TAG Airlines",
@@ -133,6 +136,7 @@
     "icao": "NMI",
     "callsign": "PACIFIC WINGS",
     "logo": "https://pics.avs.io/200/200/LW@2x.png",
+    "validTo": "2008-01-01",
     "validFrom": "1974-01-01"
   },
   {
@@ -155,7 +159,8 @@
     "iata": "AU",
     "icao": "",
     "callsign": "AUSTRAL LINEAS AEREAS",
-    "logo": "https://pics.avs.io/200/200/AU@2x.png"
+    "logo": "https://pics.avs.io/200/200/AU@2x.png",
+    "validFrom": "1955-05-02"
   },
   {
     "name": "HiSky",
@@ -225,7 +230,8 @@
     "iata": "4F",
     "icao": "",
     "callsign": "AIR CITY",
-    "logo": "https://pics.avs.io/200/200/4F@2x.png"
+    "logo": "https://pics.avs.io/200/200/4F@2x.png",
+    "validFrom": "2017-01-01"
   },
   {
     "name": "Lufthansa",
@@ -241,7 +247,7 @@
     "icao": "RKA",
     "callsign": "POLAR",
     "logo": "https://pics.avs.io/200/200/PI@2x.png",
-    "validFrom": "1997-01-01"
+    "validFrom": "2024-01-01"
   },
   {
     "name": "Air Arabia Egypt",
@@ -256,7 +262,8 @@
     "iata": "4L",
     "icao": "PNA",
     "callsign": "PALAU NATIONAL",
-    "logo": "https://pics.avs.io/200/200/4L@2x.png"
+    "logo": "https://pics.avs.io/200/200/4L@2x.png",
+    "validFrom": "2015-01-01"
   },
   {
     "name": "LGW Luftfahrtgesellschaft Walter",
@@ -272,7 +279,8 @@
     "iata": "3L",
     "icao": "",
     "callsign": "AIR ARABIA ABU DHABI",
-    "logo": "https://pics.avs.io/200/200/3L@2x.png"
+    "logo": "https://pics.avs.io/200/200/3L@2x.png",
+    "validFrom": "2015-11-06"
   },
   {
     "name": "Eaglexpress Air Charter Sdn.Bhd.dbaEaglexpress Air",
@@ -280,7 +288,7 @@
     "icao": "EZX",
     "callsign": "EAGLEXPRESS AIR CHARTER SDN.BHD.DBAEAGLEXPRESS",
     "logo": "https://pics.avs.io/200/200/9A@2x.png",
-    "validFrom": "2011-01-01"
+    "validFrom": "2022-04-26"
   },
   {
     "name": "Australian Airlines",
@@ -289,14 +297,15 @@
     "callsign": "AUSTRALIAN",
     "logo": "https://pics.avs.io/200/200/AO@2x.png",
     "validTo": "2006-07-01",
-    "validFrom": "2001-01-01"
+    "validFrom": "2004-05-02"
   },
   {
     "name": "Southwind",
     "iata": "2S",
     "icao": "STW",
     "callsign": "SOUTHWIND",
-    "logo": "https://pics.avs.io/200/200/2S@2x.png"
+    "logo": "https://pics.avs.io/200/200/2S@2x.png",
+    "validFrom": "2017-04-07"
   },
   {
     "name": "Bringer Air Cargo",
@@ -327,21 +336,23 @@
     "icao": "NWL",
     "callsign": "NORTH-WRIGHT",
     "logo": "https://pics.avs.io/200/200/HW@2x.png",
-    "validFrom": "1986-01-01"
+    "validFrom": "2013-01-01"
   },
   {
     "name": "Transair Senegal",
     "iata": "R2",
     "icao": "",
     "callsign": "TRANSAIR SENEGAL",
-    "logo": "https://pics.avs.io/200/200/R2@2x.png"
+    "logo": "https://pics.avs.io/200/200/R2@2x.png",
+    "validFrom": "2017-01-01"
   },
   {
     "name": "Air Jet",
     "iata": "7A",
     "icao": "AJE",
     "callsign": "AIR JET",
-    "logo": "https://pics.avs.io/200/200/7A@2x.png"
+    "logo": "https://pics.avs.io/200/200/7A@2x.png",
+    "validFrom": "2011-01-01"
   },
   {
     "name": "AirBridgeCargo",
@@ -356,14 +367,16 @@
     "iata": "OL",
     "icao": "",
     "callsign": "POLYNESIAN",
-    "logo": "https://pics.avs.io/200/200/OL@2x.png"
+    "logo": "https://pics.avs.io/200/200/OL@2x.png",
+    "validFrom": "2013-01-31"
   },
   {
     "name": "InterCaribbean Airways",
     "iata": "JY",
     "icao": "IWY",
     "callsign": "INTERCARIBBEAN",
-    "logo": "https://pics.avs.io/200/200/JY@2x.png"
+    "logo": "https://pics.avs.io/200/200/JY@2x.png",
+    "validFrom": "1980-01-01"
   },
   {
     "name": "Mauritania Airlines International",
@@ -378,7 +391,8 @@
     "iata": "KT",
     "icao": "",
     "callsign": "SIAVIA",
-    "logo": "https://pics.avs.io/200/200/KT@2x.png"
+    "logo": "https://pics.avs.io/200/200/KT@2x.png",
+    "validFrom": "2004-01-01"
   },
   {
     "name": "Norwegian Long Haul",
@@ -395,14 +409,15 @@
     "icao": "SEJ",
     "callsign": "SPICEJET",
     "logo": "https://pics.avs.io/200/200/SG@2x.png",
-    "validFrom": "2005-01-01"
+    "validFrom": "2005-03-12"
   },
   {
     "name": "Sounds Air Travel & Tourism Ltd.",
     "iata": "S8",
     "icao": "",
     "callsign": "SOUNDS AIR TRAVEL & TOURISM LTD.",
-    "logo": "https://pics.avs.io/200/200/S8@2x.png"
+    "logo": "https://pics.avs.io/200/200/S8@2x.png",
+    "validFrom": "2006-05-27"
   },
   {
     "name": "Aserca Airlines",
@@ -440,7 +455,7 @@
     "icao": "TPC",
     "callsign": "AIR CALEDONIE",
     "logo": "https://pics.avs.io/200/200/TY@2x.png",
-    "validFrom": "1954-01-01"
+    "validFrom": "2013-05-06"
   },
   {
     "name": "Wizz Air",
@@ -463,14 +478,15 @@
     "icao": "FDR",
     "callsign": "FEDERAL",
     "logo": "https://pics.avs.io/200/200/7V@2x.png",
-    "validFrom": "1989-01-01"
+    "validFrom": "2010-01-01"
   },
   {
     "name": "IHY Izmir Havayollari A.S.",
     "iata": "4I",
     "icao": "IIH",
     "callsign": "IHY IZMIR HAVAYOLLARI A.S.",
-    "logo": "https://pics.avs.io/200/200/4I@2x.png"
+    "logo": "https://pics.avs.io/200/200/4I@2x.png",
+    "validFrom": "2006-01-01"
   },
   {
     "name": "Polar Air Cargo Worldwide, Inc.",
@@ -484,7 +500,8 @@
     "iata": "Q8",
     "icao": "",
     "callsign": "TRANS AIR CONGO",
-    "logo": "https://pics.avs.io/200/200/Q8@2x.png"
+    "logo": "https://pics.avs.io/200/200/Q8@2x.png",
+    "validFrom": "2010-12-31"
   },
   {
     "name": "New England Airlines",
@@ -492,7 +509,7 @@
     "icao": "NEA",
     "callsign": "NEW ENGLAND",
     "logo": "https://pics.avs.io/200/200/EJ@2x.png",
-    "validFrom": "1970-01-01"
+    "validFrom": "1994-01-01"
   },
   {
     "name": "Air Samarkand",
@@ -514,14 +531,16 @@
     "iata": "XO",
     "icao": "SEA",
     "callsign": "SOUTH EAST ASIAN AIRLINES (SEAIR)INTERNATIONAL,",
-    "logo": "https://pics.avs.io/200/200/XO@2x.png"
+    "logo": "https://pics.avs.io/200/200/XO@2x.png",
+    "validFrom": "2008-11-16"
   },
   {
     "name": "Southern Air",
     "iata": "9R",
     "icao": "",
     "callsign": "SOUTHERN",
-    "logo": "https://pics.avs.io/200/200/9R@2x.png"
+    "logo": "https://pics.avs.io/200/200/9R@2x.png",
+    "validFrom": "2013-01-01"
   },
   {
     "name": "Air Dilijans",
@@ -559,7 +578,8 @@
     "iata": "J6",
     "icao": "JOP",
     "callsign": "JET OPS",
-    "logo": "https://pics.avs.io/200/200/J6@2x.png"
+    "logo": "https://pics.avs.io/200/200/J6@2x.png",
+    "validFrom": "2013-06-20"
   },
   {
     "name": "Lao Airlines",
@@ -589,14 +609,16 @@
     "iata": "V5",
     "icao": "",
     "callsign": "AEROVÍAS DAP",
-    "logo": "https://pics.avs.io/200/200/V5@2x.png"
+    "logo": "https://pics.avs.io/200/200/V5@2x.png",
+    "validFrom": "2014-01-01"
   },
   {
     "name": "Sepehran Airlines",
     "iata": "IS",
     "icao": "",
     "callsign": "SEPEHRAN",
-    "logo": "https://pics.avs.io/200/200/IS@2x.png"
+    "logo": "https://pics.avs.io/200/200/IS@2x.png",
+    "validFrom": "2015-12-12"
   },
   {
     "name": "Air Serbia",
@@ -604,7 +626,7 @@
     "icao": "ASL",
     "callsign": "AIR SERBIA",
     "logo": "https://pics.avs.io/200/200/JU@2x.png",
-    "validFrom": "2013-01-01"
+    "validFrom": "2013-10-26"
   },
   {
     "name": "Aerolíneas Argentinas",
@@ -619,7 +641,8 @@
     "iata": "FF",
     "icao": "AB.",
     "callsign": "AIRSHOP B.V.",
-    "logo": "https://pics.avs.io/200/200/FF@2x.png"
+    "logo": "https://pics.avs.io/200/200/FF@2x.png",
+    "validFrom": "2001-01-01"
   },
   {
     "name": "Primera Air",
@@ -635,7 +658,8 @@
     "iata": "3Q",
     "icao": "RZA",
     "callsign": "ROYAL ZAMBIAN",
-    "logo": "https://pics.avs.io/200/200/3Q@2x.png"
+    "logo": "https://pics.avs.io/200/200/3Q@2x.png",
+    "validFrom": "2009-01-01"
   },
   {
     "name": "Major Airline",
@@ -649,7 +673,8 @@
     "iata": "YH",
     "icao": "",
     "callsign": "SUNSPLASH AVIATION, LLC.",
-    "logo": "https://pics.avs.io/200/200/YH@2x.png"
+    "logo": "https://pics.avs.io/200/200/YH@2x.png",
+    "validFrom": "2005-12-02"
   },
   {
     "name": "Titan Airways Limited",
@@ -657,7 +682,7 @@
     "icao": "AWC",
     "callsign": "TITAN AIRWAYS",
     "logo": "https://pics.avs.io/200/200/ZT@2x.png",
-    "validFrom": "1988-01-01"
+    "validFrom": "2003-01-01"
   },
   {
     "name": "Cambodia Airways",
@@ -680,7 +705,8 @@
     "iata": "C4",
     "icao": "",
     "callsign": "CONQUEST AIR,",
-    "logo": "https://pics.avs.io/200/200/C4@2x.png"
+    "logo": "https://pics.avs.io/200/200/C4@2x.png",
+    "validFrom": "2009-01-01"
   },
   {
     "name": "Air Iceland",
@@ -695,21 +721,24 @@
     "iata": "5E",
     "icao": "SGC",
     "callsign": "SIAM GA CO. LTD.",
-    "logo": "https://pics.avs.io/200/200/5E@2x.png"
+    "logo": "https://pics.avs.io/200/200/5E@2x.png",
+    "validFrom": "2015-01-01"
   },
   {
     "name": "Super Air Jet",
     "iata": "IU",
     "icao": "SAJ",
     "callsign": "SUPER AIR JET",
-    "logo": "https://pics.avs.io/200/200/IU@2x.png"
+    "logo": "https://pics.avs.io/200/200/IU@2x.png",
+    "validFrom": "1990-01-01"
   },
   {
     "name": "Azur Air Ukraine",
     "iata": "QU",
     "icao": "",
     "callsign": "AZUR AIR UKRAINE",
-    "logo": "https://pics.avs.io/200/200/QU@2x.png"
+    "logo": "https://pics.avs.io/200/200/QU@2x.png",
+    "validFrom": "2008-01-01"
   },
   {
     "name": "Sudan Airways",
@@ -731,7 +760,8 @@
     "iata": "OY",
     "icao": "",
     "callsign": "ANDES LINEAS AEREAS",
-    "logo": "https://pics.avs.io/200/200/OY@2x.png"
+    "logo": "https://pics.avs.io/200/200/OY@2x.png",
+    "validFrom": "2006-01-01"
   },
   {
     "name": "JetHunter",
@@ -754,7 +784,7 @@
     "icao": "SBS",
     "callsign": "SEABORNE",
     "logo": "https://pics.avs.io/200/200/BB@2x.png",
-    "validFrom": "1992-01-01"
+    "validFrom": "2010-01-01"
   },
   {
     "name": "Uzbekistan Airways Express",
@@ -769,7 +799,7 @@
     "icao": "RUK",
     "callsign": "RYANAIR UK",
     "logo": "https://pics.avs.io/200/200/RK@2x.png",
-    "validFrom": "1985-05-30"
+    "validFrom": "2018-02-19"
   },
   {
     "name": "Tigerair Taiwan",
@@ -786,7 +816,7 @@
     "callsign": "AEROCARIBBEAN",
     "logo": "https://pics.avs.io/200/200/7L@2x.png",
     "validTo": "2016-01-01",
-    "validFrom": "1982-01-01"
+    "validFrom": "2000-01-01"
   },
   {
     "name": "Bearskin Airlines",
@@ -801,7 +831,7 @@
     "icao": "AKK",
     "callsign": "AKLAK",
     "logo": "https://pics.avs.io/200/200/6L@2x.png",
-    "validFrom": "1977-01-01"
+    "validFrom": "2022-03-01"
   },
   {
     "name": "Allegiant Air",
@@ -817,14 +847,15 @@
     "icao": "JAC",
     "callsign": "JAPAN AIR COMMUTER",
     "logo": "https://pics.avs.io/200/200/JC@2x.png",
-    "validFrom": "1983-01-01"
+    "validFrom": "2014-10-01"
   },
   {
     "name": "Jet Airways Inc.",
     "iata": "QJ",
     "icao": "",
     "callsign": "JET AIRWAYS",
-    "logo": "https://pics.avs.io/200/200/QJ@2x.png"
+    "logo": "https://pics.avs.io/200/200/QJ@2x.png",
+    "validFrom": "1989-11-02"
   },
   {
     "name": "Yamal Airlines",
@@ -856,7 +887,7 @@
     "icao": "ORC",
     "callsign": "ORIENTAL AIR BRIDGE",
     "logo": "https://pics.avs.io/200/200/OC@2x.png",
-    "validFrom": "1961-06-12"
+    "validFrom": "2009-01-01"
   },
   {
     "name": "ABX Air, Inc.",
@@ -959,7 +990,8 @@
     "iata": "5Q",
     "icao": "",
     "callsign": "BQB LINEAS AEREAS",
-    "logo": "https://pics.avs.io/200/200/5Q@2x.png"
+    "logo": "https://pics.avs.io/200/200/5Q@2x.png",
+    "validFrom": "2010-01-01"
   },
   {
     "name": "STP Airways",
@@ -975,7 +1007,7 @@
     "icao": "MXD",
     "callsign": "BATIK",
     "logo": "https://pics.avs.io/200/200/OD@2x.png",
-    "validFrom": "2012-01-01"
+    "validFrom": "2022-04-28"
   },
   {
     "name": "Hinterland Aviation",
@@ -998,7 +1030,7 @@
     "icao": "NOZ",
     "callsign": "NORWEGIAN AIR SHUTTLE",
     "logo": "https://pics.avs.io/200/200/DY@2x.png",
-    "validFrom": "1993-01-22"
+    "validFrom": "1996-02-11"
   },
   {
     "name": "Aero-Charter Ukraine",
@@ -1006,14 +1038,15 @@
     "icao": "UCR",
     "callsign": "AERO-CHARTER UKRAINE",
     "logo": "https://pics.avs.io/200/200/DW@2x.png",
-    "validFrom": "1997-01-01"
+    "validFrom": "2021-10-12"
   },
   {
     "name": "Air Mandalay",
     "iata": "6T",
     "icao": "AMY",
     "callsign": "AIR MANDALAY",
-    "logo": "https://pics.avs.io/200/200/6T@2x.png"
+    "logo": "https://pics.avs.io/200/200/6T@2x.png",
+    "validFrom": "1995-01-01"
   },
   {
     "name": "Cargojet Airways Ltd.",
@@ -1042,21 +1075,24 @@
     "iata": "I6",
     "icao": "",
     "callsign": "IRYO",
-    "logo": "https://pics.avs.io/200/200/I6@2x.png"
+    "logo": "https://pics.avs.io/200/200/I6@2x.png",
+    "validFrom": "2015-07-02"
   },
   {
     "name": "Amaszonas",
     "iata": "Z7",
     "icao": "",
     "callsign": "AMASZONAS",
-    "logo": "https://pics.avs.io/200/200/Z7@2x.png"
+    "logo": "https://pics.avs.io/200/200/Z7@2x.png",
+    "validFrom": "2008-01-01"
   },
   {
     "name": "Bees Airline",
     "iata": "7B",
     "icao": "",
     "callsign": "BEES AIRLINE",
-    "logo": "https://pics.avs.io/200/200/7B@2x.png"
+    "logo": "https://pics.avs.io/200/200/7B@2x.png",
+    "validFrom": "2017-03-10"
   },
   {
     "name": "Hebei Airlines",
@@ -1162,14 +1198,16 @@
     "iata": "Y7",
     "icao": "",
     "callsign": "NORDSTAR",
-    "logo": "https://pics.avs.io/200/200/Y7@2x.png"
+    "logo": "https://pics.avs.io/200/200/Y7@2x.png",
+    "validFrom": "2009-01-01"
   },
   {
     "name": "SmartLynx Airlines",
     "iata": "6Y",
     "icao": "",
     "callsign": "SMARTLYNX",
-    "logo": "https://pics.avs.io/200/200/6Y@2x.png"
+    "logo": "https://pics.avs.io/200/200/6Y@2x.png",
+    "validFrom": "2005-01-01"
   },
   {
     "name": "Thomas Cook Airlines Belgium",
@@ -1177,7 +1215,7 @@
     "icao": "TCW",
     "callsign": "THOMAS COOK AIRLINES BELGIUM",
     "logo": "https://pics.avs.io/200/200/HQ@2x.png",
-    "validFrom": "2001-01-01"
+    "validFrom": "2008-01-01"
   },
   {
     "name": "Air Arabia Maroc",
@@ -1207,7 +1245,8 @@
     "iata": "N2",
     "icao": "",
     "callsign": "TRANS-MEDITERRANEAN",
-    "logo": "https://pics.avs.io/200/200/N2@2x.png"
+    "logo": "https://pics.avs.io/200/200/N2@2x.png",
+    "validFrom": "2011-12-20"
   },
   {
     "name": "Cyprus Airways",
@@ -1265,7 +1304,7 @@
     "icao": "ATN",
     "callsign": "AIR TRANSPORT INTERNATIONAL L.L.C.",
     "logo": "https://pics.avs.io/200/200/8C@2x.png",
-    "validFrom": "1978-01-01"
+    "validFrom": "2010-01-01"
   },
   {
     "name": "Air Niugini",
@@ -1295,7 +1334,8 @@
     "iata": "KS",
     "icao": "KON",
     "callsign": "AIRCONNECT",
-    "logo": "https://pics.avs.io/200/200/KS@2x.png"
+    "logo": "https://pics.avs.io/200/200/KS@2x.png",
+    "validFrom": "1977-01-01"
   },
   {
     "name": "Air Ocean",
@@ -1326,7 +1366,8 @@
     "iata": "6K",
     "icao": "",
     "callsign": "AIR ANKA",
-    "logo": "https://pics.avs.io/200/200/6K@2x.png"
+    "logo": "https://pics.avs.io/200/200/6K@2x.png",
+    "validFrom": "2008-11-19"
   },
   {
     "name": "Rutas Aereas, C.A. dba  RUTACA",
@@ -1334,7 +1375,7 @@
     "icao": "RUC",
     "callsign": "RUTAS AEREAS, C.A. DBA  RUTACA",
     "logo": "https://pics.avs.io/200/200/5R@2x.png",
-    "validFrom": "1974-01-01"
+    "validFrom": "2013-01-01"
   },
   {
     "name": "Precision Air",
@@ -1349,7 +1390,8 @@
     "iata": "BU",
     "icao": "",
     "callsign": "COMPAGNIE AFRICAINE D'AVIATION",
-    "logo": "https://pics.avs.io/200/200/BU@2x.png"
+    "logo": "https://pics.avs.io/200/200/BU@2x.png",
+    "validFrom": "2008-01-01"
   },
   {
     "name": "Akasa Air",
@@ -1388,7 +1430,8 @@
     "iata": "4R",
     "icao": "",
     "callsign": "CJSC ROYAL FLIGHT AIRLINES",
-    "logo": "https://pics.avs.io/200/200/4R@2x.png"
+    "logo": "https://pics.avs.io/200/200/4R@2x.png",
+    "validFrom": "2015-01-01"
   },
   {
     "name": "Sylt Air GmbH",
@@ -1402,7 +1445,8 @@
     "iata": "NC",
     "icao": "",
     "callsign": "COBHAM AVIATION SERVICES AUSTRALIA",
-    "logo": "https://pics.avs.io/200/200/NC@2x.png"
+    "logo": "https://pics.avs.io/200/200/NC@2x.png",
+    "validFrom": "1979-07-02"
   },
   {
     "name": "Aruba Airlines",
@@ -1410,7 +1454,7 @@
     "icao": "ARU",
     "callsign": "ARUBA",
     "logo": "https://pics.avs.io/200/200/AG@2x.png",
-    "validFrom": "2010-01-01"
+    "validFrom": "2013-01-01"
   },
   {
     "name": "Fly Branson Travel dba Branson AirExpress",
@@ -1488,14 +1532,16 @@
     "iata": "V8",
     "icao": "IAT",
     "callsign": "ILIAMNA AIR TAXI",
-    "logo": "https://pics.avs.io/200/200/V8@2x.png"
+    "logo": "https://pics.avs.io/200/200/V8@2x.png",
+    "validFrom": "2012-01-01"
   },
   {
     "name": "Korongo Airlines",
     "iata": "ZC",
     "icao": "",
     "callsign": "KORONGO",
-    "logo": "https://pics.avs.io/200/200/ZC@2x.png"
+    "logo": "https://pics.avs.io/200/200/ZC@2x.png",
+    "validFrom": "1999-04-13"
   },
   {
     "name": "Ryanair",
@@ -1603,7 +1649,8 @@
     "iata": "H5",
     "icao": "OMT",
     "callsign": "CM",
-    "logo": "https://pics.avs.io/200/200/H5@2x.png"
+    "logo": "https://pics.avs.io/200/200/H5@2x.png",
+    "validFrom": "2020-04-16"
   },
   {
     "name": "Lucky Air",
@@ -1635,7 +1682,7 @@
     "icao": "TPA",
     "callsign": "AVIANCA CARGO",
     "logo": "https://pics.avs.io/200/200/QT@2x.png",
-    "validFrom": "1973-01-01"
+    "validFrom": "2006-01-01"
   },
   {
     "name": "Air Mekong",
@@ -1659,7 +1706,8 @@
     "iata": "9Q",
     "icao": "CXE",
     "callsign": "CAICOS EXPRESS",
-    "logo": "https://pics.avs.io/200/200/9Q@2x.png"
+    "logo": "https://pics.avs.io/200/200/9Q@2x.png",
+    "validFrom": "2010-01-01"
   },
   {
     "name": "Ruili Airlines",
@@ -1683,7 +1731,7 @@
     "icao": "AIA",
     "callsign": "AS AVIES",
     "logo": "https://pics.avs.io/200/200/U3@2x.png",
-    "validTo": "2017-01-01",
+    "validTo": "1998-01-01",
     "validFrom": "1991-01-01"
   },
   {
@@ -1760,7 +1808,8 @@
     "iata": "UH",
     "icao": "",
     "callsign": "ATLASJET UKRAINE",
-    "logo": "https://pics.avs.io/200/200/UH@2x.png"
+    "logo": "https://pics.avs.io/200/200/UH@2x.png",
+    "validFrom": "2009-09-26"
   },
   {
     "name": "Chalair Aviation",
@@ -1768,7 +1817,7 @@
     "icao": "CLG",
     "callsign": "CHALAIR AVIATION",
     "logo": "https://pics.avs.io/200/200/CE@2x.png",
-    "validFrom": "1986-01-01"
+    "validFrom": "2022-03-01"
   },
   {
     "name": "Wright Air Service",
@@ -1791,7 +1840,8 @@
     "iata": "0A",
     "icao": "EME",
     "callsign": "EMETEBE",
-    "logo": "https://pics.avs.io/200/200/0A@2x.png"
+    "logo": "https://pics.avs.io/200/200/0A@2x.png",
+    "validFrom": "2008-01-01"
   },
   {
     "name": "LOT Polish Airlines",
@@ -1866,7 +1916,8 @@
     "iata": "5P",
     "icao": "",
     "callsign": "PANORAMA",
-    "logo": "https://pics.avs.io/200/200/5P@2x.png"
+    "logo": "https://pics.avs.io/200/200/5P@2x.png",
+    "validFrom": "2014-09-02"
   },
   {
     "name": "RwandAir",
@@ -1965,14 +2016,16 @@
     "iata": "DK",
     "icao": "TCA",
     "callsign": "THOMAS COOK AIRLINES SCANDINAVIA",
-    "logo": "https://pics.avs.io/200/200/DK@2x.png"
+    "logo": "https://pics.avs.io/200/200/DK@2x.png",
+    "validFrom": "2004-01-01"
   },
   {
     "name": "Aztec Airways",
     "iata": "AJ",
     "icao": "",
     "callsign": "AZTEC",
-    "logo": "https://pics.avs.io/200/200/AJ@2x.png"
+    "logo": "https://pics.avs.io/200/200/AJ@2x.png",
+    "validFrom": "2000-11-01"
   },
   {
     "name": "Global Aviation Services Group",
@@ -2004,14 +2057,16 @@
     "iata": "N6",
     "icao": "NA(",
     "callsign": "NOMAD AVIATION (PTY) LTD.",
-    "logo": "https://pics.avs.io/200/200/N6@2x.png"
+    "logo": "https://pics.avs.io/200/200/N6@2x.png",
+    "validFrom": "2004-10-30"
   },
   {
     "name": "Travel Air",
     "iata": "4P",
     "icao": "",
     "callsign": "TRAVEL",
-    "logo": "https://pics.avs.io/200/200/4P@2x.png"
+    "logo": "https://pics.avs.io/200/200/4P@2x.png",
+    "validFrom": "2012-01-01"
   },
   {
     "name": "Eastern Airways",
@@ -2074,7 +2129,7 @@
     "callsign": "CONTINENTAL MICRONESIA,",
     "logo": "https://pics.avs.io/200/200/CS@2x.png",
     "validTo": "2010-12-23",
-    "validFrom": "1968-01-01"
+    "validFrom": "1991-11-02"
   },
   {
     "name": "Air Astana",
@@ -2089,7 +2144,8 @@
     "iata": "V6",
     "icao": "",
     "callsign": "CLAIRMONT HOLDINGS LTD DBA VI AIR LINK",
-    "logo": "https://pics.avs.io/200/200/V6@2x.png"
+    "logo": "https://pics.avs.io/200/200/V6@2x.png",
+    "validFrom": "2013-01-01"
   },
   {
     "name": "Bird Information Systems Private Limited",
@@ -2103,7 +2159,8 @@
     "iata": "P3",
     "icao": "",
     "callsign": "PASSAREDO LINHAS AEREAS",
-    "logo": "https://pics.avs.io/200/200/P3@2x.png"
+    "logo": "https://pics.avs.io/200/200/P3@2x.png",
+    "validFrom": "2013-01-01"
   },
   {
     "name": "People's Viennaline",
@@ -2127,7 +2184,8 @@
     "iata": "7O",
     "icao": "",
     "callsign": "TRAVEL SERVICE",
-    "logo": "https://pics.avs.io/200/200/7O@2x.png"
+    "logo": "https://pics.avs.io/200/200/7O@2x.png",
+    "validFrom": "2011-01-01"
   },
   {
     "name": "Golden Myanmar Airlines Public Co., Ltd",
@@ -2158,7 +2216,8 @@
     "iata": "LC",
     "icao": "",
     "callsign": "SKYWAY COSTA RICA",
-    "logo": "https://pics.avs.io/200/200/LC@2x.png"
+    "logo": "https://pics.avs.io/200/200/LC@2x.png",
+    "validFrom": "2012-02-02"
   },
   {
     "name": "airBaltic",
@@ -2203,7 +2262,7 @@
     "icao": "SWR",
     "callsign": "SWISS INTERNATIONAL AIR LINES",
     "logo": "https://pics.avs.io/200/200/LX@2x.png",
-    "validFrom": "2002-01-01"
+    "validFrom": "2002-04-01"
   },
   {
     "name": "Shirak Avia",
@@ -2219,14 +2278,15 @@
     "icao": "NRL",
     "callsign": "NOLINOR AVIATION",
     "logo": "https://pics.avs.io/200/200/N5@2x.png",
-    "validFrom": "1992-01-01"
+    "validFrom": "2013-01-01"
   },
   {
     "name": "Juneyao Airlines",
     "iata": "HO",
     "icao": "",
     "callsign": "JUNEYAO",
-    "logo": "https://pics.avs.io/200/200/HO@2x.png"
+    "logo": "https://pics.avs.io/200/200/HO@2x.png",
+    "validFrom": "2004-01-01"
   },
   {
     "name": "AirAsia",
@@ -2249,7 +2309,7 @@
     "icao": "BAW",
     "callsign": "SPEEDBIRD",
     "logo": "https://pics.avs.io/200/200/BA@2x.png",
-    "validFrom": "1974-01-01"
+    "validFrom": "1974-03-31"
   },
   {
     "name": "Alsa Grupo SLU",
@@ -2285,14 +2345,16 @@
     "icao": "TJB",
     "callsign": "TAYARAN JET",
     "logo": "https://pics.avs.io/200/200/E8@2x.png",
-    "validTo": "2021-11-27"
+    "validTo": "2021-11-27",
+    "validFrom": "2016-02-14"
   },
   {
     "name": "Skyward Express",
     "iata": "OW",
     "icao": "SEW",
     "callsign": "SKYWARD",
-    "logo": "https://pics.avs.io/200/200/OW@2x.png"
+    "logo": "https://pics.avs.io/200/200/OW@2x.png",
+    "validFrom": "2014-01-01"
   },
   {
     "name": "SATA",
@@ -2321,7 +2383,8 @@
     "iata": "2T",
     "icao": "BER",
     "callsign": "BERMUDAIR",
-    "logo": "https://pics.avs.io/200/200/2T@2x.png"
+    "logo": "https://pics.avs.io/200/200/2T@2x.png",
+    "validFrom": "2022-02-16"
   },
   {
     "name": "Air Georgian Ltd. dba Air Alliance",
@@ -2330,14 +2393,15 @@
     "callsign": "AIR GEORGIAN LTD. DBA AIR ALLIANCE",
     "logo": "https://pics.avs.io/200/200/ZX@2x.png",
     "validTo": "2020-05-30",
-    "validFrom": "1994-01-01"
+    "validFrom": "2008-08-02"
   },
   {
     "name": "Trinity Airways",
     "iata": "TW",
     "icao": "",
     "callsign": "T'WAY",
-    "logo": "https://pics.avs.io/200/200/TW@2x.png"
+    "logo": "https://pics.avs.io/200/200/TW@2x.png",
+    "validFrom": "2026-09-10"
   },
   {
     "name": "Aigle Azur",
@@ -2361,7 +2425,7 @@
     "icao": "OTJ",
     "callsign": "S.C. TEN AIRWAYS S.R.L.",
     "logo": "https://pics.avs.io/200/200/X5@2x.png",
-    "validFrom": "2009-01-01"
+    "validFrom": "2015-01-01"
   },
   {
     "name": "AIR CAIRO",
@@ -2369,7 +2433,7 @@
     "icao": "MSC",
     "callsign": "AIR CAIRO",
     "logo": "https://pics.avs.io/200/200/SM@2x.png",
-    "validFrom": "1997-01-01"
+    "validFrom": "2013-01-01"
   },
   {
     "name": "FlyArna",
@@ -2403,14 +2467,15 @@
     "callsign": "NOVA",
     "logo": "https://pics.avs.io/200/200/N9@2x.png",
     "validTo": "2023-10-10",
-    "validFrom": "1997-01-01"
+    "validFrom": "2012-07-02"
   },
   {
     "name": "Peruvian Airlines",
     "iata": "P9",
     "icao": "",
     "callsign": "PERUVIAN",
-    "logo": "https://pics.avs.io/200/200/P9@2x.png"
+    "logo": "https://pics.avs.io/200/200/P9@2x.png",
+    "validFrom": "2010-01-01"
   },
   {
     "name": "PT Republic Express Airlines",
@@ -2418,7 +2483,7 @@
     "icao": "RPH",
     "callsign": "PT REPUBLIC EXPRESS",
     "logo": "https://pics.avs.io/200/200/RH@2x.png",
-    "validFrom": "2001-01-01"
+    "validFrom": "2012-01-01"
   },
   {
     "name": "Aeroitalia",
@@ -2458,7 +2523,8 @@
     "iata": "QN",
     "icao": "",
     "callsign": "SKYTRANS",
-    "logo": "https://pics.avs.io/200/200/QN@2x.png"
+    "logo": "https://pics.avs.io/200/200/QN@2x.png",
+    "validFrom": "2015-01-01"
   },
   {
     "name": "Sol Lineas Aereas",
@@ -2488,7 +2554,7 @@
     "icao": "LAP",
     "callsign": "LATAM PARAGUAY",
     "logo": "https://pics.avs.io/200/200/PZ@2x.png",
-    "validFrom": "1962-01-01"
+    "validFrom": "1996-10-07"
   },
   {
     "name": "Oman Air",
@@ -2541,7 +2607,8 @@
     "iata": "ED",
     "icao": "",
     "callsign": "AIREXPLORE",
-    "logo": "https://pics.avs.io/200/200/ED@2x.png"
+    "logo": "https://pics.avs.io/200/200/ED@2x.png",
+    "validFrom": "2019-01-01"
   },
   {
     "name": "K-Mile Air Co. Ltd",
@@ -2557,7 +2624,7 @@
     "icao": "LBY",
     "callsign": "BELLE",
     "logo": "https://pics.avs.io/200/200/LZ@2x.png",
-    "validTo": "2014-01-01",
+    "validTo": "2005-11-01",
     "validFrom": "2005-01-01"
   },
   {
@@ -2667,14 +2734,16 @@
     "iata": "UV",
     "icao": "HDS",
     "callsign": "HELICÓPTEROS DEL SURESTE",
-    "logo": "https://pics.avs.io/200/200/UV@2x.png"
+    "logo": "https://pics.avs.io/200/200/UV@2x.png",
+    "validFrom": "2009-01-01"
   },
   {
     "name": "MAYAir",
     "iata": "7M",
     "icao": "MAY",
     "callsign": "MAYAIR",
-    "logo": "https://pics.avs.io/200/200/7M@2x.png"
+    "logo": "https://pics.avs.io/200/200/7M@2x.png",
+    "validFrom": "2022-05-02"
   },
   {
     "name": "FedEx",
@@ -2682,21 +2751,23 @@
     "icao": "FDX",
     "callsign": "FEDEX",
     "logo": "https://pics.avs.io/200/200/FX@2x.png",
-    "validFrom": "1971-06-18"
+    "validFrom": "1994-01-01"
   },
   {
     "name": "HOP!",
     "iata": "AN",
     "icao": "",
     "callsign": "HOP!",
-    "logo": "https://pics.avs.io/200/200/AN@2x.png"
+    "logo": "https://pics.avs.io/200/200/AN@2x.png",
+    "validFrom": "2014-01-01"
   },
   {
     "name": "Danish Air Transport",
     "iata": "DX",
     "icao": "DAT",
     "callsign": "DANISH AIR TRANSPORT",
-    "logo": "https://pics.avs.io/200/200/DX@2x.png"
+    "logo": "https://pics.avs.io/200/200/DX@2x.png",
+    "validFrom": "2019-01-01"
   },
   {
     "name": "Enter Air",
@@ -2711,7 +2782,8 @@
     "iata": "W7",
     "icao": "WOL",
     "callsign": "WINGS OF LEBANON S.A.L",
-    "logo": "https://pics.avs.io/200/200/W7@2x.png"
+    "logo": "https://pics.avs.io/200/200/W7@2x.png",
+    "validFrom": "2015-01-01"
   },
   {
     "name": "JSC Kazaviaspas",
@@ -2719,7 +2791,7 @@
     "icao": "KZS",
     "callsign": "JSC KAZAVIASPAS",
     "logo": "https://pics.avs.io/200/200/ZS@2x.png",
-    "validFrom": "2003-01-01"
+    "validFrom": "2011-01-01"
   },
   {
     "name": "Transaero Airlines",
@@ -2742,7 +2814,7 @@
     "icao": "UTA",
     "callsign": "UTAIR",
     "logo": "https://pics.avs.io/200/200/UT@2x.png",
-    "validFrom": "1991-01-01"
+    "validFrom": "1992-12-19"
   },
   {
     "name": "Key Lime Air",
@@ -2758,7 +2830,7 @@
     "icao": "SQH",
     "callsign": "SEAPORT",
     "logo": "https://pics.avs.io/200/200/K5@2x.png",
-    "validTo": "2017-01-01",
+    "validTo": "2013-01-01",
     "validFrom": "2008-01-01"
   },
   {
@@ -2791,21 +2863,24 @@
     "iata": "Q3",
     "icao": "",
     "callsign": "ANGUILLA",
-    "logo": "https://pics.avs.io/200/200/Q3@2x.png"
+    "logo": "https://pics.avs.io/200/200/Q3@2x.png",
+    "validFrom": "2010-01-01"
   },
   {
     "name": "JetSMART",
     "iata": "WJ",
     "icao": "JES",
     "callsign": "JETSMART",
-    "logo": "https://pics.avs.io/200/200/WJ@2x.png"
+    "logo": "https://pics.avs.io/200/200/WJ@2x.png",
+    "validFrom": "2017-06-02"
   },
   {
     "name": "Bulgarian Air Charter",
     "iata": "H6",
     "icao": "",
     "callsign": "BULGARIAN AIR CHARTER",
-    "logo": "https://pics.avs.io/200/200/H6@2x.png"
+    "logo": "https://pics.avs.io/200/200/H6@2x.png",
+    "validFrom": "2009-01-01"
   },
   {
     "name": "Kartika Airlines",
@@ -2830,7 +2905,7 @@
     "callsign": "SKYWORK",
     "logo": "https://pics.avs.io/200/200/SX@2x.png",
     "validTo": "2019-01-01",
-    "validFrom": "1983-01-01"
+    "validFrom": "2008-04-06"
   },
   {
     "name": "African Express Airways (K)  Limited",
@@ -2844,7 +2919,8 @@
     "iata": "NG",
     "icao": "ACO",
     "callsign": "AERO CONTRACTORS",
-    "logo": "https://pics.avs.io/200/200/NG@2x.png"
+    "logo": "https://pics.avs.io/200/200/NG@2x.png",
+    "validFrom": "2013-04-02"
   },
   {
     "name": "EcoJet",
@@ -2860,7 +2936,7 @@
     "icao": "CSV",
     "callsign": "COASTAL TRAVELS",
     "logo": "https://pics.avs.io/200/200/CQ@2x.png",
-    "validFrom": "1987-01-01"
+    "validFrom": "2013-01-01"
   },
   {
     "name": "Alexandria Airlines",
@@ -2890,14 +2966,16 @@
     "iata": "UG",
     "icao": "TUX",
     "callsign": "TUNISAIR",
-    "logo": "https://pics.avs.io/200/200/UG@2x.png"
+    "logo": "https://pics.avs.io/200/200/UG@2x.png",
+    "validFrom": "2006-01-01"
   },
   {
     "name": "Afrinat International Airlines",
     "iata": "2F",
     "icao": "",
     "callsign": "AFRINAT INTERNATIONAL",
-    "logo": "https://pics.avs.io/200/200/2F@2x.png"
+    "logo": "https://pics.avs.io/200/200/2F@2x.png",
+    "validFrom": "2015-01-01"
   },
   {
     "name": "Cobalt Air",
@@ -2951,7 +3029,8 @@
     "icao": "TAE",
     "callsign": "TAME LINEA AEREA DEL ECUADOR",
     "logo": "https://pics.avs.io/200/200/EQ@2x.png",
-    "validTo": "2020-05-20"
+    "validTo": "2020-05-20",
+    "validFrom": "1958-01-01"
   },
   {
     "name": "Singapore Airlines",
@@ -2981,7 +3060,7 @@
     "icao": "IGO",
     "callsign": "INDIGO",
     "logo": "https://pics.avs.io/200/200/6E@2x.png",
-    "validFrom": "2005-01-01"
+    "validFrom": "2006-08-04"
   },
   {
     "name": "Finnair",
@@ -3010,7 +3089,7 @@
     "icao": "TJT",
     "callsign": "TWIN JET",
     "logo": "https://pics.avs.io/200/200/T7@2x.png",
-    "validFrom": "2001-05-01"
+    "validFrom": "2011-01-01"
   },
   {
     "name": "Afriqiyah Airways",
@@ -3127,7 +3206,7 @@
     "icao": "CEB",
     "callsign": "CEBU PACIFIC",
     "logo": "https://pics.avs.io/200/200/5J@2x.png",
-    "validFrom": "1988-08-26"
+    "validFrom": "1995-03-02"
   },
   {
     "name": "ATA Airlines",
@@ -3142,7 +3221,7 @@
     "icao": "UEA",
     "callsign": "CHENGDU",
     "logo": "https://pics.avs.io/200/200/EU@2x.png",
-    "validFrom": "2004-01-01"
+    "validFrom": "2005-07-27"
   },
   {
     "name": "40-Mile Air",
@@ -3164,7 +3243,8 @@
     "iata": "OK",
     "icao": "CSA",
     "callsign": "CZECH",
-    "logo": "https://pics.avs.io/200/200/OK@2x.png"
+    "logo": "https://pics.avs.io/200/200/OK@2x.png",
+    "validFrom": "1935-01-01"
   },
   {
     "name": "Carpatair",
@@ -3247,7 +3327,8 @@
     "iata": "GD",
     "icao": "",
     "callsign": "AVIAIR",
-    "logo": "https://pics.avs.io/200/200/GD@2x.png"
+    "logo": "https://pics.avs.io/200/200/GD@2x.png",
+    "validFrom": "2013-01-01"
   },
   {
     "name": "Thomas Cook Airlines",
@@ -3256,21 +3337,23 @@
     "callsign": "THOMAS COOK",
     "logo": "https://pics.avs.io/200/200/MT@2x.png",
     "validTo": "2019-09-24",
-    "validFrom": "1999-01-01"
+    "validFrom": "2003-04-01"
   },
   {
     "name": "GlobeAir",
     "iata": "0K",
     "icao": "",
     "callsign": "GLOBEAIR",
-    "logo": "https://pics.avs.io/200/200/0K@2x.png"
+    "logo": "https://pics.avs.io/200/200/0K@2x.png",
+    "validFrom": "2009-01-01"
   },
   {
     "name": "Zacarias Moreno",
     "iata": "6M",
     "icao": "ZMO",
     "callsign": "ZACARIAS MORENO",
-    "logo": "https://pics.avs.io/200/200/6M@2x.png"
+    "logo": "https://pics.avs.io/200/200/6M@2x.png",
+    "validFrom": "2011-01-01"
   },
   {
     "name": "Indonesia AirAsia",
@@ -3314,7 +3397,8 @@
     "iata": "6V",
     "icao": "",
     "callsign": "AVANZA",
-    "logo": "https://pics.avs.io/200/200/6V@2x.png"
+    "logo": "https://pics.avs.io/200/200/6V@2x.png",
+    "validFrom": "2019-01-01"
   },
   {
     "name": "Star Peru",
@@ -3330,7 +3414,7 @@
     "icao": "GLR",
     "callsign": "CENTRAL MOUNTAIN",
     "logo": "https://pics.avs.io/200/200/9M@2x.png",
-    "validFrom": "1987-01-01"
+    "validFrom": "2009-05-02"
   },
   {
     "name": "Hahn Air Technologies",
@@ -3369,7 +3453,7 @@
     "icao": "",
     "callsign": "FLYARYSTAN",
     "logo": "https://pics.avs.io/200/200/FS@2x.png",
-    "validFrom": "2018-01-01"
+    "validFrom": "2023-02-01"
   },
   {
     "name": "Itek Air",
@@ -3386,7 +3470,7 @@
     "icao": "ASQ",
     "callsign": "EXPRESSJET",
     "logo": "https://pics.avs.io/200/200/EV@2x.png",
-    "validFrom": "1986-01-01"
+    "validFrom": "2012-01-01"
   },
   {
     "name": "Jet Express",
@@ -3402,7 +3486,7 @@
     "icao": "EWG",
     "callsign": "EUROWINGS",
     "logo": "https://pics.avs.io/200/200/EW@2x.png",
-    "validFrom": "1993-01-01"
+    "validFrom": "1993-11-01"
   },
   {
     "name": "Pan American World Airways",
@@ -3424,14 +3508,16 @@
     "iata": "AW",
     "icao": "",
     "callsign": "AFRICA WORLD",
-    "logo": "https://pics.avs.io/200/200/AW@2x.png"
+    "logo": "https://pics.avs.io/200/200/AW@2x.png",
+    "validFrom": "2010-01-01"
   },
   {
     "name": "Maya Island Air",
     "iata": "MY",
     "icao": "MIA",
     "callsign": "MAYA ISLAND",
-    "logo": "https://pics.avs.io/200/200/MY@2x.png"
+    "logo": "https://pics.avs.io/200/200/MY@2x.png",
+    "validFrom": "2017-12-25"
   },
   {
     "name": "Speed train",
@@ -3453,7 +3539,8 @@
     "iata": "TD",
     "icao": "",
     "callsign": "TBILISI",
-    "logo": "https://pics.avs.io/200/200/TD@2x.png"
+    "logo": "https://pics.avs.io/200/200/TD@2x.png",
+    "validFrom": "2003-01-01"
   },
   {
     "name": "Eritrean Airlines",
@@ -3461,7 +3548,7 @@
     "icao": "ERT",
     "callsign": "ERITREAN",
     "logo": "https://pics.avs.io/200/200/B8@2x.png",
-    "validFrom": "1991-01-01"
+    "validFrom": "2007-01-01"
   },
   {
     "name": "Aircalin",
@@ -3477,7 +3564,7 @@
     "icao": "BGH",
     "callsign": "BH",
     "logo": "https://pics.avs.io/200/200/8H@2x.png",
-    "validFrom": "2001-01-01"
+    "validFrom": "2011-01-01"
   },
   {
     "name": "Peach",
@@ -3492,7 +3579,8 @@
     "iata": "2Z",
     "icao": "",
     "callsign": "PASSAREDO TRANSPORTES AEREOS S.A.",
-    "logo": "https://pics.avs.io/200/200/2Z@2x.png"
+    "logo": "https://pics.avs.io/200/200/2Z@2x.png",
+    "validFrom": "2025-06-25"
   },
   {
     "name": "Cayman Airways",
@@ -3577,14 +3665,15 @@
     "icao": "OAL",
     "callsign": "OLYMPIC",
     "logo": "https://pics.avs.io/200/200/OA@2x.png",
-    "validFrom": "2009-01-01"
+    "validFrom": "2009-09-29"
   },
   {
     "name": "Iran Airtour",
     "iata": "B9",
     "icao": "",
     "callsign": "IRAN AIRTOUR",
-    "logo": "https://pics.avs.io/200/200/B9@2x.png"
+    "logo": "https://pics.avs.io/200/200/B9@2x.png",
+    "validFrom": "2005-10-15"
   },
   {
     "name": "Silver Airways",
@@ -3600,7 +3689,7 @@
     "icao": "SNC",
     "callsign": "AIR CARGO CARRIERS, LLC.",
     "logo": "https://pics.avs.io/200/200/2Q@2x.png",
-    "validFrom": "1986-01-01"
+    "validFrom": "2011-01-17"
   },
   {
     "name": "National Airlines",
@@ -3644,7 +3733,7 @@
     "icao": "",
     "callsign": "ALS LTD.",
     "logo": "https://pics.avs.io/200/200/K4@2x.png",
-    "validFrom": "1985-01-01"
+    "validFrom": "1997-01-01"
   },
   {
     "name": "Angara Airlines",
@@ -3652,7 +3741,7 @@
     "icao": "AGU",
     "callsign": "ANGARA",
     "logo": "https://pics.avs.io/200/200/2G@2x.png",
-    "validFrom": "2000-01-01"
+    "validFrom": "2011-12-22"
   },
   {
     "name": "Tassili Airlines",
@@ -3661,7 +3750,7 @@
     "callsign": "TASSILI",
     "logo": "https://pics.avs.io/200/200/SF@2x.png",
     "validTo": "2025-07-05",
-    "validFrom": "1998-01-01"
+    "validFrom": "2011-01-01"
   },
   {
     "name": "Myanmar Airways International",
@@ -3669,7 +3758,7 @@
     "icao": "MMA",
     "callsign": "MYANMAR AIRWAYS",
     "logo": "https://pics.avs.io/200/200/8M@2x.png",
-    "validFrom": "1993-01-01"
+    "validFrom": "2006-01-01"
   },
   {
     "name": "World Ticket Ltd",
@@ -3683,7 +3772,8 @@
     "iata": "E7",
     "icao": "ESE",
     "callsign": "EQUAFLIGHT SERVICE",
-    "logo": "https://pics.avs.io/200/200/E7@2x.png"
+    "logo": "https://pics.avs.io/200/200/E7@2x.png",
+    "validFrom": "2008-12-02"
   },
   {
     "name": "Centrum Air",
@@ -3708,7 +3798,7 @@
     "icao": "UIA",
     "callsign": "UNI",
     "logo": "https://pics.avs.io/200/200/B7@2x.png",
-    "validFrom": "1988-08-06"
+    "validFrom": "2007-11-08"
   },
   {
     "name": "BRA",
@@ -3717,7 +3807,7 @@
     "callsign": "BRA",
     "logo": "https://pics.avs.io/200/200/TF@2x.png",
     "validTo": "2021-01-01",
-    "validFrom": "1981-01-01"
+    "validFrom": "2016-03-01"
   },
   {
     "name": "Air Vanuatu",
@@ -3753,14 +3843,16 @@
     "iata": "RD",
     "icao": "FAF",
     "callsign": "FRENCH ARMED FORCES",
-    "logo": "https://pics.avs.io/200/200/RD@2x.png"
+    "logo": "https://pics.avs.io/200/200/RD@2x.png",
+    "validFrom": "2013-01-12"
   },
   {
     "name": "Bulgaria Air",
     "iata": "FB",
     "icao": "",
     "callsign": "BULGARIA",
-    "logo": "https://pics.avs.io/200/200/FB@2x.png"
+    "logo": "https://pics.avs.io/200/200/FB@2x.png",
+    "validFrom": "2001-04-03"
   },
   {
     "name": "JetSMART",
@@ -3789,7 +3881,8 @@
     "iata": "IH",
     "icao": "SSK",
     "callsign": "SOUTHERN SKY",
-    "logo": "https://pics.avs.io/200/200/IH@2x.png"
+    "logo": "https://pics.avs.io/200/200/IH@2x.png",
+    "validFrom": "2014-01-01"
   },
   {
     "name": "Norse Atlantic Airways",
@@ -3823,7 +3916,7 @@
     "icao": "ASD",
     "callsign": "AIR SINAI",
     "logo": "https://pics.avs.io/200/200/4D@2x.png",
-    "validFrom": "1982-01-01"
+    "validFrom": "2004-01-01"
   },
   {
     "name": "SunExpress Deutschland",
@@ -3847,28 +3940,32 @@
     "iata": "XH",
     "icao": "SGH",
     "callsign": "SPECIAL GROUND HANDLING SERVICE -XH",
-    "logo": "https://pics.avs.io/200/200/XH@2x.png"
+    "logo": "https://pics.avs.io/200/200/XH@2x.png",
+    "validFrom": "2015-01-01"
   },
   {
     "name": "Lift",
     "iata": "GE",
     "icao": "LIF",
     "callsign": "LIFT",
-    "logo": "https://pics.avs.io/200/200/GE@2x.png"
+    "logo": "https://pics.avs.io/200/200/GE@2x.png",
+    "validFrom": "2016-11-23"
   },
   {
     "name": "Aero Transporte S.A.",
     "iata": "4A",
     "icao": "ATS",
     "callsign": "AERO TRANSPORTE S.A.",
-    "logo": "https://pics.avs.io/200/200/4A@2x.png"
+    "logo": "https://pics.avs.io/200/200/4A@2x.png",
+    "validFrom": "2019-01-18"
   },
   {
     "name": "Aero Nomad Airlines",
     "iata": "KA",
     "icao": "",
     "callsign": "AERO NOMAD",
-    "logo": "https://pics.avs.io/200/200/KA@2x.png"
+    "logo": "https://pics.avs.io/200/200/KA@2x.png",
+    "validFrom": "2020-10-22"
   },
   {
     "name": "CitizenPlane",
@@ -3882,7 +3979,8 @@
     "iata": "Z3",
     "icao": "",
     "callsign": "PM AIR",
-    "logo": "https://pics.avs.io/200/200/Z3@2x.png"
+    "logo": "https://pics.avs.io/200/200/Z3@2x.png",
+    "validFrom": "2015-01-01"
   },
   {
     "name": "Air Atlanta",
@@ -3899,14 +3997,15 @@
     "icao": "BMJ",
     "callsign": "BEMIDJI",
     "logo": "https://pics.avs.io/200/200/CH@2x.png",
-    "validFrom": "1946-01-01"
+    "validFrom": "1987-01-01"
   },
   {
     "name": "PT Aerosystems Indonesia",
     "iata": "1T",
     "icao": "",
     "callsign": "PT AEROSYSTEMS INDONESIA",
-    "logo": "https://pics.avs.io/200/200/1T@2x.png"
+    "logo": "https://pics.avs.io/200/200/1T@2x.png",
+    "validFrom": "2013-01-01"
   },
   {
     "name": "World2Fly",
@@ -3929,7 +4028,8 @@
     "iata": "5D",
     "icao": "",
     "callsign": "AEROLITORAL S.A. DE C.V.",
-    "logo": "https://pics.avs.io/200/200/5D@2x.png"
+    "logo": "https://pics.avs.io/200/200/5D@2x.png",
+    "validFrom": "2005-01-01"
   },
   {
     "name": "Northwestern Air",
@@ -3945,14 +4045,16 @@
     "callsign": "LAUDAMOTION",
     "logo": "https://pics.avs.io/200/200/OE@2x.png",
     "validTo": "2020-10-02",
-    "validFrom": "2004-01-01"
+    "validFrom": "2008-12-02"
   },
   {
     "name": "Vista Georgia",
     "iata": "GT",
     "icao": "VGE",
     "callsign": "VISTA GEORGIA",
-    "logo": "https://pics.avs.io/200/200/GT@2x.png"
+    "logo": "https://pics.avs.io/200/200/GT@2x.png",
+    "validTo": "2016-06-25",
+    "validFrom": "2016-01-01"
   },
   {
     "name": "LATAM Chile",
@@ -3960,7 +4062,7 @@
     "icao": "LAN",
     "callsign": "LATAM CHILE",
     "logo": "https://pics.avs.io/200/200/LA@2x.png",
-    "validFrom": "1929-01-01"
+    "validFrom": "2016-05-06"
   },
   {
     "name": "Orient Thai Airlines",
@@ -3977,7 +4079,7 @@
     "callsign": "TRIP LINHAS AÉREAS",
     "logo": "https://pics.avs.io/200/200/T4@2x.png",
     "validTo": "2015-01-01",
-    "validFrom": "1998-01-01"
+    "validFrom": "2011-01-01"
   },
   {
     "name": "Manx2",
@@ -3991,7 +4093,7 @@
   {
     "name": "Aerolíneas Mas",
     "iata": "N3",
-    "icao": "MAS",
+    "icao": "",
     "callsign": "AEROLÍNEAS MAS",
     "logo": "https://pics.avs.io/200/200/N3@2x.png",
     "validTo": "2016-01-01",
@@ -4056,7 +4158,8 @@
     "iata": "ZV",
     "icao": "ZAI",
     "callsign": "ZAGROS",
-    "logo": "https://pics.avs.io/200/200/ZV@2x.png"
+    "logo": "https://pics.avs.io/200/200/ZV@2x.png",
+    "validFrom": "2008-06-02"
   },
   {
     "name": "Flybe",
@@ -4065,7 +4168,7 @@
     "callsign": "FLYBE",
     "logo": "https://pics.avs.io/200/200/BE@2x.png",
     "validTo": "2020-03-06",
-    "validFrom": "1979-01-01"
+    "validFrom": "1997-01-01"
   },
   {
     "name": "Ryan Air Service",
@@ -4086,14 +4189,16 @@
     "iata": "2E",
     "icao": "",
     "callsign": "SMOKEY BAY AIR,",
-    "logo": "https://pics.avs.io/200/200/2E@2x.png"
+    "logo": "https://pics.avs.io/200/200/2E@2x.png",
+    "validFrom": "2001-01-01"
   },
   {
     "name": "Globus LLС",
     "iata": "XT",
     "icao": "",
     "callsign": "GLOBUS LLС",
-    "logo": "https://pics.avs.io/200/200/XT@2x.png"
+    "logo": "https://pics.avs.io/200/200/XT@2x.png",
+    "validFrom": "2009-01-04"
   },
   {
     "name": "JSC Aircompany ATMA",
@@ -4101,7 +4206,7 @@
     "icao": "AMA",
     "callsign": "JSC AIRCOMPANY ATMA",
     "logo": "https://pics.avs.io/200/200/IM@2x.png",
-    "validFrom": "1996-01-01"
+    "validFrom": "2013-01-01"
   },
   {
     "name": "Jetstar Pacific Airlines",
@@ -4125,7 +4230,7 @@
     "icao": "MKU",
     "callsign": "ISLAND",
     "logo": "https://pics.avs.io/200/200/WP@2x.png",
-    "validFrom": "1980-01-01"
+    "validFrom": "2022-01-01"
   },
   {
     "name": "Aegean Airlines",
@@ -4140,7 +4245,7 @@
     "icao": "DOB",
     "callsign": "DOBROLET",
     "logo": "https://pics.avs.io/200/200/QD@2x.png",
-    "validTo": "2014-08-04",
+    "validTo": "2014-01-01",
     "validFrom": "2013-10-04"
   },
   {
@@ -4156,7 +4261,8 @@
     "iata": "L9",
     "icao": "LUM",
     "callsign": "LUMIWINGS",
-    "logo": "https://pics.avs.io/200/200/L9@2x.png"
+    "logo": "https://pics.avs.io/200/200/L9@2x.png",
+    "validFrom": "2025-09-02"
   },
   {
     "name": "Icelandair",
@@ -4193,7 +4299,8 @@
     "iata": "VE",
     "icao": "CSE",
     "callsign": "C.A.I. SECOND",
-    "logo": "https://pics.avs.io/200/200/VE@2x.png"
+    "logo": "https://pics.avs.io/200/200/VE@2x.png",
+    "validFrom": "2016-01-01"
   },
   {
     "name": "VietJet Air",
@@ -4216,7 +4323,8 @@
     "iata": "UD",
     "icao": "UBD",
     "callsign": "UR AIRLINE",
-    "logo": "https://pics.avs.io/200/200/UD@2x.png"
+    "logo": "https://pics.avs.io/200/200/UD@2x.png",
+    "validFrom": "2017-01-01"
   },
   {
     "name": "Atlas Air",
@@ -4246,7 +4354,8 @@
     "iata": "7P",
     "icao": "APA",
     "callsign": "AIR PANAMA",
-    "logo": "https://pics.avs.io/200/200/7P@2x.png"
+    "logo": "https://pics.avs.io/200/200/7P@2x.png",
+    "validFrom": "2013-02-01"
   },
   {
     "name": "Israir Airlines",
@@ -4276,7 +4385,7 @@
     "icao": "SOA",
     "callsign": "SOUTHERN AIR CHARTER",
     "logo": "https://pics.avs.io/200/200/PL@2x.png",
-    "validFrom": "1998-01-01"
+    "validFrom": "2012-01-01"
   },
   {
     "name": "China West Air",
@@ -4291,7 +4400,8 @@
     "iata": "4M",
     "icao": "MGA",
     "callsign": "MAVI GOK",
-    "logo": "https://pics.avs.io/200/200/4M@2x.png"
+    "logo": "https://pics.avs.io/200/200/4M@2x.png",
+    "validFrom": "2006-01-01"
   },
   {
     "name": "Fly Lili",
@@ -4314,7 +4424,8 @@
     "iata": "HJ",
     "icao": "",
     "callsign": "HUMO",
-    "logo": "https://pics.avs.io/200/200/HJ@2x.png"
+    "logo": "https://pics.avs.io/200/200/HJ@2x.png",
+    "validFrom": "2011-01-01"
   },
   {
     "name": "Aero-Tropics Air Services",
@@ -4322,7 +4433,7 @@
     "icao": "ATI",
     "callsign": "AERO-TROPICS AIR SERVICES",
     "logo": "https://pics.avs.io/200/200/HC@2x.png",
-    "validTo": "2008-10-02",
+    "validTo": "2002-01-01",
     "validFrom": "1995-01-01"
   },
   {
@@ -4354,14 +4465,16 @@
     "iata": "HI",
     "icao": "",
     "callsign": "PAPILLON",
-    "logo": "https://pics.avs.io/200/200/HI@2x.png"
+    "logo": "https://pics.avs.io/200/200/HI@2x.png",
+    "validFrom": "1987-01-01"
   },
   {
     "name": "Exec Air, Inc. of Naples",
     "iata": "X7",
     "icao": "",
     "callsign": "EXEC AIR, INC. OF NAPLES",
-    "logo": "https://pics.avs.io/200/200/X7@2x.png"
+    "logo": "https://pics.avs.io/200/200/X7@2x.png",
+    "validFrom": "1992-01-01"
   },
   {
     "name": "Aurora",
@@ -4400,7 +4513,8 @@
     "iata": "EP",
     "icao": "",
     "callsign": "IRAN ASEMAN",
-    "logo": "https://pics.avs.io/200/200/EP@2x.png"
+    "logo": "https://pics.avs.io/200/200/EP@2x.png",
+    "validFrom": "1971-05-03"
   },
   {
     "name": "Abacus International Pte. Ltd.",
@@ -4423,7 +4537,7 @@
     "icao": "LLL",
     "callsign": "LAO SKYWAY",
     "logo": "https://pics.avs.io/200/200/LK@2x.png",
-    "validFrom": "2002-01-01"
+    "validFrom": "2012-01-01"
   },
   {
     "name": "Royal Air Maroc",
@@ -4484,7 +4598,8 @@
     "iata": "FO",
     "icao": "",
     "callsign": "FLYBONDI",
-    "logo": "https://pics.avs.io/200/200/FO@2x.png"
+    "logo": "https://pics.avs.io/200/200/FO@2x.png",
+    "validFrom": "1998-01-01"
   },
   {
     "name": "Toki Air",
@@ -4507,7 +4622,8 @@
     "iata": "EE",
     "icao": "RJO",
     "callsign": "REGIONAL JET OÜ",
-    "logo": "https://pics.avs.io/200/200/EE@2x.png"
+    "logo": "https://pics.avs.io/200/200/EE@2x.png",
+    "validFrom": "2009-01-01"
   },
   {
     "name": "Douniah Airlines",
@@ -4536,7 +4652,8 @@
     "iata": "2H",
     "icao": "",
     "callsign": "EUROSTAR",
-    "logo": "https://pics.avs.io/200/200/2H@2x.png"
+    "logo": "https://pics.avs.io/200/200/2H@2x.png",
+    "validFrom": "2011-11-01"
   },
   {
     "name": "Winair",
@@ -4567,7 +4684,8 @@
     "iata": "AD",
     "icao": "",
     "callsign": "AZUL BRAZILIAN",
-    "logo": "https://pics.avs.io/200/200/AD@2x.png"
+    "logo": "https://pics.avs.io/200/200/AD@2x.png",
+    "validFrom": "2005-11-25"
   },
   {
     "name": "Bangkok Airways",
@@ -4619,7 +4737,8 @@
     "iata": "BM",
     "icao": "BRE",
     "callsign": "BMI REGIONAL",
-    "logo": "https://pics.avs.io/200/200/BM@2x.png"
+    "logo": "https://pics.avs.io/200/200/BM@2x.png",
+    "validFrom": "2019-02-17"
   },
   {
     "name": "Japan Transocean Air",
@@ -4641,7 +4760,8 @@
     "iata": "XM",
     "icao": "CFI",
     "callsign": "C.A.I. FIRST",
-    "logo": "https://pics.avs.io/200/200/XM@2x.png"
+    "logo": "https://pics.avs.io/200/200/XM@2x.png",
+    "validFrom": "2015-02-07"
   },
   {
     "name": "Worldspan",
@@ -4721,14 +4841,16 @@
     "iata": "BN",
     "icao": "LUX",
     "callsign": "LUXWING",
-    "logo": "https://pics.avs.io/200/200/BN@2x.png"
+    "logo": "https://pics.avs.io/200/200/BN@2x.png",
+    "validFrom": "2004-03-02"
   },
   {
     "name": "Pegas Fly",
     "iata": "EO",
     "icao": "",
     "callsign": "PEGAS FLY",
-    "logo": "https://pics.avs.io/200/200/EO@2x.png"
+    "logo": "https://pics.avs.io/200/200/EO@2x.png",
+    "validFrom": "2012-10-02"
   },
   {
     "name": "Lodyssey",
@@ -4781,14 +4903,15 @@
     "icao": "CGN",
     "callsign": "CHANG AN",
     "logo": "https://pics.avs.io/200/200/9H@2x.png",
-    "validFrom": "1992-01-01"
+    "validFrom": "2013-09-20"
   },
   {
     "name": "Georgian Wings",
     "iata": "D4",
     "icao": "",
     "callsign": "GEORGIAN WINGS",
-    "logo": "https://pics.avs.io/200/200/D4@2x.png"
+    "logo": "https://pics.avs.io/200/200/D4@2x.png",
+    "validFrom": "2019-01-01"
   },
   {
     "name": "Canaryfly",
@@ -4858,7 +4981,7 @@
     "icao": "GUN",
     "callsign": "GRANT AVIATION,",
     "logo": "https://pics.avs.io/200/200/GV@2x.png",
-    "validFrom": "1971-01-01"
+    "validFrom": "2005-11-01"
   },
   {
     "name": "JetBlue Airways",
@@ -4888,7 +5011,7 @@
     "icao": "IGA",
     "callsign": "SKY-TAXI",
     "logo": "https://pics.avs.io/200/200/TE@2x.png",
-    "validFrom": "2000-01-01"
+    "validFrom": "2019-01-01"
   },
   {
     "name": "Endeavor Air",
@@ -4998,7 +5121,8 @@
     "iata": "4O",
     "icao": "AMO",
     "callsign": "AIR MONTENEGRO",
-    "logo": "https://pics.avs.io/200/200/4O@2x.png"
+    "logo": "https://pics.avs.io/200/200/4O@2x.png",
+    "validFrom": "2020-12-02"
   },
   {
     "name": "Brit Air",
@@ -5031,7 +5155,8 @@
     "iata": "LV",
     "icao": "LEV",
     "callsign": "LEVEL",
-    "logo": "https://pics.avs.io/200/200/LV@2x.png"
+    "logo": "https://pics.avs.io/200/200/LV@2x.png",
+    "validFrom": "2020-07-09"
   },
   {
     "name": "LEAV",
@@ -5055,7 +5180,7 @@
     "icao": "NFA",
     "callsign": "NORTH FLYING",
     "logo": "https://pics.avs.io/200/200/M3@2x.png",
-    "validFrom": "1963-01-01"
+    "validFrom": "2018-01-01"
   },
   {
     "name": "Sriwijaya Air",
@@ -5071,7 +5196,7 @@
     "icao": "CFS",
     "callsign": "EMPIRE",
     "logo": "https://pics.avs.io/200/200/EM@2x.png",
-    "validFrom": "1977-01-01"
+    "validFrom": "2012-07-02"
   },
   {
     "name": "CEIBA Intercontinental",
@@ -5127,7 +5252,7 @@
     "icao": "DAE",
     "callsign": "DHL AERO EXPRESO S.A.",
     "logo": "https://pics.avs.io/200/200/D5@2x.png",
-    "validFrom": "1996-01-01"
+    "validFrom": "2007-01-01"
   },
   {
     "name": "Travel Technology Interactive SA",
@@ -5163,7 +5288,8 @@
     "iata": "X8",
     "icao": "AS.",
     "callsign": "AIRMAX S.A.",
-    "logo": "https://pics.avs.io/200/200/X8@2x.png"
+    "logo": "https://pics.avs.io/200/200/X8@2x.png",
+    "validFrom": "2012-01-01"
   },
   {
     "name": "Motor Sich Airlines",
@@ -5171,7 +5297,7 @@
     "icao": "MSI",
     "callsign": "MOTOR SICH",
     "logo": "https://pics.avs.io/200/200/M9@2x.png",
-    "validFrom": "1984-01-01"
+    "validFrom": "1997-01-01"
   },
   {
     "name": "Solaseed Air",
@@ -5203,7 +5329,7 @@
     "icao": "ITY",
     "callsign": "ITA",
     "logo": "https://pics.avs.io/200/200/AZ@2x.png",
-    "validFrom": "2020-11-11"
+    "validFrom": "2021-10-15"
   },
   {
     "name": "Firefly",
@@ -5241,14 +5367,16 @@
     "iata": "UR",
     "icao": "",
     "callsign": "UGANDA",
-    "logo": "https://pics.avs.io/200/200/UR@2x.png"
+    "logo": "https://pics.avs.io/200/200/UR@2x.png",
+    "validFrom": "2019-01-01"
   },
   {
     "name": "SkyBahamas Airlines",
     "iata": "Q7",
     "icao": "SBM",
     "callsign": "SKYBAHAMAS",
-    "logo": "https://pics.avs.io/200/200/Q7@2x.png"
+    "logo": "https://pics.avs.io/200/200/Q7@2x.png",
+    "validFrom": "2004-01-20"
   },
   {
     "name": "AIS Airlines",
@@ -5285,7 +5413,8 @@
     "iata": "MC",
     "icao": "",
     "callsign": "AIR MOBILITY COMMAND",
-    "logo": "https://pics.avs.io/200/200/MC@2x.png"
+    "logo": "https://pics.avs.io/200/200/MC@2x.png",
+    "validFrom": "1988-01-01"
   },
   {
     "name": "PT.Trigana Air Service",
@@ -5300,7 +5429,8 @@
     "iata": "A8",
     "icao": "",
     "callsign": "AEROLINK UGANDA",
-    "logo": "https://pics.avs.io/200/200/A8@2x.png"
+    "logo": "https://pics.avs.io/200/200/A8@2x.png",
+    "validFrom": "2013-01-01"
   },
   {
     "name": "Vieques Air Link",
@@ -5308,14 +5438,15 @@
     "icao": "VES",
     "callsign": "VIEQUES AIR LINK",
     "logo": "https://pics.avs.io/200/200/V4@2x.png",
-    "validFrom": "1965-01-01"
+    "validFrom": "2025-06-12"
   },
   {
     "name": "Zagros Air Co.",
     "iata": "Z4",
     "icao": "ZAC",
     "callsign": "ZAGROS AIR CO.",
-    "logo": "https://pics.avs.io/200/200/Z4@2x.png"
+    "logo": "https://pics.avs.io/200/200/Z4@2x.png",
+    "validFrom": "2012-01-01"
   },
   {
     "name": "Azerbaijan Airlines",
@@ -5384,14 +5515,16 @@
     "iata": "PB",
     "icao": "",
     "callsign": "PROVINCIAL",
-    "logo": "https://pics.avs.io/200/200/PB@2x.png"
+    "logo": "https://pics.avs.io/200/200/PB@2x.png",
+    "validFrom": "1965-02-11"
   },
   {
     "name": "TezJet",
     "iata": "K9",
     "icao": "TEZ",
     "callsign": "TEZJET",
-    "logo": "https://pics.avs.io/200/200/K9@2x.png"
+    "logo": "https://pics.avs.io/200/200/K9@2x.png",
+    "validFrom": "2014-01-01"
   },
   {
     "name": "Airkenya Express",
@@ -5399,14 +5532,15 @@
     "icao": "XAK",
     "callsign": "AIRKENYA",
     "logo": "https://pics.avs.io/200/200/P2@2x.png",
-    "validFrom": "1987-01-01"
+    "validFrom": "2014-01-18"
   },
   {
     "name": "Regional Express",
     "iata": "ZL",
     "icao": "",
     "callsign": "REGIONAL",
-    "logo": "https://pics.avs.io/200/200/ZL@2x.png"
+    "logo": "https://pics.avs.io/200/200/ZL@2x.png",
+    "validFrom": "2002-01-01"
   },
   {
     "name": "AirAsia Japan",
@@ -5448,7 +5582,8 @@
     "iata": "Q9",
     "icao": "",
     "callsign": "AIR LIAISON",
-    "logo": "https://pics.avs.io/200/200/Q9@2x.png"
+    "logo": "https://pics.avs.io/200/200/Q9@2x.png",
+    "validFrom": "2010-02-02"
   },
   {
     "name": "Air Tindi",
@@ -5478,7 +5613,8 @@
     "iata": "D2",
     "icao": "SSF",
     "callsign": "SEVERSTAL",
-    "logo": "https://pics.avs.io/200/200/D2@2x.png"
+    "logo": "https://pics.avs.io/200/200/D2@2x.png",
+    "validFrom": "1998-01-01"
   },
   {
     "name": "Portugália",
@@ -5532,7 +5668,7 @@
     "icao": "TCF",
     "callsign": "SHUTTLE AMERICA",
     "logo": "https://pics.avs.io/200/200/S5@2x.png",
-    "validTo": "2017-02-01",
+    "validTo": "2007-03-14",
     "validFrom": "1998-01-01"
   },
   {
@@ -5541,7 +5677,7 @@
     "icao": "CYZ",
     "callsign": "CHINA POSTAL AIRLINES LTD.",
     "logo": "https://pics.avs.io/200/200/CF@2x.png",
-    "validFrom": "1996-01-01"
+    "validFrom": "2011-11-30"
   },
   {
     "name": "Sharp Airlines",
@@ -5549,7 +5685,7 @@
     "icao": "",
     "callsign": "SHARP",
     "logo": "https://pics.avs.io/200/200/SH@2x.png",
-    "validFrom": "1990-01-01"
+    "validFrom": "2012-10-02"
   },
   {
     "name": "Spirit Airlines",
@@ -5564,7 +5700,8 @@
     "iata": "ZU",
     "icao": "SAV",
     "callsign": "SUN-AIR",
-    "logo": "https://pics.avs.io/200/200/ZU@2x.png"
+    "logo": "https://pics.avs.io/200/200/ZU@2x.png",
+    "validFrom": "2014-01-01"
   },
   {
     "name": "Porter Airlines",
@@ -5579,7 +5716,8 @@
     "iata": "PS",
     "icao": "",
     "callsign": "UIA",
-    "logo": "https://pics.avs.io/200/200/PS@2x.png"
+    "logo": "https://pics.avs.io/200/200/PS@2x.png",
+    "validFrom": "1988-04-09"
   },
   {
     "name": "Qantas",
@@ -5593,7 +5731,8 @@
     "iata": "6Z",
     "icao": "",
     "callsign": "EURO-ASIA",
-    "logo": "https://pics.avs.io/200/200/6Z@2x.png"
+    "logo": "https://pics.avs.io/200/200/6Z@2x.png",
+    "validFrom": "2010-01-01"
   },
   {
     "name": "Solomon Airlines",
@@ -5615,7 +5754,7 @@
     "icao": "VIV",
     "callsign": "VIVAAEROBUS",
     "logo": "https://pics.avs.io/200/200/VB@2x.png",
-    "validFrom": "2006-01-01"
+    "validFrom": "2024-10-30"
   },
   {
     "name": "DAN AIR",
@@ -5639,7 +5778,7 @@
     "icao": "HVN",
     "callsign": "VIETNAM",
     "logo": "https://pics.avs.io/200/200/VN@2x.png",
-    "validFrom": "1956-01-01"
+    "validFrom": "1975-05-01"
   },
   {
     "name": "Canadian North",
@@ -5647,7 +5786,7 @@
     "icao": "MPE",
     "callsign": "CANADIAN NORTH",
     "logo": "https://pics.avs.io/200/200/5T@2x.png",
-    "validFrom": "1989-01-01"
+    "validFrom": "2010-04-01"
   },
   {
     "name": "Blue1",
@@ -5655,7 +5794,7 @@
     "icao": "BLF",
     "callsign": "BLUE1",
     "logo": "https://pics.avs.io/200/200/KF@2x.png",
-    "validTo": "2017-01-01",
+    "validTo": "2016-05-27",
     "validFrom": "1987-01-01"
   },
   {
@@ -5671,7 +5810,7 @@
     "icao": "RPA",
     "callsign": "REPUBLIC",
     "logo": "https://pics.avs.io/200/200/YX@2x.png",
-    "validFrom": "1998-01-01"
+    "validFrom": "2010-11-02"
   },
   {
     "name": "Air Lituanica",
@@ -5694,7 +5833,8 @@
     "iata": "F4",
     "icao": "WAF",
     "callsign": "AIR FLAMENCO",
-    "logo": "https://pics.avs.io/200/200/F4@2x.png"
+    "logo": "https://pics.avs.io/200/200/F4@2x.png",
+    "validFrom": "2012-01-01"
   },
   {
     "name": "Air Arabia",
@@ -5708,7 +5848,8 @@
     "iata": "NA",
     "icao": "",
     "callsign": "NESMA",
-    "logo": "https://pics.avs.io/200/200/NA@2x.png"
+    "logo": "https://pics.avs.io/200/200/NA@2x.png",
+    "validFrom": "2015-01-01"
   },
   {
     "name": "OAG",
@@ -5730,7 +5871,7 @@
     "icao": "ROI",
     "callsign": "AVIOR",
     "logo": "https://pics.avs.io/200/200/9V@2x.png",
-    "validFrom": "1994-01-01"
+    "validFrom": "2007-01-01"
   },
   {
     "name": "Fly540",
@@ -5752,7 +5893,8 @@
     "iata": "L7",
     "icao": "LAC",
     "callsign": "LINEA AEREA CARGUERA DE COLOMBIA S.A.",
-    "logo": "https://pics.avs.io/200/200/L7@2x.png"
+    "logo": "https://pics.avs.io/200/200/L7@2x.png",
+    "validFrom": "2011-01-01"
   },
   {
     "name": "Air Choice One",
@@ -5777,7 +5919,7 @@
     "icao": "MON",
     "callsign": "MONACAIR",
     "logo": "https://pics.avs.io/200/200/QM@2x.png",
-    "validFrom": "1988-01-01"
+    "validFrom": "2018-01-01"
   },
   {
     "name": "Air Macau",
@@ -5817,7 +5959,7 @@
     "callsign": "AIRASIA ZEST",
     "logo": "https://pics.avs.io/200/200/Z2@2x.png",
     "validTo": "2017-01-01",
-    "validFrom": "1995-01-01"
+    "validFrom": "2007-01-01"
   },
   {
     "name": "Adria Airways",
@@ -5867,14 +6009,15 @@
     "icao": "ENY",
     "callsign": "ENVOY",
     "logo": "https://pics.avs.io/200/200/MQ@2x.png",
-    "validFrom": "1984-01-01"
+    "validFrom": "1998-05-16"
   },
   {
     "name": "Euroairlines",
     "iata": "Q4",
     "icao": "",
     "callsign": "EUROAIRLINES",
-    "logo": "https://pics.avs.io/200/200/Q4@2x.png"
+    "logo": "https://pics.avs.io/200/200/Q4@2x.png",
+    "validFrom": "2008-04-02"
   },
   {
     "name": "easyJet Switzerland",
@@ -5888,7 +6031,8 @@
     "iata": "YQ",
     "icao": "",
     "callsign": "TAR AEROLINEAS",
-    "logo": "https://pics.avs.io/200/200/YQ@2x.png"
+    "logo": "https://pics.avs.io/200/200/YQ@2x.png",
+    "validFrom": "2014-12-02"
   },
   {
     "name": "Norwegian Air International",
@@ -5905,7 +6049,7 @@
     "icao": "BSK",
     "callsign": "MIAMI AIR",
     "logo": "https://pics.avs.io/200/200/LL@2x.png",
-    "validFrom": "1991-01-01"
+    "validFrom": "2010-01-01"
   },
   {
     "name": "Fuji Dream Airlines",
@@ -5928,7 +6072,7 @@
     "icao": "SDM",
     "callsign": "ROSSIYA",
     "logo": "https://pics.avs.io/200/200/FV@2x.png",
-    "validFrom": "1934-05-07"
+    "validFrom": "2006-10-30"
   },
   {
     "name": "Binter Canarias",
@@ -5957,7 +6101,8 @@
     "iata": "NJ",
     "icao": "GAT",
     "callsign": "GHADAMES AIR TRANSPORT",
-    "logo": "https://pics.avs.io/200/200/NJ@2x.png"
+    "logo": "https://pics.avs.io/200/200/NJ@2x.png",
+    "validFrom": "2015-06-01"
   },
   {
     "name": "Halcyonair",
@@ -6006,7 +6151,8 @@
     "iata": "KI",
     "icao": "",
     "callsign": "SKS",
-    "logo": "https://pics.avs.io/200/200/KI@2x.png"
+    "logo": "https://pics.avs.io/200/200/KI@2x.png",
+    "validFrom": "2008-03-19"
   },
   {
     "name": "French Bee",
@@ -6052,7 +6198,8 @@
     "iata": "P7",
     "icao": "",
     "callsign": "SMALL PLANET",
-    "logo": "https://pics.avs.io/200/200/P7@2x.png"
+    "logo": "https://pics.avs.io/200/200/P7@2x.png",
+    "validFrom": "2015-01-01"
   },
   {
     "name": "Cargolux",
@@ -6175,7 +6322,8 @@
     "iata": "8G",
     "icao": "",
     "callsign": "MID AFRICA AVIATION",
-    "logo": "https://pics.avs.io/200/200/8G@2x.png"
+    "logo": "https://pics.avs.io/200/200/8G@2x.png",
+    "validFrom": "2009-01-01"
   },
   {
     "name": "Nok Air",
@@ -6198,7 +6346,8 @@
     "iata": "TA",
     "icao": "",
     "callsign": "TACA",
-    "logo": "https://pics.avs.io/200/200/TA@2x.png"
+    "logo": "https://pics.avs.io/200/200/TA@2x.png",
+    "validFrom": "2013-01-01"
   },
   {
     "name": "Air India Express",
@@ -6212,7 +6361,8 @@
     "iata": "7U",
     "icao": "AAT",
     "callsign": "ALPHA AIR TRANSPORT",
-    "logo": "https://pics.avs.io/200/200/7U@2x.png"
+    "logo": "https://pics.avs.io/200/200/7U@2x.png",
+    "validFrom": "2012-01-01"
   },
   {
     "name": "Chair Airlines",
@@ -6267,7 +6417,7 @@
     "callsign": "TRANS STATES",
     "logo": "https://pics.avs.io/200/200/AX@2x.png",
     "validTo": "2020-04-02",
-    "validFrom": "1985-01-01"
+    "validFrom": "2001-08-30"
   },
   {
     "name": "Belair Airlines",
@@ -6282,7 +6432,8 @@
     "iata": "TV",
     "icao": "",
     "callsign": "TIBET",
-    "logo": "https://pics.avs.io/200/200/TV@2x.png"
+    "logo": "https://pics.avs.io/200/200/TV@2x.png",
+    "validFrom": "2007-01-01"
   },
   {
     "name": "FlyALS",
@@ -6296,14 +6447,16 @@
     "iata": "4X",
     "icao": "MLH",
     "callsign": "AVION EXPRESS MALTA",
-    "logo": "https://pics.avs.io/200/200/4X@2x.png"
+    "logo": "https://pics.avs.io/200/200/4X@2x.png",
+    "validFrom": "1996-01-01"
   },
   {
     "name": "Skippers Aviation",
     "iata": "HK",
     "icao": "",
     "callsign": "SKIPPERS AVIATION",
-    "logo": "https://pics.avs.io/200/200/HK@2x.png"
+    "logo": "https://pics.avs.io/200/200/HK@2x.png",
+    "validFrom": "2014-12-02"
   },
   {
     "name": "Tianjin Airlines",
@@ -6327,7 +6480,7 @@
     "icao": "KTK",
     "callsign": "AZUR",
     "logo": "https://pics.avs.io/200/200/ZF@2x.png",
-    "validFrom": "1995-01-01"
+    "validFrom": "2011-01-01"
   },
   {
     "name": "China Southern Airlines",
@@ -6349,7 +6502,8 @@
     "iata": "AB",
     "icao": "",
     "callsign": "BONZA",
-    "logo": "https://pics.avs.io/200/200/AB@2x.png"
+    "logo": "https://pics.avs.io/200/200/AB@2x.png",
+    "validFrom": "2017-10-28"
   },
   {
     "name": "Wizz Air Ukraine",
@@ -6381,7 +6535,8 @@
     "iata": "W2",
     "icao": "",
     "callsign": "FLEXFLIGHT",
-    "logo": "https://pics.avs.io/200/200/W2@2x.png"
+    "logo": "https://pics.avs.io/200/200/W2@2x.png",
+    "validFrom": "2016-04-02"
   },
   {
     "name": "Ethiopian Airlines",
@@ -6402,7 +6557,8 @@
     "iata": "X4",
     "icao": "",
     "callsign": "AIR EXCURSION,",
-    "logo": "https://pics.avs.io/200/200/X4@2x.png"
+    "logo": "https://pics.avs.io/200/200/X4@2x.png",
+    "validFrom": "2004-09-02"
   },
   {
     "name": "Windrose Airlines",
@@ -6456,14 +6612,16 @@
     "iata": "3J",
     "icao": "CTI",
     "callsign": "CARGO THREE INC. DBA PAN AIR CARGO",
-    "logo": "https://pics.avs.io/200/200/3J@2x.png"
+    "logo": "https://pics.avs.io/200/200/3J@2x.png",
+    "validFrom": "2004-09-02"
   },
   {
     "name": "Libyan Wings",
     "iata": "YL",
     "icao": "LWA",
     "callsign": "LIBYAN WINGS",
-    "logo": "https://pics.avs.io/200/200/YL@2x.png"
+    "logo": "https://pics.avs.io/200/200/YL@2x.png",
+    "validFrom": "2015-01-01"
   },
   {
     "name": "TAP Air Portugal",
@@ -6471,6 +6629,15 @@
     "icao": "TAP",
     "callsign": "TAP PORTUGAL",
     "logo": "https://pics.avs.io/200/200/TP@2x.png",
+    "validFrom": "2017-09-14"
+  },
+  {
+    "name": "TAP Air Portugal",
+    "iata": "TP",
+    "icao": "TAP",
+    "callsign": "TAP PORTUGAL",
+    "logo": "https://pics.avs.io/200/200/TP@2x.png",
+    "validTo": "2005-02-01",
     "validFrom": "1945-03-14"
   },
   {
@@ -6478,7 +6645,8 @@
     "iata": "LU",
     "icao": "LEX",
     "callsign": "LAN",
-    "logo": "https://pics.avs.io/200/200/LU@2x.png"
+    "logo": "https://pics.avs.io/200/200/LU@2x.png",
+    "validFrom": "2012-01-01"
   },
   {
     "name": "FlyArystan",
@@ -6500,14 +6668,16 @@
     "iata": "J7",
     "icao": "",
     "callsign": "AFRIJET BUSINESS SERVICE",
-    "logo": "https://pics.avs.io/200/200/J7@2x.png"
+    "logo": "https://pics.avs.io/200/200/J7@2x.png",
+    "validFrom": "2016-11-02"
   },
   {
     "name": "flynas",
     "iata": "XY",
     "icao": "",
     "callsign": "NAS",
-    "logo": "https://pics.avs.io/200/200/XY@2x.png"
+    "logo": "https://pics.avs.io/200/200/XY@2x.png",
+    "validFrom": "2013-11-01"
   },
   {
     "name": "Trade Air",
@@ -6570,7 +6740,7 @@
     "icao": "BCI",
     "callsign": "BLUE ISLANDS",
     "logo": "https://pics.avs.io/200/200/SI@2x.png",
-    "validFrom": "1999-01-01"
+    "validFrom": "2005-01-01"
   },
   {
     "name": "Germanwings",
@@ -6585,14 +6755,16 @@
     "iata": "RF",
     "icao": "EOK",
     "callsign": "AERO K",
-    "logo": "https://pics.avs.io/200/200/RF@2x.png"
+    "logo": "https://pics.avs.io/200/200/RF@2x.png",
+    "validFrom": "2017-03-01"
   },
   {
     "name": "L'Odyssey",
     "iata": "V9",
     "icao": "L'O",
     "callsign": "L'ODYSSEY",
-    "logo": "https://pics.avs.io/200/200/V9@2x.png"
+    "logo": "https://pics.avs.io/200/200/V9@2x.png",
+    "validFrom": "2010-10-02"
   },
   {
     "name": "Meraj Airlines",
@@ -6655,7 +6827,7 @@
     "icao": "CAV",
     "callsign": "CALM AIR",
     "logo": "https://pics.avs.io/200/200/MO@2x.png",
-    "validFrom": "1962-01-01"
+    "validFrom": "1990-01-01"
   },
   {
     "name": "Everts Air Cargo",
@@ -6710,7 +6882,8 @@
     "iata": "ML",
     "icao": "SMA",
     "callsign": "SKY MALI",
-    "logo": "https://pics.avs.io/200/200/ML@2x.png"
+    "logo": "https://pics.avs.io/200/200/ML@2x.png",
+    "validFrom": "2016-02-16"
   },
   {
     "name": "Safair",
@@ -6718,7 +6891,7 @@
     "icao": "SFR",
     "callsign": "SAFAIR",
     "logo": "https://pics.avs.io/200/200/FA@2x.png",
-    "validFrom": "1969-01-01"
+    "validFrom": "1996-09-03"
   },
   {
     "name": "EgyptAir",
@@ -6781,7 +6954,7 @@
     "icao": "LOG",
     "callsign": "LOGANAIR",
     "logo": "https://pics.avs.io/200/200/LM@2x.png",
-    "validFrom": "1962-01-01"
+    "validFrom": "2010-10-15"
   },
   {
     "name": "Airlink",
@@ -6821,7 +6994,7 @@
     "icao": "TAO",
     "callsign": "AEROMAR",
     "logo": "https://pics.avs.io/200/200/VW@2x.png",
-    "validTo": "2023-02-16"
+    "validTo": "2011-01-01"
   },
   {
     "name": "XL Airways France",
@@ -6861,7 +7034,8 @@
     "iata": "HT",
     "icao": "",
     "callsign": "NINGXIA CARGO AIRLINES CO.,LTD",
-    "logo": "https://pics.avs.io/200/200/HT@2x.png"
+    "logo": "https://pics.avs.io/200/200/HT@2x.png",
+    "validFrom": "2015-01-01"
   },
   {
     "name": "AS SALAAM AIR",
@@ -6882,7 +7056,8 @@
     "iata": "BW",
     "icao": "",
     "callsign": "CARIBBEAN",
-    "logo": "https://pics.avs.io/200/200/BW@2x.png"
+    "logo": "https://pics.avs.io/200/200/BW@2x.png",
+    "validFrom": "2007-01-01"
   },
   {
     "name": "AJet",
@@ -6922,7 +7097,8 @@
     "iata": "8A",
     "icao": "",
     "callsign": "PANAMA",
-    "logo": "https://pics.avs.io/200/200/8A@2x.png"
+    "logo": "https://pics.avs.io/200/200/8A@2x.png",
+    "validFrom": "2011-01-01"
   },
   {
     "name": "Avianca",
@@ -6930,7 +7106,7 @@
     "icao": "AVA",
     "callsign": "AVIANCA",
     "logo": "https://pics.avs.io/200/200/AV@2x.png",
-    "validFrom": "1919-12-05"
+    "validFrom": "1952-04-01"
   },
   {
     "name": "Kan Air",
@@ -6946,7 +7122,7 @@
     "icao": "MMD",
     "callsign": "AIR ALSIE",
     "logo": "https://pics.avs.io/200/200/6I@2x.png",
-    "validFrom": "1989-01-01"
+    "validFrom": "2012-01-01"
   },
   {
     "name": "Air Algérie",
@@ -6968,7 +7144,8 @@
     "iata": "8I",
     "icao": "",
     "callsign": "INSEL",
-    "logo": "https://pics.avs.io/200/200/8I@2x.png"
+    "logo": "https://pics.avs.io/200/200/8I@2x.png",
+    "validFrom": "2009-07-25"
   },
   {
     "name": "SkyUp Airlines",
@@ -7015,7 +7192,8 @@
     "iata": "T8",
     "icao": "TIG",
     "callsign": "TELAIR INTERNATIONAL GMBH",
-    "logo": "https://pics.avs.io/200/200/T8@2x.png"
+    "logo": "https://pics.avs.io/200/200/T8@2x.png",
+    "validFrom": "2000-10-21"
   },
   {
     "name": "ChallengAir",
@@ -7099,14 +7277,16 @@
     "iata": "TB",
     "icao": "",
     "callsign": "JETAIRFLY",
-    "logo": "https://pics.avs.io/200/200/TB@2x.png"
+    "logo": "https://pics.avs.io/200/200/TB@2x.png",
+    "validFrom": "1993-01-01"
   },
   {
     "name": "Caribbean Air Export Import Inc.",
     "iata": "CB",
     "icao": "CAE",
     "callsign": "CARIBBEAN AIR EXPORT IMPORT",
-    "logo": "https://pics.avs.io/200/200/CB@2x.png"
+    "logo": "https://pics.avs.io/200/200/CB@2x.png",
+    "validFrom": "2013-05-17"
   },
   {
     "name": "Hi Air",
@@ -7144,14 +7324,16 @@
     "iata": "M8",
     "icao": "",
     "callsign": "SKYJET",
-    "logo": "https://pics.avs.io/200/200/M8@2x.png"
+    "logo": "https://pics.avs.io/200/200/M8@2x.png",
+    "validFrom": "2004-01-01"
   },
   {
     "name": "Santa Barbara Airlines",
     "iata": "S3",
     "icao": "",
     "callsign": "SANTA BARBARA",
-    "logo": "https://pics.avs.io/200/200/S3@2x.png"
+    "logo": "https://pics.avs.io/200/200/S3@2x.png",
+    "validFrom": "2018-04-27"
   },
   {
     "name": "SunExpress",
@@ -7181,7 +7363,8 @@
     "iata": "E9",
     "icao": "",
     "callsign": "IBEROJET",
-    "logo": "https://pics.avs.io/200/200/E9@2x.png"
+    "logo": "https://pics.avs.io/200/200/E9@2x.png",
+    "validFrom": "2009-01-01"
   },
   {
     "name": "Norwegian Air",
@@ -7236,19 +7419,20 @@
     "icao": "RSI",
     "callsign": "AIR SUNSHINE",
     "logo": "https://pics.avs.io/200/200/YI@2x.png",
-    "validFrom": "1982-01-01"
+    "validFrom": "1995-01-01"
   },
   {
     "name": "Ibom Air",
     "iata": "QI",
     "icao": "",
     "callsign": "IBOM",
-    "logo": "https://pics.avs.io/200/200/QI@2x.png"
+    "logo": "https://pics.avs.io/200/200/QI@2x.png",
+    "validFrom": "2013-01-01"
   },
   {
     "name": "Airlines PNG",
     "iata": "CG",
-    "icao": "TOK",
+    "icao": "",
     "callsign": "AIRLINES PNG",
     "logo": "https://pics.avs.io/200/200/CG@2x.png"
   },
@@ -7257,7 +7441,8 @@
     "iata": "BO",
     "icao": "",
     "callsign": "BB",
-    "logo": "https://pics.avs.io/200/200/BO@2x.png"
+    "logo": "https://pics.avs.io/200/200/BO@2x.png",
+    "validFrom": "2006-01-01"
   },
   {
     "name": "INFINI Travel Information, Inc.",
@@ -7280,7 +7465,8 @@
     "iata": "KV",
     "icao": "KRA",
     "callsign": "KRASAVIA",
-    "logo": "https://pics.avs.io/200/200/KV@2x.png"
+    "logo": "https://pics.avs.io/200/200/KV@2x.png",
+    "validFrom": "2011-10-02"
   },
   {
     "name": "Ariana Afghan Airlines",
@@ -7317,21 +7503,24 @@
     "iata": "VU",
     "icao": "",
     "callsign": "VIETRAVEL",
-    "logo": "https://pics.avs.io/200/200/VU@2x.png"
+    "logo": "https://pics.avs.io/200/200/VU@2x.png",
+    "validFrom": "2017-01-19"
   },
   {
     "name": "NOVA Airlines",
     "iata": "O9",
     "icao": "NOV",
     "callsign": "NOVA",
-    "logo": "https://pics.avs.io/200/200/O9@2x.png"
+    "logo": "https://pics.avs.io/200/200/O9@2x.png",
+    "validFrom": "1997-01-01"
   },
   {
     "name": "Aerolineas Sosa",
     "iata": "S0",
     "icao": "ASO",
     "callsign": "AEROLINEAS SOSA",
-    "logo": "https://pics.avs.io/200/200/S0@2x.png"
+    "logo": "https://pics.avs.io/200/200/S0@2x.png",
+    "validFrom": "2015-01-01"
   },
   {
     "name": "Redemption Inc.",
@@ -7346,14 +7535,15 @@
     "icao": "VXP",
     "callsign": "AVELO",
     "logo": "https://pics.avs.io/200/200/XP@2x.png",
-    "validFrom": "1989-01-01"
+    "validFrom": "2007-05-07"
   },
   {
     "name": "Charter Air Transport, Inc.",
     "iata": "VC",
     "icao": "CAT",
     "callsign": "CHARTER AIR TRANSPORT,",
-    "logo": "https://pics.avs.io/200/200/VC@2x.png"
+    "logo": "https://pics.avs.io/200/200/VC@2x.png",
+    "validFrom": "2019-10-09"
   },
   {
     "name": "Aer Lingus",
@@ -7376,21 +7566,23 @@
     "icao": "CLH",
     "callsign": "LUFTHANSA CITYLINE",
     "logo": "https://pics.avs.io/200/200/CL@2x.png",
-    "validFrom": "1958-06-17"
+    "validFrom": "2000-01-01"
   },
   {
     "name": "Lynx Aviation",
     "iata": "L3",
     "icao": "",
     "callsign": "LYNX AVIATION",
-    "logo": "https://pics.avs.io/200/200/L3@2x.png"
+    "logo": "https://pics.avs.io/200/200/L3@2x.png",
+    "validFrom": "2013-01-01"
   },
   {
     "name": "Laparkan Airways, Inc.",
     "iata": "LE",
     "icao": "",
     "callsign": "LAPARKAN AIRWAYS,",
-    "logo": "https://pics.avs.io/200/200/LE@2x.png"
+    "logo": "https://pics.avs.io/200/200/LE@2x.png",
+    "validFrom": "2011-01-01"
   },
   {
     "name": "PopulAir",
@@ -7411,7 +7603,8 @@
     "iata": "VO",
     "icao": "UAI",
     "callsign": "UNIVERSAL",
-    "logo": "https://pics.avs.io/200/200/VO@2x.png"
+    "logo": "https://pics.avs.io/200/200/VO@2x.png",
+    "validFrom": "2016-01-01"
   },
   {
     "name": "Sunday Airlines",
@@ -7425,7 +7618,8 @@
     "iata": "K7",
     "icao": "AKB",
     "callsign": "AIR KBZ",
-    "logo": "https://pics.avs.io/200/200/K7@2x.png"
+    "logo": "https://pics.avs.io/200/200/K7@2x.png",
+    "validFrom": "2012-01-01"
   },
   {
     "name": "Far Eastern Air Transport",
@@ -7434,7 +7628,7 @@
     "callsign": "FAR EASTERN AIR TRANSPORT",
     "logo": "https://pics.avs.io/200/200/FE@2x.png",
     "validTo": "2019-12-14",
-    "validFrom": "1957-01-01"
+    "validFrom": "2010-01-01"
   },
   {
     "name": "Aurigny Air Services",
@@ -7442,7 +7636,7 @@
     "icao": "AUR",
     "callsign": "AURIGNY AIR SERVICES",
     "logo": "https://pics.avs.io/200/200/GR@2x.png",
-    "validFrom": "1968-01-01"
+    "validFrom": "2009-01-01"
   },
   {
     "name": "Air Do",
@@ -7464,7 +7658,8 @@
     "iata": "UE",
     "icao": "UJE",
     "callsign": "ULTIMATE JETCHARTERS",
-    "logo": "https://pics.avs.io/200/200/UE@2x.png"
+    "logo": "https://pics.avs.io/200/200/UE@2x.png",
+    "validFrom": "2015-01-01"
   },
   {
     "name": "Thai AirAsia X",
@@ -7494,7 +7689,8 @@
     "iata": "AL",
     "icao": "",
     "callsign": "MALTA",
-    "logo": "https://pics.avs.io/200/200/AL@2x.png"
+    "logo": "https://pics.avs.io/200/200/AL@2x.png",
+    "validFrom": "2008-04-02"
   },
   {
     "name": "Asian Wings Airways Limited",
@@ -7527,7 +7723,7 @@
     "icao": "TAM",
     "callsign": "LATAM BRASIL",
     "logo": "https://pics.avs.io/200/200/JJ@2x.png",
-    "validFrom": "1961-01-01"
+    "validFrom": "2001-01-01"
   },
   {
     "name": "Novoair",
@@ -7567,6 +7763,7 @@
     "icao": "MDL",
     "callsign": "TIGERAIR MANDALA",
     "logo": "https://pics.avs.io/200/200/RI@2x.png",
+    "validTo": "2014-07-01",
     "validFrom": "1969-01-01"
   },
   {
@@ -7615,7 +7812,7 @@
     "icao": "RMY",
     "callsign": "RAYA AIRWAYS SDN. BHD.DBA RAYA",
     "logo": "https://pics.avs.io/200/200/TH@2x.png",
-    "validFrom": "1993-01-01"
+    "validFrom": "2008-01-01"
   },
   {
     "name": "TurboJET",
@@ -7645,21 +7842,24 @@
     "iata": "3D",
     "icao": "DOK",
     "callsign": "DOKASCH",
-    "logo": "https://pics.avs.io/200/200/3D@2x.png"
+    "logo": "https://pics.avs.io/200/200/3D@2x.png",
+    "validFrom": "1996-09-02"
   },
   {
     "name": "Mistral Air",
     "iata": "M4",
     "icao": "",
     "callsign": "MISTRAL",
-    "logo": "https://pics.avs.io/200/200/M4@2x.png"
+    "logo": "https://pics.avs.io/200/200/M4@2x.png",
+    "validFrom": "2003-01-01"
   },
   {
     "name": "Condor",
     "iata": "DF",
     "icao": "CON",
     "callsign": "CONDOR",
-    "logo": "https://pics.avs.io/200/200/DF@2x.png"
+    "logo": "https://pics.avs.io/200/200/DF@2x.png",
+    "validFrom": "2015-10-02"
   },
   {
     "name": "FlyBosnia",
@@ -7682,7 +7882,8 @@
     "iata": "QB",
     "icao": "QAI",
     "callsign": "QESHM",
-    "logo": "https://pics.avs.io/200/200/QB@2x.png"
+    "logo": "https://pics.avs.io/200/200/QB@2x.png",
+    "validFrom": "2012-01-01"
   },
   {
     "name": "Buta Airways",
@@ -7727,7 +7928,8 @@
     "iata": "A2",
     "icao": "",
     "callsign": "ANIMAWINGS",
-    "logo": "https://pics.avs.io/200/200/A2@2x.png"
+    "logo": "https://pics.avs.io/200/200/A2@2x.png",
+    "validFrom": "2019-11-15"
   },
   {
     "name": "MHS Aviation",
@@ -7760,7 +7962,7 @@
     "icao": "NYT",
     "callsign": "YETI AIRLINES DOMESTIC PVT. LTD.",
     "logo": "https://pics.avs.io/200/200/YT@2x.png",
-    "validFrom": "1998-01-01"
+    "validFrom": "2006-01-01"
   },
   {
     "name": "EuroAtlantic Airways S.A.",
@@ -7819,7 +8021,8 @@
     "icao": "BVI",
     "callsign": "BVI",
     "logo": "https://pics.avs.io/200/200/XV@2x.png",
-    "validTo": "2018-01-01"
+    "validTo": "2018-01-01",
+    "validFrom": "1990-01-01"
   },
   {
     "name": "Silver Air",
@@ -7840,7 +8043,8 @@
     "iata": "9L",
     "icao": "WLA",
     "callsign": "WEST LINK",
-    "logo": "https://pics.avs.io/200/200/9L@2x.png"
+    "logo": "https://pics.avs.io/200/200/9L@2x.png",
+    "validFrom": "2012-09-06"
   },
   {
     "name": "Air Botswana",
@@ -7855,7 +8059,7 @@
     "icao": "EXZ",
     "callsign": "EAST AFRICAN SAFARI",
     "logo": "https://pics.avs.io/200/200/B5@2x.png",
-    "validFrom": "1989-01-01"
+    "validFrom": "2008-12-04"
   },
   {
     "name": "Tatarstan Airlines",
@@ -7886,7 +8090,8 @@
     "iata": "3Z",
     "icao": "",
     "callsign": "TRAVEL SERVICE POLSKA SP. Z.O.O.",
-    "logo": "https://pics.avs.io/200/200/3Z@2x.png"
+    "logo": "https://pics.avs.io/200/200/3Z@2x.png",
+    "validFrom": "2010-01-01"
   },
   {
     "name": "Warbelow's Air Ventures",
@@ -7902,14 +8107,15 @@
     "icao": "IAE",
     "callsign": "IRAERO",
     "logo": "https://pics.avs.io/200/200/IO@2x.png",
-    "validFrom": "1999-01-01"
+    "validFrom": "2008-01-01"
   },
   {
     "name": "Miami Air Lease, Inc.",
     "iata": "MG",
     "icao": "",
     "callsign": "MIAMI AIR LEASE,",
-    "logo": "https://pics.avs.io/200/200/MG@2x.png"
+    "logo": "https://pics.avs.io/200/200/MG@2x.png",
+    "validFrom": "2016-01-01"
   },
   {
     "name": "Lignes Aeriennes Congolaises",
@@ -8002,7 +8208,8 @@
     "iata": "PP",
     "icao": "JAS",
     "callsign": "JET AVIATION BUSINESS",
-    "logo": "https://pics.avs.io/200/200/PP@2x.png"
+    "logo": "https://pics.avs.io/200/200/PP@2x.png",
+    "validFrom": "2004-04-01"
   },
   {
     "name": "Wideroe",
@@ -8025,7 +8232,7 @@
     "icao": "CQH",
     "callsign": "SPRING",
     "logo": "https://pics.avs.io/200/200/9C@2x.png",
-    "validFrom": "2004-01-01"
+    "validFrom": "2005-07-18"
   },
   {
     "name": "Tropic Air Limited",
@@ -8033,14 +8240,15 @@
     "icao": "TAO",
     "callsign": "TROPIC AIR",
     "logo": "https://pics.avs.io/200/200/9N@2x.png",
-    "validFrom": "1998-01-01"
+    "validFrom": "2011-01-01"
   },
   {
     "name": "Air Service Liege",
     "iata": "L4",
     "icao": "",
     "callsign": "AIR SERVICE LIEGE",
-    "logo": "https://pics.avs.io/200/200/L4@2x.png"
+    "logo": "https://pics.avs.io/200/200/L4@2x.png",
+    "validFrom": "2005-09-02"
   },
   {
     "name": "Martinair",
@@ -8054,7 +8262,8 @@
     "iata": "H8",
     "icao": "",
     "callsign": "HESA",
-    "logo": "https://pics.avs.io/200/200/H8@2x.png"
+    "logo": "https://pics.avs.io/200/200/H8@2x.png",
+    "validFrom": "2015-01-01"
   },
   {
     "name": "Air Tahiti",
@@ -8068,7 +8277,8 @@
     "iata": "F0",
     "icao": "FJO",
     "callsign": "FLY JORDAN",
-    "logo": "https://pics.avs.io/200/200/F0@2x.png"
+    "logo": "https://pics.avs.io/200/200/F0@2x.png",
+    "validFrom": "2008-09-09"
   },
   {
     "name": "Qingdao Airlines",
@@ -8083,7 +8293,8 @@
     "iata": "VP",
     "icao": "",
     "callsign": "VILLA",
-    "logo": "https://pics.avs.io/200/200/VP@2x.png"
+    "logo": "https://pics.avs.io/200/200/VP@2x.png",
+    "validFrom": "2009-11-26"
   },
   {
     "name": "Air Greenland",
@@ -8097,14 +8308,16 @@
     "iata": "8B",
     "icao": "",
     "callsign": "TRANSNUSA",
-    "logo": "https://pics.avs.io/200/200/8B@2x.png"
+    "logo": "https://pics.avs.io/200/200/8B@2x.png",
+    "validFrom": "2011-01-01"
   },
   {
     "name": "Héli Sécurité Hélicopter Airline",
     "iata": "HS",
     "icao": "HSH",
     "callsign": "HÉLI SÉCURITÉ HÉLICOPTER AIRLINE",
-    "logo": "https://pics.avs.io/200/200/HS@2x.png"
+    "logo": "https://pics.avs.io/200/200/HS@2x.png",
+    "validFrom": "1981-01-01"
   },
   {
     "name": "Air Zimbabwe",
@@ -8126,7 +8339,8 @@
     "iata": "RN",
     "icao": "",
     "callsign": "ESWATINI",
-    "logo": "https://pics.avs.io/200/200/RN@2x.png"
+    "logo": "https://pics.avs.io/200/200/RN@2x.png",
+    "validFrom": "2016-06-10"
   },
   {
     "name": "Nature Air",
@@ -8158,7 +8372,7 @@
     "icao": "EAL",
     "callsign": "EASTERN AIRLINES,",
     "logo": "https://pics.avs.io/200/200/2D@2x.png",
-    "validFrom": "2010-01-01"
+    "validFrom": "2017-09-02"
   },
   {
     "name": "Joy Air",
@@ -8189,14 +8403,15 @@
     "icao": "",
     "callsign": "TUI FLY",
     "logo": "https://pics.avs.io/200/200/X3@2x.png",
-    "validFrom": "1972-01-01"
+    "validFrom": "2007-01-15"
   },
   {
     "name": "Discovery Airways",
     "iata": "DO",
     "icao": "",
     "callsign": "DISCOVERY",
-    "logo": "https://pics.avs.io/200/200/DO@2x.png"
+    "logo": "https://pics.avs.io/200/200/DO@2x.png",
+    "validFrom": "2019-01-01"
   },
   {
     "name": "Colorful Guizhou Airlines",
@@ -8211,14 +8426,16 @@
     "iata": "WV",
     "icao": "",
     "callsign": "FLY NAMIBIA",
-    "logo": "https://pics.avs.io/200/200/WV@2x.png"
+    "logo": "https://pics.avs.io/200/200/WV@2x.png",
+    "validFrom": "2006-01-01"
   },
   {
     "name": "TIK Systems",
     "iata": "T1",
     "icao": "",
     "callsign": "TIK SYSTEMS",
-    "logo": "https://pics.avs.io/200/200/T1@2x.png"
+    "logo": "https://pics.avs.io/200/200/T1@2x.png",
+    "validFrom": "2009-10-02"
   },
   {
     "name": "MetroJet",
@@ -8227,7 +8444,7 @@
     "callsign": "METROJET",
     "logo": "https://pics.avs.io/200/200/7K@2x.png",
     "validTo": "2016-01-01",
-    "validFrom": "1993-01-01"
+    "validFrom": "2005-01-01"
   },
   {
     "name": "NAYSA",
@@ -8236,7 +8453,7 @@
     "callsign": "NAYSA",
     "logo": "https://pics.avs.io/200/200/ZN@2x.png",
     "validTo": "2017-09-28",
-    "validFrom": "1955-01-01"
+    "validFrom": "1988-01-01"
   },
   {
     "name": "Eagle Atlantic Airlines",
@@ -8244,7 +8461,8 @@
     "icao": "EAB",
     "callsign": "EAGLE ATLANTIC",
     "logo": "https://pics.avs.io/200/200/E2@2x.png",
-    "validTo": "2015-01-01"
+    "validTo": "2015-01-01",
+    "validFrom": "2005-01-01"
   },
   {
     "name": "Discover Airlines",
@@ -8252,7 +8470,7 @@
     "icao": "OCN",
     "callsign": "DISCOVER",
     "logo": "https://pics.avs.io/200/200/4Y@2x.png",
-    "validFrom": "2021-01-01"
+    "validFrom": "2023-09-05"
   },
   {
     "name": "Sun Country Airlines",
@@ -8267,7 +8485,8 @@
     "iata": "ZA",
     "icao": "",
     "callsign": "SKYWINGS ASIA AIRLINES CO., LTD.",
-    "logo": "https://pics.avs.io/200/200/ZA@2x.png"
+    "logo": "https://pics.avs.io/200/200/ZA@2x.png",
+    "validFrom": "2009-01-01"
   },
   {
     "name": "Swiftair",
@@ -8291,14 +8510,16 @@
     "iata": "6G",
     "icao": "SAE",
     "callsign": "SUN AIR",
-    "logo": "https://pics.avs.io/200/200/6G@2x.png"
+    "logo": "https://pics.avs.io/200/200/6G@2x.png",
+    "validFrom": "2006-04-24"
   },
   {
     "name": "Red Sea Airlines",
     "iata": "4S",
     "icao": "RSA",
     "callsign": "RED SEA",
-    "logo": "https://pics.avs.io/200/200/4S@2x.png"
+    "logo": "https://pics.avs.io/200/200/4S@2x.png",
+    "validFrom": "2011-01-01"
   },
   {
     "name": "Compass Airlines",
@@ -8314,7 +8535,8 @@
     "iata": "T2",
     "icao": "NAS",
     "callsign": "NAKINA AIR SERVICE",
-    "logo": "https://pics.avs.io/200/200/T2@2x.png"
+    "logo": "https://pics.avs.io/200/200/T2@2x.png",
+    "validFrom": "2015-01-01"
   },
   {
     "name": "China United Airlines",
@@ -8346,14 +8568,15 @@
     "callsign": "AEROPELICAN AIR SERVICES",
     "logo": "https://pics.avs.io/200/200/OT@2x.png",
     "validTo": "2014-01-01",
-    "validFrom": "1968-01-01"
+    "validFrom": "2002-01-01"
   },
   {
     "name": "Kharkiv Airlines",
     "iata": "KW",
     "icao": "KAI",
     "callsign": "KHARKIV",
-    "logo": "https://pics.avs.io/200/200/KW@2x.png"
+    "logo": "https://pics.avs.io/200/200/KW@2x.png",
+    "validFrom": "1999-01-01"
   },
   {
     "name": "Lynx Air",
@@ -8382,7 +8605,8 @@
     "iata": "F7",
     "icao": "",
     "callsign": "IFLY",
-    "logo": "https://pics.avs.io/200/200/F7@2x.png"
+    "logo": "https://pics.avs.io/200/200/F7@2x.png",
+    "validFrom": "2017-12-13"
   },
   {
     "name": "Alliance Air",
@@ -8390,7 +8614,7 @@
     "icao": "LLR",
     "callsign": "ALLIANCE",
     "logo": "https://pics.avs.io/200/200/9I@2x.png",
-    "validFrom": "1996-01-01"
+    "validFrom": "2018-06-26"
   },
   {
     "name": "Jin Air",
@@ -8413,7 +8637,8 @@
     "iata": "UO",
     "icao": "",
     "callsign": "HONG KONG EXPRESS",
-    "logo": "https://pics.avs.io/200/200/UO@2x.png"
+    "logo": "https://pics.avs.io/200/200/UO@2x.png",
+    "validFrom": "2013-10-27"
   },
   {
     "name": "Tradewind Aviation",
@@ -8464,7 +8689,7 @@
     "name": "ADC Airlines",
     "iata": "Z7",
     "icao": "ADK",
-    "validFrom": "1984-12-01",
+    "validFrom": "2000-01-01",
     "validTo": "2008-01-01"
   },
   {
@@ -8472,7 +8697,7 @@
     "iata": "SS",
     "icao": "",
     "validFrom": "1978-01-01",
-    "validTo": "2002-01-01"
+    "validTo": "1981-01-01"
   },
   {
     "name": "ALM Antillean Airlines",
@@ -8507,14 +8732,14 @@
     "iata": "A8",
     "icao": "PAY",
     "validFrom": "1994-01-01",
-    "validTo": "2003-01-01"
+    "validTo": "2002-01-01"
   },
   {
     "name": "ASL Airlines Spain",
     "iata": "PV",
     "icao": "PNR",
     "validFrom": "1987-01-01",
-    "validTo": "2019-01-01"
+    "validTo": "1992-01-01"
   },
   {
     "name": "ATA Airlines",
@@ -8525,7 +8750,7 @@
   },
   {
     "name": "ATC Colombia",
-    "iata": "TC",
+    "iata": "",
     "icao": "TCO",
     "validFrom": "1993-01-01",
     "validTo": "2000-01-01"
@@ -8541,15 +8766,15 @@
     "name": "AVE.com",
     "iata": "P3",
     "icao": "PHW",
-    "validFrom": "1996-01-01",
+    "validFrom": "2012-07-05",
     "validTo": "2013-01-01"
   },
   {
     "name": "Abakan-Avia",
     "iata": "4R",
     "icao": "ABG",
-    "validFrom": "1992-01-01",
-    "validTo": "2015-01-01"
+    "validFrom": "2010-10-21",
+    "validTo": "2014-01-01"
   },
   {
     "name": "Aban Air",
@@ -8562,7 +8787,7 @@
     "name": "Abelag Aviation",
     "iata": "W9",
     "icao": "AAB",
-    "validFrom": "1985-03-19",
+    "validFrom": "2016-01-01",
     "validTo": "2017-01-01"
   },
   {
@@ -8577,14 +8802,14 @@
     "iata": "WZ",
     "icao": "RRM",
     "validFrom": "1993-01-01",
-    "validTo": "2006-05-01"
+    "validTo": "1999-01-01"
   },
   {
     "name": "Ada Air",
     "iata": "ZY",
     "icao": "ADE",
     "validFrom": "1991-01-01",
-    "validTo": "2008-01-01"
+    "validTo": "2000-01-01"
   },
   {
     "name": "Adam Air",
@@ -8605,14 +8830,14 @@
     "iata": "RE",
     "icao": "REA",
     "validFrom": "1970-01-01",
-    "validTo": "2014-03-20"
+    "validTo": "2014-03-19"
   },
   {
     "name": "Aer Turas",
     "iata": "QT",
     "icao": "",
     "validFrom": "1962-01-01",
-    "validTo": "2004-01-01"
+    "validTo": "2000-01-01"
   },
   {
     "name": "Aeral",
@@ -8626,7 +8851,7 @@
     "iata": "SH",
     "icao": "AIS",
     "validFrom": "1990-01-01",
-    "validTo": "2004-01-01"
+    "validTo": "2003-01-01"
   },
   {
     "name": "Aermediterranea",
@@ -8661,7 +8886,7 @@
     "iata": "JR",
     "icao": "SER",
     "validFrom": "1960-01-01",
-    "validTo": "2009-01-01"
+    "validTo": "2008-01-01"
   },
   {
     "name": "Aero Chasqui",
@@ -8689,7 +8914,7 @@
     "iata": "ML",
     "icao": "AEK",
     "validFrom": "1992-01-01",
-    "validTo": "1998-01-01"
+    "validTo": "1997-04-01"
   },
   {
     "name": "Aero Flight",
@@ -8717,21 +8942,21 @@
     "iata": "BM",
     "icao": "ATI",
     "validFrom": "1963-01-01",
-    "validTo": "1994-10-30"
+    "validTo": "1994-01-01"
   },
   {
     "name": "Aero VIP",
     "iata": "2D",
     "icao": "AOG",
     "validFrom": "1999-01-01",
-    "validTo": "2011-01-01"
+    "validTo": "2004-01-01"
   },
   {
     "name": "Aero Zambia",
     "iata": "Z9",
     "icao": "RZL",
     "validFrom": "1996-01-01",
-    "validTo": "2000-01-20"
+    "validTo": "1999-01-01"
   },
   {
     "name": "AeroHonduras",
@@ -8759,32 +8984,32 @@
     "iata": "QA",
     "icao": "CBE",
     "validFrom": "1975-01-01",
-    "validTo": "2006-01-01"
+    "validTo": "2005-01-01"
   },
   {
     "name": "Aerocondor",
     "iata": "2B",
     "icao": "ARD",
     "validFrom": "1975-01-01",
-    "validTo": "2010-01-01"
+    "validTo": "1993-01-20"
   },
   {
     "name": "Aerocondor Colombia",
     "iata": "OD",
     "icao": "",
     "validFrom": "1955-01-01",
-    "validTo": "1981-01-01"
+    "validTo": "1978-01-01"
   },
   {
     "name": "Aerodynamics Inc.",
     "iata": "4A",
     "icao": "DYN",
     "validFrom": "1959-01-01",
-    "validTo": "2018-03-27"
+    "validTo": "2006-01-01"
   },
   {
     "name": "Aeroflot-Cargo",
-    "iata": "SU",
+    "iata": "",
     "icao": "RCF",
     "validFrom": "2005-01-01",
     "validTo": "2010-04-06"
@@ -8800,7 +9025,7 @@
     "name": "Aeroland Airways",
     "iata": "3S",
     "icao": "AEN",
-    "validTo": "2013-01-01"
+    "validTo": "2002-01-01"
   },
   {
     "name": "Aerolíneas Internacionales",
@@ -8814,25 +9039,25 @@
     "iata": "QO",
     "icao": "QTM",
     "validFrom": "1999-01-01",
-    "validTo": "2010-01-27"
+    "validTo": "2007-01-01"
   },
   {
     "name": "Aeromexpress",
     "iata": "QO",
     "icao": "MPX",
     "validFrom": "1990-01-01",
-    "validTo": "2005-01-01"
+    "validTo": "1996-01-01"
   },
   {
     "name": "Aeromist-Kharkiv",
     "iata": "HT",
     "icao": "AHW",
     "validFrom": "2002-01-01",
-    "validTo": "2008-01-01"
+    "validTo": "2006-01-01"
   },
   {
     "name": "Aeroméxico Travel",
-    "iata": "AM",
+    "iata": "",
     "icao": "ATE",
     "validFrom": "2008-01-01",
     "validTo": "2012-01-01"
@@ -8884,7 +9109,7 @@
     "iata": "7A",
     "icao": "AFF",
     "validFrom": "2002-01-01",
-    "validTo": "2005-01-01"
+    "validTo": "2004-01-01"
   },
   {
     "name": "Africa West Airlines",
@@ -8898,13 +9123,13 @@
     "iata": "A2",
     "icao": "QSC",
     "validFrom": "1967-01-01",
-    "validTo": "2010-01-01"
+    "validTo": "1997-01-01"
   },
   {
     "name": "Afrijet Airlines",
     "iata": "6F",
     "icao": "FRJ",
-    "validFrom": "1999-01-01",
+    "validFrom": "2004-01-01",
     "validTo": "2010-01-01"
   },
   {
@@ -8926,7 +9151,7 @@
     "iata": "AG",
     "icao": "",
     "validFrom": "2006-01-01",
-    "validTo": "2014-01-01"
+    "validTo": "2010-01-01"
   },
   {
     "name": "Aigle Azur (1946)",
@@ -8946,14 +9171,14 @@
     "name": "Air Africa",
     "iata": "M8",
     "icao": "MSC",
-    "validTo": "1996-01-09"
+    "validTo": "1991-01-01"
   },
   {
     "name": "Air Afrique",
     "iata": "RK",
     "icao": "RKA",
     "validFrom": "1961-01-01",
-    "validTo": "2003-01-01"
+    "validTo": "2000-01-01"
   },
   {
     "name": "Air Alfa",
@@ -8999,7 +9224,7 @@
   },
   {
     "name": "Air Anglia",
-    "iata": "AQ",
+    "iata": "",
     "icao": "AQ",
     "validFrom": "1970-07-22",
     "validTo": "1981-01-01"
@@ -9030,7 +9255,7 @@
     "iata": "FQ",
     "icao": "ARU",
     "validFrom": "1986-01-01",
-    "validTo": "2001-01-01"
+    "validTo": "1994-01-01"
   },
   {
     "name": "Air Atlantic",
@@ -9043,21 +9268,21 @@
     "iata": "V6",
     "icao": "ABP",
     "validFrom": "1964-01-01",
-    "validTo": "2005-01-01"
+    "validTo": "1994-01-01"
   },
   {
     "name": "Air Atlantique",
     "iata": "7M",
     "icao": "AAG",
     "validFrom": "1969-01-01",
-    "validTo": "2022-05-02"
+    "validTo": "2022-01-01"
   },
   {
     "name": "Air Atlantis",
     "iata": "EJ",
     "icao": "AIA",
     "validFrom": "1985-01-01",
-    "validTo": "1994-01-01"
+    "validTo": "1991-01-01"
   },
   {
     "name": "Air Australia",
@@ -9071,7 +9296,7 @@
     "iata": "BL",
     "icao": "",
     "validFrom": "1971-01-01",
-    "validTo": "1994-01-01"
+    "validTo": "1991-01-01"
   },
   {
     "name": "Air Bagan",
@@ -9099,7 +9324,7 @@
     "iata": "AJ",
     "icao": "ABB",
     "validFrom": "1979-04-24",
-    "validTo": "2000-11-01"
+    "validTo": "1998-01-01"
   },
   {
     "name": "Air Belgium (2016-2025)",
@@ -9134,7 +9359,7 @@
     "iata": "TZ",
     "icao": "GBU",
     "validFrom": "1951-01-01",
-    "validTo": "1999-01-01"
+    "validTo": "1973-01-01"
   },
   {
     "name": "Air Bourbon",
@@ -9165,13 +9390,6 @@
     "validTo": "1988-01-01"
   },
   {
-    "name": "Air Canada Tango",
-    "iata": "AC",
-    "icao": "ACA",
-    "validFrom": "2001-01-01",
-    "validTo": "2005-01-01"
-  },
-  {
     "name": "Air Carnival",
     "iata": "2S",
     "icao": "ACV",
@@ -9182,7 +9400,7 @@
     "name": "Air Central",
     "iata": "NV",
     "icao": "CRF",
-    "validFrom": "1988-01-01",
+    "validFrom": "2005-01-01",
     "validTo": "2010-10-02"
   },
   {
@@ -9190,7 +9408,7 @@
     "iata": "AE",
     "icao": "",
     "validFrom": "1947-01-01",
-    "validTo": "1980-01-01"
+    "validTo": "1978-01-01"
   },
   {
     "name": "Air Charter",
@@ -9211,7 +9429,7 @@
     "iata": "A7",
     "icao": "MPD",
     "validFrom": "1996-01-01",
-    "validTo": "2009-12-22"
+    "validTo": "2007-01-01"
   },
   {
     "name": "Air Comet Chile",
@@ -9225,20 +9443,20 @@
     "iata": "QC",
     "icao": "CRD",
     "validFrom": "2004-01-01",
-    "validTo": "2008-01-11"
+    "validTo": "2006-01-01"
   },
   {
     "name": "Air Costa",
     "iata": "LB",
     "icao": "LBR",
     "validFrom": "2013-01-01",
-    "validTo": "2017-03-01"
+    "validTo": "2016-01-01"
   },
   {
     "name": "Air Costa Rica",
     "iata": "RI",
     "icao": "RII",
-    "validFrom": "2014-01-01",
+    "validFrom": "2014-07-01",
     "validTo": "2019-01-01"
   },
   {
@@ -9253,7 +9471,7 @@
     "iata": "H8",
     "icao": "HAD",
     "validFrom": "1997-01-01",
-    "validTo": "2000-01-01"
+    "validTo": "1999-01-01"
   },
   {
     "name": "Air Dominicana",
@@ -9271,7 +9489,7 @@
   },
   {
     "name": "Air Europa Express",
-    "iata": "UX",
+    "iata": "",
     "icao": "PMI",
     "validFrom": "1996-01-01",
     "validTo": "2002-01-01"
@@ -9281,14 +9499,14 @@
     "iata": "AE",
     "icao": "AOE",
     "validFrom": "1978-01-01",
-    "validTo": "1992-01-01"
+    "validTo": "1991-05-15"
   },
   {
     "name": "Air Europe",
     "iata": "PE",
     "icao": "AEL",
     "validFrom": "1989-01-01",
-    "validTo": "2009-01-01"
+    "validTo": "1993-01-01"
   },
   {
     "name": "Air Exel",
@@ -9299,7 +9517,7 @@
   },
   {
     "name": "Air Fiji",
-    "iata": "PC",
+    "iata": "",
     "icao": "FAJ",
     "validFrom": "1995-01-01",
     "validTo": "2009-05-02"
@@ -9322,7 +9540,7 @@
     "name": "Air Freight NZ",
     "iata": "OG",
     "icao": "AFN",
-    "validFrom": "1989-01-01",
+    "validFrom": "2013-12-13",
     "validTo": "2016-07-02"
   },
   {
@@ -9337,7 +9555,7 @@
     "iata": "4A",
     "icao": "AGS",
     "validFrom": "2008-01-01",
-    "validTo": "2012-01-01"
+    "validTo": "2010-01-01"
   },
   {
     "name": "Air Greece",
@@ -9362,7 +9580,7 @@
   },
   {
     "name": "Air Guinea Cargo",
-    "iata": "LQ",
+    "iata": "",
     "icao": "GNC",
     "validFrom": "2004-01-01",
     "validTo": "2006-01-01"
@@ -9372,28 +9590,28 @@
     "iata": "2U",
     "icao": "GIP",
     "validFrom": "1960-01-01",
-    "validTo": "2003-01-01"
+    "validTo": "1977-01-01"
   },
   {
     "name": "Air Guinée",
     "iata": "GI",
     "icao": "GIB",
     "validFrom": "1960-01-01",
-    "validTo": "2003-01-01"
+    "validTo": "1999-01-01"
   },
   {
     "name": "Air Holland",
     "iata": "HD",
     "icao": "HLN",
     "validFrom": "1984-01-01",
-    "validTo": "2004-03-26"
+    "validTo": "1996-11-14"
   },
   {
     "name": "Air Horizon",
     "iata": "8C",
     "icao": "HZT",
     "validFrom": "2004-01-01",
-    "validTo": "2008-01-01"
+    "validTo": "2005-01-01"
   },
   {
     "name": "Air Horizons",
@@ -9403,16 +9621,10 @@
     "validTo": "2006-01-01"
   },
   {
-    "name": "Air India Cargo",
-    "iata": "AI",
-    "icao": "AIC",
-    "validFrom": "1954-01-01",
-    "validTo": "2013-01-01"
-  },
-  {
     "name": "Air Indus",
     "iata": "I6",
     "icao": "MPK",
+    "validFrom": "2010-08-29",
     "validTo": "2015-07-02"
   },
   {
@@ -9427,7 +9639,7 @@
     "iata": "3B",
     "icao": "",
     "validFrom": "2001-08-02",
-    "validTo": "2005-01-01"
+    "validTo": "2003-01-01"
   },
   {
     "name": "Air Ivoire",
@@ -9475,7 +9687,7 @@
     "iata": "FL",
     "icao": "LPA",
     "validFrom": "2018-01-01",
-    "validTo": "2022-01-25"
+    "validTo": "2020-01-01"
   },
   {
     "name": "Air Liberia",
@@ -9524,14 +9736,14 @@
     "iata": "NM",
     "icao": "DRD",
     "validFrom": "2003-01-01",
-    "validTo": "2006-12-16"
+    "validTo": "2006-01-01"
   },
   {
     "name": "Air Malawi",
     "iata": "QM",
     "icao": "AML",
     "validFrom": "1964-01-01",
-    "validTo": "2013-02-02"
+    "validTo": "1988-01-01"
   },
   {
     "name": "Air Maldives",
@@ -9552,14 +9764,14 @@
     "iata": "KM",
     "icao": "AMC",
     "validFrom": "1973-01-01",
-    "validTo": "2025-01-01"
+    "validTo": "2023-01-01"
   },
   {
     "name": "Air Manila",
     "iata": "UM",
     "icao": "AMI",
     "validFrom": "1964-01-01",
-    "validTo": "1974-01-01"
+    "validTo": "1967-01-01"
   },
   {
     "name": "Air Mantra",
@@ -9573,7 +9785,7 @@
     "iata": "NN",
     "icao": "",
     "validFrom": "1974-01-01",
-    "validTo": "2001-01-01"
+    "validTo": "2000-01-01"
   },
   {
     "name": "Air Mauritanie",
@@ -9600,14 +9812,14 @@
     "name": "Air Minas Linhas Aéreas",
     "iata": "6M",
     "icao": "AMG",
-    "validFrom": "2002-01-01",
+    "validFrom": "2009-01-01",
     "validTo": "2011-01-01"
   },
   {
     "name": "Air Moorea",
     "iata": "QE",
-    "icao": "THA",
-    "validFrom": "1968-01-01",
+    "icao": "",
+    "validFrom": "2006-01-01",
     "validTo": "2011-01-01"
   },
   {
@@ -9619,7 +9831,7 @@
   },
   {
     "name": "Air Nelson",
-    "iata": "NZ",
+    "iata": "",
     "icao": "RLK",
     "validFrom": "1979-01-01",
     "validTo": "2019-11-20"
@@ -9649,7 +9861,7 @@
     "name": "Air Nippon",
     "iata": "EL",
     "icao": "ANK",
-    "validFrom": "1987-04-01",
+    "validFrom": "1993-01-01",
     "validTo": "2012-04-02"
   },
   {
@@ -9657,7 +9869,7 @@
     "iata": "EH",
     "icao": "AKX",
     "validFrom": "2001-01-01",
-    "validTo": "2011-01-01"
+    "validTo": "2010-10-01"
   },
   {
     "name": "Air Norway",
@@ -9671,7 +9883,7 @@
     "iata": "QK",
     "icao": "ARN",
     "validFrom": "1986-01-01",
-    "validTo": "2002-01-01"
+    "validTo": "2001-01-01"
   },
   {
     "name": "Air Omega",
@@ -9685,7 +9897,7 @@
     "iata": "AP",
     "icao": "ADH",
     "validFrom": "1983-01-01",
-    "validTo": "2014-10-31"
+    "validTo": "2009-01-01"
   },
   {
     "name": "Air Onix",
@@ -9713,7 +9925,7 @@
     "iata": "QN",
     "icao": "",
     "validFrom": "1990-01-01",
-    "validTo": "2002-01-01"
+    "validTo": "1991-01-01"
   },
   {
     "name": "Air Paradise International",
@@ -9734,7 +9946,7 @@
     "iata": "4P",
     "icao": "APN",
     "validFrom": "2001-01-01",
-    "validTo": "2005-01-01"
+    "validTo": "2003-01-01"
   },
   {
     "name": "Air Prishtina",
@@ -9759,7 +9971,7 @@
   },
   {
     "name": "Air Regional",
-    "iata": "AR",
+    "iata": "",
     "icao": "ARI",
     "validFrom": "2001-01-01",
     "validTo": "2018-01-01"
@@ -9790,14 +10002,14 @@
     "iata": "6O",
     "icao": "ASJ",
     "validFrom": "1968-01-01",
-    "validTo": "2008-01-01"
+    "validTo": "2007-01-01"
   },
   {
     "name": "Air Siam",
     "iata": "VG",
     "icao": "",
     "validFrom": "1965-01-01",
-    "validTo": "1977-01-01"
+    "validTo": "1976-01-01"
   },
   {
     "name": "Air Sicilia",
@@ -9818,42 +10030,42 @@
     "iata": "CT",
     "icao": "SFB",
     "validFrom": "1992-01-01",
-    "validTo": "2007-03-06"
+    "validTo": "2006-06-01"
   },
   {
     "name": "Air South",
     "iata": "WV",
     "icao": "KKB",
     "validFrom": "1993-01-01",
-    "validTo": "1998-01-01"
+    "validTo": "1994-01-01"
   },
   {
     "name": "Air South",
     "iata": "KQ",
     "icao": "",
     "validFrom": "1969-01-01",
-    "validTo": "1979-01-01"
+    "validTo": "1977-01-01"
   },
   {
     "name": "Air Southwest",
     "iata": "SZ",
     "icao": "WOW",
     "validFrom": "2003-01-01",
-    "validTo": "2011-10-01"
+    "validTo": "2008-01-01"
   },
   {
     "name": "Air Srpska",
     "iata": "R6",
     "icao": "SBK",
     "validFrom": "1999-01-01",
-    "validTo": "2004-01-01"
+    "validTo": "2003-01-01"
   },
   {
     "name": "Air Stord",
     "iata": "GO",
     "icao": "SOR",
     "validFrom": "1990-01-01",
-    "validTo": "1999-01-20"
+    "validTo": "1997-01-01"
   },
   {
     "name": "Air Sylhet",
@@ -9867,7 +10079,7 @@
     "iata": "KY",
     "icao": "EQL",
     "validFrom": "1993-01-01",
-    "validTo": "2006-05-24"
+    "validTo": "2005-01-01"
   },
   {
     "name": "Air Sénégal International",
@@ -9880,15 +10092,8 @@
     "name": "Air Tchad",
     "iata": "HT",
     "icao": "HTT",
-    "validFrom": "1966-01-01",
+    "validFrom": "2013-01-01",
     "validTo": "2015-01-01"
-  },
-  {
-    "name": "Air Timor",
-    "iata": "MI",
-    "icao": "",
-    "validFrom": "2007-01-01",
-    "validTo": "2023-12-18"
   },
   {
     "name": "Air Togo",
@@ -9922,7 +10127,7 @@
     "name": "Air UK Leisure",
     "iata": "MV",
     "icao": "UKL",
-    "validFrom": "1987-01-01",
+    "validFrom": "1999-01-01",
     "validTo": "2000-01-01"
   },
   {
@@ -9944,7 +10149,7 @@
     "iata": "VL",
     "icao": "VIM",
     "validFrom": "1990-01-01",
-    "validTo": "2017-01-01"
+    "validTo": "2007-01-01"
   },
   {
     "name": "Air Vallée",
@@ -9958,7 +10163,7 @@
     "iata": "6V",
     "icao": "VGA",
     "validFrom": "1971-01-01",
-    "validTo": "2004-09-02"
+    "validTo": "2001-01-01"
   },
   {
     "name": "Air Vendee",
@@ -9978,7 +10183,7 @@
     "name": "Air Volga",
     "iata": "G6",
     "icao": "",
-    "validFrom": "1992-01-01",
+    "validFrom": "2009-01-01",
     "validTo": "2011-01-01"
   },
   {
@@ -10000,14 +10205,14 @@
     "iata": "N9",
     "icao": "NVD",
     "validFrom": "2005-01-01",
-    "validTo": "2012-07-02"
+    "validTo": "2005-02-11"
   },
   {
     "name": "Air21",
     "iata": "A7",
     "icao": "",
     "validFrom": "1995-01-01",
-    "validTo": "1998-01-01"
+    "validTo": "1996-01-01"
   },
   {
     "name": "AirTran Airways",
@@ -10017,25 +10222,18 @@
     "validTo": "2015-01-01"
   },
   {
-    "name": "AirTran JetConnect",
-    "iata": "FL",
-    "icao": "TRS",
-    "validFrom": "2002-01-01",
-    "validTo": "2004-08-02"
-  },
-  {
     "name": "AirUK",
     "iata": "UK",
     "icao": "UKA",
     "validFrom": "1980-01-01",
-    "validTo": "1999-01-01"
+    "validTo": "1998-01-01"
   },
   {
     "name": "Airlift International",
     "iata": "RD",
     "icao": "AIR",
     "validFrom": "1965-01-01",
-    "validTo": "1991-06-02"
+    "validTo": "1986-01-01"
   },
   {
     "name": "Airlinair",
@@ -10048,12 +10246,12 @@
     "name": "Airlink",
     "iata": "ND",
     "icao": "",
-    "validFrom": "1989-01-01",
-    "validTo": "2008-01-01"
+    "validFrom": "1992-01-01",
+    "validTo": "2004-01-01"
   },
   {
     "name": "Airmark Indonesia",
-    "iata": "AI",
+    "iata": "",
     "icao": "AIA",
     "validFrom": "1998-01-01",
     "validTo": "2012-01-01"
@@ -10070,14 +10268,14 @@
     "iata": "VZ",
     "icao": "AIH",
     "validFrom": "1972-01-01",
-    "validTo": "2009-01-01"
+    "validTo": "2002-01-01"
   },
   {
     "name": "Airways International",
     "iata": "HO",
     "icao": "AWB",
-    "validFrom": "1979-01-01",
-    "validTo": "2000-01-01"
+    "validFrom": "1996-01-01",
+    "validTo": "1999-01-01"
   },
   {
     "name": "Airways International Cymru",
@@ -10091,7 +10289,7 @@
     "iata": "AW",
     "icao": "",
     "validFrom": "1928-01-01",
-    "validTo": "1960-07-02"
+    "validTo": "1945-01-01"
   },
   {
     "name": "Airworld",
@@ -10102,8 +10300,8 @@
   },
   {
     "name": "Al Maha Airways",
-    "iata": "QR",
-    "icao": "QTR",
+    "iata": "",
+    "icao": "",
     "validFrom": "2014-01-01",
     "validTo": "2017-02-02"
   },
@@ -10126,14 +10324,14 @@
     "iata": "2D",
     "icao": "OST",
     "validFrom": "1995-01-01",
-    "validTo": "2008-01-01"
+    "validTo": "1999-01-01"
   },
   {
     "name": "Albanian Airlines",
     "iata": "LV",
     "icao": "LBC",
     "validFrom": "1991-01-01",
-    "validTo": "2012-01-01"
+    "validTo": "2010-01-01"
   },
   {
     "name": "Albatros Airlines",
@@ -10154,7 +10352,7 @@
     "iata": "IG",
     "icao": "ISS",
     "validFrom": "1963-01-01",
-    "validTo": "1992-01-01"
+    "validTo": "1991-01-01"
   },
   {
     "name": "Alisea Airlines",
@@ -10217,14 +10415,7 @@
     "iata": "AL",
     "icao": "LSR",
     "validFrom": "1982-01-01",
-    "validTo": "2008-01-01"
-  },
-  {
-    "name": "Altair",
-    "iata": "SM",
-    "icao": "SMI",
-    "validFrom": "1967-01-01",
-    "validTo": "1985-01-01"
+    "validTo": "1994-01-01"
   },
   {
     "name": "Altair Airlines",
@@ -10245,7 +10436,7 @@
     "iata": "DY",
     "icao": "DYA",
     "validFrom": "1971-03-11",
-    "validTo": "1996-05-16"
+    "validTo": "1996-02-11"
   },
   {
     "name": "Amadeus",
@@ -10270,19 +10461,13 @@
   },
   {
     "name": "America West Express",
-    "iata": "YV",
-    "icao": "",
-    "validTo": "2006-01-01"
-  },
-  {
-    "name": "America West Express",
     "iata": "RP",
     "icao": "",
-    "validTo": "2006-01-01"
+    "validTo": "1973-01-01"
   },
   {
     "name": "American Falcon",
-    "iata": "WK",
+    "iata": "",
     "icao": "AFB",
     "validFrom": "1996-01-01",
     "validTo": "2005-01-01"
@@ -10292,7 +10477,7 @@
     "iata": "8A",
     "icao": "ANE",
     "validFrom": "1990-01-01",
-    "validTo": "1998-01-01"
+    "validTo": "1994-01-01"
   },
   {
     "name": "Amsterdam Airlines",
@@ -10304,7 +10489,7 @@
   {
     "name": "Amsterdam Airlines",
     "iata": "2H",
-    "icao": "AAN",
+    "icao": "",
     "validFrom": "2007-01-01",
     "validTo": "2011-11-01"
   },
@@ -10313,7 +10498,7 @@
     "iata": "8G",
     "icao": "NGE",
     "validFrom": "1997-01-01",
-    "validTo": "2004-01-01"
+    "validTo": "2003-01-01"
   },
   {
     "name": "Angel Airlines",
@@ -10341,7 +10526,7 @@
     "iata": "AN",
     "icao": "AAA",
     "validFrom": "1935-01-01",
-    "validTo": "2002-03-05"
+    "validTo": "1998-01-01"
   },
   {
     "name": "Ansett New Zealand",
@@ -10375,7 +10560,7 @@
     "name": "Arca Colombia",
     "iata": "ZU",
     "icao": "AKC",
-    "validFrom": "1956-01-01",
+    "validFrom": "1981-01-01",
     "validTo": "1998-01-01"
   },
   {
@@ -10389,7 +10574,7 @@
     "name": "Arctic Circle Air",
     "iata": "5F",
     "icao": "CIR",
-    "validFrom": "1973-01-01",
+    "validFrom": "2009-10-02",
     "validTo": "2012-01-01"
   },
   {
@@ -10411,7 +10596,7 @@
     "iata": "R3",
     "icao": "RME",
     "validFrom": "1991-01-01",
-    "validTo": "2004-01-01"
+    "validTo": "1992-01-01"
   },
   {
     "name": "Armenian International Airways",
@@ -10425,14 +10610,14 @@
     "iata": "Y5",
     "icao": "AWA",
     "validFrom": "2010-01-01",
-    "validTo": "2013-01-01"
+    "validTo": "2012-01-01"
   },
   {
     "name": "Aspen Airways",
     "iata": "AP",
     "icao": "ASP",
     "validFrom": "1952-01-01",
-    "validTo": "1991-01-01"
+    "validTo": "1967-01-01"
   },
   {
     "name": "Astra Airlines",
@@ -10467,14 +10652,14 @@
     "iata": "ZF",
     "icao": "HHA",
     "validFrom": "2001-01-01",
-    "validTo": "2010-01-01"
+    "validTo": "2008-01-01"
   },
   {
     "name": "Atlantic Coast Airlines",
     "iata": "DH",
     "icao": "BLR",
-    "validFrom": "1989-01-01",
-    "validTo": "2006-01-06"
+    "validFrom": "1990-07-14",
+    "validTo": "2004-06-16"
   },
   {
     "name": "Atlantic Southeast Airlines",
@@ -10516,7 +10701,7 @@
     "iata": "KK",
     "icao": "KKK",
     "validFrom": "2001-03-14",
-    "validTo": "2020-02-13"
+    "validTo": "2020-01-01"
   },
   {
     "name": "Atyrau Airways",
@@ -10537,12 +10722,13 @@
     "iata": "G6",
     "icao": "GWR",
     "validFrom": "2017-01-01",
-    "validTo": "2022-10-02"
+    "validTo": "2021-01-01"
   },
   {
     "name": "Aus-Air",
     "iata": "NO",
     "icao": "AUS",
+    "validFrom": "1973-01-01",
     "validTo": "1999-07-05"
   },
   {
@@ -10557,7 +10743,7 @@
     "iata": "XM",
     "icao": "XME",
     "validFrom": "1992-01-01",
-    "validTo": "2014-01-01"
+    "validTo": "1997-01-01"
   },
   {
     "name": "Austrian Air Services",
@@ -10571,7 +10757,7 @@
     "iata": "KZ",
     "icao": "",
     "validFrom": "1978-01-01",
-    "validTo": "1984-02-02"
+    "validTo": "1978-09-21"
   },
   {
     "name": "Avant Airlines",
@@ -10585,20 +10771,20 @@
     "iata": "VE",
     "icao": "AVE",
     "validFrom": "1943-01-01",
-    "validTo": "2005-01-01"
+    "validTo": "2003-01-01"
   },
   {
     "name": "Avia Air",
     "iata": "3R",
     "icao": "ARB",
-    "validTo": "2003-11-02"
+    "validTo": "1995-01-01"
   },
   {
     "name": "Avia Express",
     "iata": "JZ",
     "icao": "SKX",
     "validFrom": "1940-01-01",
-    "validTo": "2012-01-01"
+    "validTo": "2000-01-01"
   },
   {
     "name": "Aviaco",
@@ -10661,7 +10847,7 @@
     "iata": "Z3",
     "icao": "SMJ",
     "validFrom": "1993-01-01",
-    "validTo": "2014-01-01"
+    "validTo": "2013-01-01"
   },
   {
     "name": "Avio Linee Italiane",
@@ -10672,7 +10858,7 @@
   },
   {
     "name": "Aviogenex",
-    "iata": "JJ",
+    "iata": "",
     "icao": "AGX",
     "validFrom": "1968-05-21",
     "validTo": "2016-01-01"
@@ -10696,7 +10882,7 @@
     "iata": "V5",
     "icao": "VLI",
     "validFrom": "2005-01-01",
-    "validTo": "2009-01-01"
+    "validTo": "2008-01-01"
   },
   {
     "name": "Azur Air Germany",
@@ -10729,9 +10915,9 @@
   {
     "name": "Aéromaritime",
     "iata": "QK",
-    "icao": "QKL",
+    "icao": "",
     "validFrom": "1966-01-01",
-    "validTo": "1991-01-01"
+    "validTo": "1986-01-01"
   },
   {
     "name": "B&H Airlines",
@@ -10801,14 +10987,14 @@
     "iata": "QO",
     "icao": "AJC",
     "validFrom": "1971-01-01",
-    "validTo": "1991-03-02"
+    "validTo": "1990-01-01"
   },
   {
     "name": "Barents AirLink",
     "iata": "8N",
     "icao": "NKF",
     "validFrom": "1974-01-01",
-    "validTo": "2017-01-01"
+    "validTo": "1997-01-01"
   },
   {
     "name": "Batavia Air",
@@ -10820,7 +11006,7 @@
   {
     "name": "Batavia Air",
     "iata": "7P",
-    "icao": "BTV",
+    "icao": "",
     "validFrom": "2002-01-01",
     "validTo": "2013-02-01"
   },
@@ -10829,7 +11015,7 @@
     "iata": "6B",
     "icao": "",
     "validFrom": "1985-01-01",
-    "validTo": "2008-01-01"
+    "validTo": "2006-01-01"
   },
   {
     "name": "Bek Air",
@@ -10856,7 +11042,7 @@
     "name": "Bellview Airlines",
     "iata": "B3",
     "icao": "BLV",
-    "validFrom": "1992-01-01",
+    "validFrom": "1995-01-01",
     "validTo": "2010-01-01"
   },
   {
@@ -10884,7 +11070,7 @@
     "name": "Best Air",
     "iata": "5Q",
     "icao": "BEA",
-    "validFrom": "1999-01-01",
+    "validFrom": "2003-01-22",
     "validTo": "2010-01-01"
   },
   {
@@ -10897,7 +11083,7 @@
   {
     "name": "Bestair",
     "iata": "5F",
-    "icao": "BST",
+    "icao": "",
     "validFrom": "2006-01-01",
     "validTo": "2009-10-02"
   },
@@ -10905,12 +11091,13 @@
     "name": "Bhoja Air",
     "iata": "B4",
     "icao": "BHO",
-    "validTo": "2013-01-01"
+    "validTo": "1992-01-01"
   },
   {
     "name": "Binter CV",
     "iata": "3B",
     "icao": "NTB",
+    "validFrom": "2007-01-01",
     "validTo": "2024-04-20"
   },
   {
@@ -10946,7 +11133,7 @@
     "iata": "BV",
     "icao": "BPA",
     "validFrom": "1998-01-01",
-    "validTo": "2023-01-01"
+    "validTo": "2020-07-29"
   },
   {
     "name": "Blue Wings",
@@ -10960,7 +11147,7 @@
     "iata": "WW",
     "icao": "BMI",
     "validFrom": "2002-01-01",
-    "validTo": "2012-09-10"
+    "validTo": "2012-01-01"
   },
   {
     "name": "Bonaire Express",
@@ -10978,15 +11165,9 @@
   },
   {
     "name": "Borneo Airways",
-    "iata": "BI",
-    "icao": "RBA",
-    "validFrom": "1997-01-01",
-    "validTo": "2000-01-01"
-  },
-  {
-    "name": "Borneo Airways",
     "iata": "AB",
     "icao": "",
+    "validFrom": "1965-04-02",
     "validTo": "1966-01-01"
   },
   {
@@ -11027,7 +11208,7 @@
     "name": "Bouraq Indonesia Airlines",
     "iata": "BO",
     "icao": "BOU",
-    "validFrom": "1970-01-01",
+    "validFrom": "1995-01-01",
     "validTo": "2006-01-01"
   },
   {
@@ -11042,7 +11223,7 @@
     "iata": "BU",
     "icao": "BRA",
     "validFrom": "1946-03-26",
-    "validTo": "2004-05-02"
+    "validTo": "2004-01-01"
   },
   {
     "name": "Braniff (1983–1989)",
@@ -11077,7 +11258,7 @@
     "iata": "N7",
     "icao": "NHG",
     "validFrom": "2006-01-01",
-    "validTo": "2014-01-01"
+    "validTo": "2011-01-01"
   },
   {
     "name": "Bravo Airlines",
@@ -11098,7 +11279,7 @@
     "iata": "BY",
     "icao": "BAL",
     "validFrom": "1961-01-01",
-    "validTo": "2005-11-02"
+    "validTo": "1962-01-01"
   },
   {
     "name": "British Air Ferries",
@@ -11112,21 +11293,14 @@
     "iata": "KT",
     "icao": "",
     "validFrom": "1969-01-01",
-    "validTo": "1989-01-01"
+    "validTo": "1988-01-01"
   },
   {
     "name": "British Airways Limited",
-    "iata": "BA",
+    "iata": "",
     "icao": "BAT",
     "validFrom": "2012-01-01",
     "validTo": "2016-01-01"
-  },
-  {
-    "name": "British Asia Airways",
-    "iata": "BR",
-    "icao": "BAW",
-    "validFrom": "1993-01-01",
-    "validTo": "2001-12-02"
   },
   {
     "name": "British Caledonian",
@@ -11159,9 +11333,9 @@
   {
     "name": "British Island Airways",
     "iata": "UK",
-    "icao": "BIA",
+    "icao": "",
     "validFrom": "1970-07-01",
-    "validTo": "1981-01-01"
+    "validTo": "1980-01-01"
   },
   {
     "name": "British Island Airways (1982)",
@@ -11189,49 +11363,49 @@
     "iata": "W9",
     "icao": "BNW",
     "validFrom": "2001-01-01",
-    "validTo": "2007-01-01"
+    "validTo": "2004-01-01"
   },
   {
     "name": "British Overseas Airways Corporation",
     "iata": "BA",
     "icao": "",
     "validFrom": "1939-01-01",
-    "validTo": "1974-04-02"
+    "validTo": "1974-03-31"
   },
   {
     "name": "British United Air Ferries",
     "iata": "VF",
     "icao": "BAF",
     "validFrom": "1963-01-01",
-    "validTo": "1967-10-02"
+    "validTo": "1967-10-01"
   },
   {
     "name": "British United Airways",
     "iata": "BR",
     "icao": "BUA",
     "validFrom": "1960-07-01",
-    "validTo": "1971-01-01"
+    "validTo": "1970-01-01"
   },
   {
     "name": "British United Island Airways",
     "iata": "UK",
     "icao": "",
     "validFrom": "1968-11-01",
-    "validTo": "1970-07-02"
+    "validTo": "1970-07-01"
   },
   {
     "name": "Britt Airways",
     "iata": "RU",
     "icao": "BTA",
     "validFrom": "1964-01-01",
-    "validTo": "1997-01-01"
+    "validTo": "1994-01-01"
   },
   {
     "name": "Bukovyna Airlines",
     "iata": "BQ",
     "icao": "BKV",
-    "validFrom": "1999-01-01",
-    "validTo": "2021-02-02"
+    "validFrom": "2009-01-01",
+    "validTo": "2020-01-01"
   },
   {
     "name": "Bulair",
@@ -11252,13 +11426,13 @@
     "iata": "UB",
     "icao": "UBA",
     "validFrom": "1972-12-01",
-    "validTo": "1989-04-02"
+    "validTo": "1989-04-01"
   },
   {
     "name": "Buryat Airlines",
     "iata": "U4",
     "icao": "BUN",
-    "validFrom": "1993-01-01",
+    "validFrom": "2009-01-01",
     "validTo": "2018-01-01"
   },
   {
@@ -11266,7 +11440,7 @@
     "iata": "4P",
     "icao": "ABB",
     "validFrom": "1998-01-01",
-    "validTo": "2008-01-01"
+    "validTo": "2001-01-01"
   },
   {
     "name": "Business Aviation Center",
@@ -11290,13 +11464,6 @@
     "validTo": "1993-01-01"
   },
   {
-    "name": "Buta Airways",
-    "iata": "J2",
-    "icao": "AHY",
-    "validFrom": "2016-12-14",
-    "validTo": "2023-10-02"
-  },
-  {
     "name": "Buzz",
     "iata": "UK",
     "icao": "BUZ",
@@ -11307,13 +11474,13 @@
     "name": "Buzz Airways",
     "iata": "1X",
     "icao": "VTE",
-    "validTo": "2018-01-01"
+    "validTo": "2010-05-17"
   },
   {
     "name": "CAAC Airlines",
     "iata": "CA",
     "icao": "CCA",
-    "validFrom": "1953-01-01",
+    "validFrom": "1971-01-01",
     "validTo": "1987-01-31"
   },
   {
@@ -11327,7 +11494,7 @@
     "name": "CMC Aviation",
     "iata": "JX",
     "icao": "",
-    "validTo": "2012-01-01"
+    "validTo": "2007-01-01"
   },
   {
     "name": "COSARA",
@@ -11347,21 +11514,21 @@
     "name": "Caledonian Airways",
     "iata": "KT",
     "icao": "CKT",
-    "validFrom": "1988-01-01",
+    "validFrom": "1996-10-02",
     "validTo": "2001-01-01"
   },
   {
     "name": "California Pacific Airlines",
     "iata": "4A",
     "icao": "DYN",
-    "validFrom": "2009-04-01",
+    "validFrom": "2014-01-01",
     "validTo": "2019-01-18"
   },
   {
     "name": "Cambodia Airlines",
     "iata": "Y6",
     "icao": "CCL",
-    "validFrom": "1997-01-01",
+    "validFrom": "2013-02-01",
     "validTo": "2015-01-01"
   },
   {
@@ -11390,7 +11557,7 @@
     "iata": "2T",
     "icao": "CMM",
     "validFrom": "1988-01-01",
-    "validTo": "2001-11-09"
+    "validTo": "1998-01-01"
   },
   {
     "name": "Canadian Airlines International",
@@ -11404,7 +11571,7 @@
     "iata": "CP",
     "icao": "CPC",
     "validFrom": "1942-01-01",
-    "validTo": "1988-01-01"
+    "validTo": "1987-01-01"
   },
   {
     "name": "Canadian Regional Airlines",
@@ -11418,7 +11585,7 @@
     "iata": "FW",
     "icao": "CNM",
     "validFrom": "1998-01-01",
-    "validTo": "2001-01-01"
+    "validTo": "1999-01-01"
   },
   {
     "name": "Capital Airlines",
@@ -11446,7 +11613,7 @@
     "iata": "8L",
     "icao": "CGP",
     "validFrom": "2001-01-01",
-    "validTo": "2009-01-01"
+    "validTo": "2004-01-01"
   },
   {
     "name": "CargoLogic Germany",
@@ -11466,7 +11633,7 @@
     "name": "Carib Aviation",
     "iata": "3Q",
     "icao": "DEL",
-    "validFrom": "1972-01-01",
+    "validFrom": "2004-01-01",
     "validTo": "2009-01-01"
   },
   {
@@ -11502,7 +11669,7 @@
     "iata": "OC",
     "icao": "ABL",
     "validFrom": "2005-01-01",
-    "validTo": "2009-01-01"
+    "validTo": "2007-01-01"
   },
   {
     "name": "Centennial Airlines",
@@ -11536,7 +11703,7 @@
     "name": "Centre-Avia",
     "iata": "J7",
     "icao": "CVC",
-    "validFrom": "2000-01-01",
+    "validFrom": "2009-01-01",
     "validTo": "2011-01-01"
   },
   {
@@ -11558,7 +11725,7 @@
     "iata": "MG",
     "icao": "CCP",
     "validFrom": "1995-01-01",
-    "validTo": "2008-06-01"
+    "validTo": "2007-01-01"
   },
   {
     "name": "Channel Airways",
@@ -11572,7 +11739,7 @@
     "iata": "LS",
     "icao": "EXS",
     "validFrom": "1978-01-01",
-    "validTo": "2007-01-01"
+    "validTo": "2006-01-01"
   },
   {
     "name": "Charlan Air Charter",
@@ -11600,7 +11767,7 @@
     "iata": "CS",
     "icao": "CSA",
     "validFrom": "1934-01-01",
-    "validTo": "1954-01-01"
+    "validTo": "1935-01-01"
   },
   {
     "name": "China Eastern Yunnan Airlines",
@@ -11649,7 +11816,7 @@
     "iata": "XO",
     "icao": "CXJ",
     "validFrom": "1985-01-01",
-    "validTo": "2004-01-01"
+    "validTo": "2001-01-01"
   },
   {
     "name": "Cielos Airlines",
@@ -11663,14 +11830,14 @@
     "iata": "QI",
     "icao": "CIM",
     "validFrom": "1950-01-01",
-    "validTo": "2013-01-01"
+    "validTo": "2012-01-01"
   },
   {
     "name": "Cirrus Airlines",
     "iata": "C9",
     "icao": "RUS",
     "validFrom": "1995-01-01",
-    "validTo": "2013-01-01"
+    "validTo": "2012-01-01"
   },
   {
     "name": "City Airline",
@@ -11690,14 +11857,14 @@
     "name": "City Connexion Airlines",
     "iata": "G3",
     "icao": "CIX",
-    "validTo": "2001-01-01"
+    "validTo": "1992-01-01"
   },
   {
     "name": "City Star Airlines",
     "iata": "X9",
     "icao": "ISL",
     "validFrom": "2004-01-01",
-    "validTo": "2009-01-01"
+    "validTo": "2005-02-11"
   },
   {
     "name": "City-Air",
@@ -11738,7 +11905,7 @@
     "name": "Club Air",
     "iata": "6P",
     "icao": "ISG",
-    "validFrom": "2002-01-01",
+    "validFrom": "2008-01-01",
     "validTo": "2011-01-01"
   },
   {
@@ -11746,14 +11913,14 @@
     "iata": "BX",
     "icao": "CST",
     "validFrom": "1975-01-01",
-    "validTo": "1989-01-01"
+    "validTo": "1988-01-01"
   },
   {
     "name": "Coast Air",
     "iata": "BX",
     "icao": "CST",
     "validFrom": "1988-01-01",
-    "validTo": "2009-01-01"
+    "validTo": "2007-01-01"
   },
   {
     "name": "Cochise Airlines",
@@ -11795,7 +11962,7 @@
     "iata": "VF",
     "icao": "TF",
     "validFrom": "1946-01-01",
-    "validTo": "1971-01-01"
+    "validTo": "1963-01-01"
   },
   {
     "name": "Compass Airlines",
@@ -11815,7 +11982,7 @@
     "name": "Congo Airlines",
     "iata": "EO",
     "icao": "ALX",
-    "validTo": "1995-01-01"
+    "validTo": "1973-01-01"
   },
   {
     "name": "Congo Express",
@@ -11836,20 +12003,20 @@
     "iata": "CQ",
     "icao": "CIN",
     "validFrom": "1995-01-01",
-    "validTo": "1999-12-04"
+    "validTo": "1998-01-01"
   },
   {
     "name": "Contact Air",
     "iata": "C3",
     "icao": "KIS",
     "validFrom": "1974-01-01",
-    "validTo": "2013-01-01"
+    "validTo": "1994-01-01"
   },
   {
     "name": "Conti-Flug",
     "iata": "DD",
     "icao": "EPC",
-    "validFrom": "1964-01-01",
+    "validFrom": "1989-01-01",
     "validTo": "1995-01-01"
   },
   {
@@ -11868,7 +12035,7 @@
   },
   {
     "name": "Continental Airways",
-    "iata": "PC",
+    "iata": "",
     "icao": "PVV",
     "validFrom": "1995-01-01",
     "validTo": "2012-01-01"
@@ -11892,7 +12059,7 @@
     "iata": "OR",
     "icao": "CRF",
     "validFrom": "1996-01-01",
-    "validTo": "2008-01-01"
+    "validTo": "2005-01-01"
   },
   {
     "name": "Cronus Airlines",
@@ -11906,7 +12073,7 @@
     "iata": "LX",
     "icao": "CRX",
     "validFrom": "1975-01-01",
-    "validTo": "2003-01-01"
+    "validTo": "2002-04-01"
   },
   {
     "name": "Crossair Europe",
@@ -11920,13 +12087,13 @@
     "iata": "J6",
     "icao": "VCR",
     "validFrom": "2001-01-01",
-    "validTo": "2011-01-01"
+    "validTo": "2009-01-01"
   },
   {
     "name": "Custom Air Transport",
     "iata": "5R",
     "icao": "CTT",
-    "validFrom": "1995-01-01",
+    "validFrom": "2012-01-01",
     "validTo": "2013-01-01"
   },
   {
@@ -11934,7 +12101,7 @@
     "iata": "YK",
     "icao": "KYV",
     "validFrom": "1974-01-01",
-    "validTo": "2010-06-22"
+    "validTo": "2003-01-01"
   },
   {
     "name": "Czech Connect Airlines",
@@ -11947,8 +12114,8 @@
     "name": "DAS Air Cargo",
     "iata": "WD",
     "icao": "DSR",
-    "validFrom": "1983-01-01",
-    "validTo": "2008-01-01"
+    "validFrom": "1999-01-01",
+    "validTo": "2007-01-01"
   },
   {
     "name": "DETA Air",
@@ -11968,7 +12135,7 @@
     "name": "Dagestan Airlines",
     "iata": "N2",
     "icao": "DAG",
-    "validFrom": "1994-01-01",
+    "validFrom": "2004-01-01",
     "validTo": "2011-12-20"
   },
   {
@@ -11990,7 +12157,7 @@
     "iata": "DA",
     "icao": "DAN",
     "validFrom": "1953-01-01",
-    "validTo": "1993-01-01"
+    "validTo": "1969-01-01"
   },
   {
     "name": "Danair",
@@ -12010,14 +12177,14 @@
     "name": "Dart",
     "iata": "D4",
     "icao": "DAT",
-    "validFrom": "1997-01-01",
+    "validFrom": "2006-11-07",
     "validTo": "2019-01-01"
   },
   {
     "name": "Darwin Airline",
     "iata": "F7",
     "icao": "DWT",
-    "validFrom": "2003-01-01",
+    "validFrom": "2012-01-01",
     "validTo": "2017-12-13"
   },
   {
@@ -12046,27 +12213,20 @@
     "iata": "QG",
     "icao": "DAT",
     "validFrom": "1967-01-01",
-    "validTo": "2003-01-01"
-  },
-  {
-    "name": "Delta Express",
-    "iata": "DL",
-    "icao": "DAL",
-    "validFrom": "1996-01-01",
-    "validTo": "2004-01-01"
+    "validTo": "2001-01-01"
   },
   {
     "name": "Denim Air",
     "iata": "J7",
     "icao": "DNM",
-    "validFrom": "2010-01-01",
+    "validFrom": "2016-01-01",
     "validTo": "2016-11-02"
   },
   {
     "name": "Diamond Sakha Airlines",
     "iata": "D8",
     "icao": "DSL",
-    "validTo": "1999-01-01"
+    "validTo": "1996-01-01"
   },
   {
     "name": "Dinar Líneas Aéreas",
@@ -12086,7 +12246,7 @@
     "name": "Dirgantara Air Service",
     "iata": "AW",
     "icao": "DIR",
-    "validFrom": "1971-01-01",
+    "validFrom": "1993-01-01",
     "validTo": "2010-01-01"
   },
   {
@@ -12122,14 +12282,14 @@
     "iata": "7D",
     "icao": "UDC",
     "validFrom": "2003-01-01",
-    "validTo": "2013-01-15"
+    "validTo": "2009-01-01"
   },
   {
     "name": "Dubrovnik Airline",
     "iata": "2D",
     "icao": "DBK",
     "validFrom": "2004-01-01",
-    "validTo": "2011-10-24"
+    "validTo": "2010-01-01"
   },
   {
     "name": "Duo Airways",
@@ -12142,7 +12302,7 @@
     "name": "Dutch Antilles Express",
     "iata": "9H",
     "icao": "DNL",
-    "validFrom": "2005-01-01",
+    "validFrom": "2009-11-06",
     "validTo": "2013-09-20"
   },
   {
@@ -12171,7 +12331,7 @@
     "iata": "S8",
     "icao": "ELK",
     "validFrom": "1991-01-01",
-    "validTo": "2002-01-01"
+    "validTo": "1992-01-01"
   },
   {
     "name": "EUjet",
@@ -12182,7 +12342,7 @@
   },
   {
     "name": "Eagle Airways",
-    "iata": "NZ",
+    "iata": "",
     "icao": "EAG",
     "validFrom": "1969-01-01",
     "validTo": "2016-08-27"
@@ -12199,7 +12359,7 @@
     "iata": "EC",
     "icao": "JND",
     "validFrom": "1945-01-01",
-    "validTo": "1978-01-01"
+    "validTo": "1977-06-01"
   },
   {
     "name": "East Air",
@@ -12239,6 +12399,7 @@
     "name": "Eastland Air",
     "iata": "DK",
     "icao": "ILA",
+    "validFrom": "1995-01-01",
     "validTo": "2004-01-01"
   },
   {
@@ -12267,7 +12428,7 @@
     "iata": "EU",
     "icao": "EEA",
     "validFrom": "1957-01-01",
-    "validTo": "2007-01-01"
+    "validTo": "2005-07-27"
   },
   {
     "name": "Efly",
@@ -12288,7 +12449,7 @@
     "iata": "G3",
     "icao": "JEM",
     "validFrom": "1992-01-01",
-    "validTo": "2007-01-01"
+    "validTo": "2001-01-15"
   },
   {
     "name": "Emery Worldwide",
@@ -12309,7 +12470,7 @@
     "iata": "TL",
     "icao": "",
     "validFrom": "1970-01-01",
-    "validTo": "2005-11-02"
+    "validTo": "1978-01-01"
   },
   {
     "name": "Eos Airlines",
@@ -12330,7 +12491,7 @@
     "iata": "YE",
     "icao": "IRY",
     "validFrom": "2005-01-01",
-    "validTo": "2014-01-01"
+    "validTo": "2012-01-01"
   },
   {
     "name": "Esen Air",
@@ -12364,7 +12525,7 @@
     "name": "Euro City Line",
     "iata": "LP",
     "icao": "",
-    "validFrom": "1985-01-01",
+    "validFrom": "1993-01-01",
     "validTo": "1996-01-01"
   },
   {
@@ -12372,7 +12533,7 @@
     "iata": "6M",
     "icao": "EUP",
     "validFrom": "1995-01-01",
-    "validTo": "2010-01-01"
+    "validTo": "2006-01-01"
   },
   {
     "name": "EuroManx",
@@ -12400,7 +12561,7 @@
     "iata": "UI",
     "icao": "ECA",
     "validFrom": "1992-01-01",
-    "validTo": "2010-11-05"
+    "validTo": "2001-01-01"
   },
   {
     "name": "Eurodirect",
@@ -12413,7 +12574,7 @@
     "name": "Eurofly",
     "iata": "GJ",
     "icao": "EEZ",
-    "validFrom": "1989-01-01",
+    "validFrom": "2001-01-01",
     "validTo": "2010-02-28"
   },
   {
@@ -12449,14 +12610,14 @@
     "iata": "E2",
     "icao": "",
     "validFrom": "1992-01-01",
-    "validTo": "1999-01-01"
+    "validTo": "1997-01-01"
   },
   {
     "name": "Evergreen International Airlines",
     "iata": "EZ",
     "icao": "EIA",
     "validFrom": "1960-01-01",
-    "validTo": "2014-01-01"
+    "validTo": "1978-01-01"
   },
   {
     "name": "Executive Airlines",
@@ -12470,13 +12631,13 @@
     "iata": "IH",
     "icao": "FCN",
     "validFrom": "1986-01-01",
-    "validTo": "2007-01-01"
+    "validTo": "2005-01-01"
   },
   {
     "name": "Falcon Air Express",
     "iata": "6F",
     "icao": "FAO",
-    "validFrom": "1995-01-01",
+    "validFrom": "2012-01-01",
     "validTo": "2016-01-01"
   },
   {
@@ -12498,7 +12659,7 @@
     "iata": "FN",
     "icao": "FTZ",
     "validFrom": "2011-01-01",
-    "validTo": "2019-11-26"
+    "validTo": "2015-01-01"
   },
   {
     "name": "Fil-Asian Airways",
@@ -12519,7 +12680,7 @@
     "iata": "FC",
     "icao": "FCM",
     "validFrom": "1993-01-01",
-    "validTo": "2012-01-01"
+    "validTo": "1995-01-01"
   },
   {
     "name": "First Cambodia Airlines",
@@ -12532,15 +12693,15 @@
     "name": "First Choice Airways",
     "iata": "DP",
     "icao": "FCA",
-    "validFrom": "1987-01-01",
-    "validTo": "2009-01-01"
+    "validFrom": "2005-01-01",
+    "validTo": "2006-01-01"
   },
   {
     "name": "Fischer Air",
     "iata": "8F",
     "icao": "FFR",
     "validFrom": "1996-01-01",
-    "validTo": "2016-01-01"
+    "validTo": "2008-01-01"
   },
   {
     "name": "Flandre Air",
@@ -12561,13 +12722,13 @@
     "iata": "JH",
     "icao": "FFX",
     "validFrom": "2006-01-01",
-    "validTo": "2011-01-01"
+    "validTo": "2008-01-01"
   },
   {
     "name": "Flight Alaska",
     "iata": "4Y",
     "icao": "TUD",
-    "validFrom": "1955-01-01",
+    "validFrom": "2011-01-01",
     "validTo": "2017-03-06"
   },
   {
@@ -12575,13 +12736,13 @@
     "iata": "YC",
     "icao": "FWQ",
     "validFrom": "1987-01-01",
-    "validTo": "2002-01-01"
+    "validTo": "1997-01-01"
   },
   {
     "name": "Flightline",
     "iata": "B5",
     "icao": "FLT",
-    "validFrom": "1989-04-01",
+    "validFrom": "2004-07-02",
     "validTo": "2008-12-04"
   },
   {
@@ -12589,7 +12750,7 @@
     "iata": "GM",
     "icao": "",
     "validFrom": "1991-01-01",
-    "validTo": "1994-04-12"
+    "validTo": "1994-01-01"
   },
   {
     "name": "Florida Airlines",
@@ -12603,7 +12764,7 @@
     "iata": "PA",
     "icao": "FCL",
     "validFrom": "1995-01-01",
-    "validTo": "2010-07-02"
+    "validTo": "1996-01-01"
   },
   {
     "name": "Florida Express",
@@ -12624,7 +12785,7 @@
     "iata": "F2",
     "icao": "FLM",
     "validFrom": "2002-01-01",
-    "validTo": "2008-01-01"
+    "validTo": "2004-01-01"
   },
   {
     "name": "Fly Aruba",
@@ -12637,6 +12798,7 @@
     "name": "Fly Blue Crane",
     "iata": "7B",
     "icao": "FCO",
+    "validFrom": "2011-01-18",
     "validTo": "2017-03-10"
   },
   {
@@ -12693,7 +12855,7 @@
     "iata": "F5",
     "icao": "",
     "validFrom": "2009-01-01",
-    "validTo": "2014-04-02"
+    "validTo": "2012-01-01"
   },
   {
     "name": "FlyCongo",
@@ -12720,7 +12882,7 @@
     "name": "FlyNordic",
     "iata": "LF",
     "icao": "NDC",
-    "validFrom": "1996-01-01",
+    "validFrom": "2002-01-01",
     "validTo": "2009-01-01"
   },
   {
@@ -12741,7 +12903,7 @@
     "name": "Flybmi",
     "iata": "BM",
     "icao": "BMR",
-    "validFrom": "1987-01-01",
+    "validFrom": "2010-01-29",
     "validTo": "2019-02-17"
   },
   {
@@ -12756,14 +12918,14 @@
     "iata": "MT",
     "icao": "FCL",
     "validFrom": "1996-01-01",
-    "validTo": "2001-01-01"
+    "validTo": "2000-01-01"
   },
   {
     "name": "Flyjet",
     "iata": "Y7",
     "icao": "FJE",
     "validFrom": "2002-01-01",
-    "validTo": "2008-01-01"
+    "validTo": "2006-01-01"
   },
   {
     "name": "Flyr",
@@ -12783,14 +12945,14 @@
     "name": "Formosa Airlines",
     "iata": "VY",
     "icao": "FOS",
-    "validFrom": "1966-05-05",
+    "validFrom": "1989-01-01",
     "validTo": "1999-08-09"
   },
   {
     "name": "Four Star Air Cargo",
     "iata": "HK",
     "icao": "FSC",
-    "validFrom": "1982-01-01",
+    "validFrom": "1992-01-01",
     "validTo": "2010-01-01"
   },
   {
@@ -12805,14 +12967,14 @@
     "iata": "SJ",
     "icao": "FOM",
     "validFrom": "1995-01-01",
-    "validTo": "2008-03-31"
+    "validTo": "2003-01-01"
   },
   {
     "name": "Freedom Airlines",
     "iata": "F8",
     "icao": "FRL",
     "validFrom": "2002-01-01",
-    "validTo": "2011-01-01"
+    "validTo": "2005-01-01"
   },
   {
     "name": "Frontier Airlines",
@@ -12840,7 +13002,7 @@
     "iata": "FH",
     "icao": "FUA",
     "validFrom": "1989-01-01",
-    "validTo": "2008-09-08"
+    "validTo": "2001-01-01"
   },
   {
     "name": "GB Airways",
@@ -12889,7 +13051,7 @@
     "iata": "G7",
     "icao": "GNF",
     "validFrom": "1998-01-01",
-    "validTo": "2005-01-01"
+    "validTo": "2004-01-01"
   },
   {
     "name": "Gemini Air Cargo",
@@ -12938,7 +13100,7 @@
     "iata": "GH",
     "icao": "",
     "validFrom": "1958-01-01",
-    "validTo": "2015-12-02"
+    "validTo": "2008-01-01"
   },
   {
     "name": "Gill Airways",
@@ -12973,21 +13135,14 @@
     "iata": "GO",
     "icao": "GOE",
     "validFrom": "1997-01-01",
-    "validTo": "2006-01-01"
-  },
-  {
-    "name": "Go!",
-    "iata": "YV",
-    "icao": "ASH",
-    "validFrom": "2005-01-01",
-    "validTo": "2014-04-02"
+    "validTo": "2004-01-01"
   },
   {
     "name": "Golden Air",
     "iata": "DC",
     "icao": "GAO",
     "validFrom": "1976-01-01",
-    "validTo": "2013-01-01"
+    "validTo": "2001-01-01"
   },
   {
     "name": "Golden West Airlines",
@@ -13000,7 +13155,7 @@
     "name": "Gomelavia",
     "iata": "YD",
     "icao": "GOM",
-    "validFrom": "1996-01-01",
+    "validFrom": "2011-01-01",
     "validTo": "2012-01-01"
   },
   {
@@ -13050,13 +13205,13 @@
     "iata": "WK",
     "icao": "GRN",
     "validFrom": "1990-01-01",
-    "validTo": "1997-01-01"
+    "validTo": "1995-01-01"
   },
   {
     "name": "Gryphon Airlines",
     "iata": "6P",
     "icao": "VOS",
-    "validTo": "2013-01-01"
+    "validTo": "1983-01-01"
   },
   {
     "name": "GuardAir",
@@ -13091,14 +13246,7 @@
     "iata": "G4",
     "icao": "CGH",
     "validFrom": "1991-01-01",
-    "validTo": "1999-01-01"
-  },
-  {
-    "name": "Gulf Traveller",
-    "iata": "GF",
-    "icao": "GFA",
-    "validFrom": "2003-01-01",
-    "validTo": "2008-01-01"
+    "validTo": "1997-01-01"
   },
   {
     "name": "Gulfstream International Airlines",
@@ -13168,14 +13316,14 @@
     "iata": "HX",
     "icao": "HLE",
     "validFrom": "1987-01-01",
-    "validTo": "1989-01-01"
+    "validTo": "1988-04-15"
   },
   {
     "name": "Hapag-Lloyd Express",
     "iata": "X3",
     "icao": "HLX",
     "validFrom": "2002-01-01",
-    "validTo": "2008-01-01"
+    "validTo": "2007-01-15"
   },
   {
     "name": "Hapag-Lloyd Flug",
@@ -13224,11 +13372,11 @@
     "iata": "ZU",
     "icao": "HCY",
     "validFrom": "1999-01-01",
-    "validTo": "2006-11-01"
+    "validTo": "2006-01-01"
   },
   {
     "name": "Helitrans",
-    "iata": "9I",
+    "iata": "",
     "icao": "HTA",
     "validFrom": "1998-10-26",
     "validTo": "2025-03-04"
@@ -13238,7 +13386,7 @@
     "iata": "H9",
     "icao": "HTH",
     "validFrom": "2010-01-01",
-    "validTo": "2014-10-02"
+    "validTo": "2014-01-01"
   },
   {
     "name": "Hellas Jet",
@@ -13250,7 +13398,7 @@
   {
     "name": "Hellas Jet",
     "iata": "T4",
-    "icao": "HEJ",
+    "icao": "",
     "validFrom": "2003-01-01",
     "validTo": "2011-01-01"
   },
@@ -13279,21 +13427,21 @@
     "name": "Henan Airlines",
     "iata": "VD",
     "icao": "KPA",
-    "validFrom": "2006-01-01",
+    "validFrom": "2009-01-01",
     "validTo": "2013-08-02"
   },
   {
     "name": "Hermes Airlines",
     "iata": "H3",
     "icao": "HRM",
-    "validFrom": "2011-01-01",
+    "validFrom": "2016-01-01",
     "validTo": "2016-02-16"
   },
   {
     "name": "Hermes Aviation",
     "iata": "H3",
     "icao": "HME",
-    "validFrom": "2014-01-01",
+    "validFrom": "2015-02-02",
     "validTo": "2016-01-01"
   },
   {
@@ -13307,7 +13455,7 @@
     "name": "Hibernian Airlines (2017)",
     "iata": "HG",
     "icao": "HBN",
-    "validFrom": "2017-04-06",
+    "validFrom": "2018-01-01",
     "validTo": "2025-01-01"
   },
   {
@@ -13315,7 +13463,7 @@
     "iata": "8H",
     "icao": "HWY",
     "validFrom": "1997-01-01",
-    "validTo": "2010-03-25"
+    "validTo": "2008-01-01"
   },
   {
     "name": "Highland Express Airways",
@@ -13350,7 +13498,7 @@
     "iata": "ZS",
     "icao": "HIS",
     "validFrom": "1981-01-01",
-    "validTo": "2001-01-01"
+    "validTo": "1995-01-01"
   },
   {
     "name": "Hola Airlines",
@@ -13371,19 +13519,19 @@
     "iata": "HL",
     "icao": "HLE",
     "validFrom": "1983-01-01",
-    "validTo": "1988-01-01"
+    "validTo": "1987-01-01"
   },
   {
     "name": "HolidayJet",
     "iata": "GM",
     "icao": "GSW",
-    "validTo": "2015-11-02"
+    "validTo": "1991-01-01"
   },
   {
     "name": "Holidays Czech Airlines",
     "iata": "HC",
     "icao": "HCC",
-    "validFrom": "1995-01-01",
+    "validFrom": "2013-01-01",
     "validTo": "2015-01-01"
   },
   {
@@ -13404,6 +13552,7 @@
     "name": "Horizon Airlines",
     "iata": "BN",
     "icao": "HZA",
+    "validFrom": "1990-01-01",
     "validTo": "2004-03-02"
   },
   {
@@ -13438,7 +13587,7 @@
     "iata": "HW",
     "icao": "",
     "validFrom": "2002-01-01",
-    "validTo": "2013-01-01"
+    "validTo": "2004-01-01"
   },
   {
     "name": "Iceland Express",
@@ -13452,7 +13601,7 @@
     "iata": "IK",
     "icao": "ITX",
     "validFrom": "1994-10-06",
-    "validTo": "2009-11-24"
+    "validTo": "1995-01-01"
   },
   {
     "name": "Imperial Airlines",
@@ -13479,7 +13628,7 @@
     "name": "Independence Air",
     "iata": "DH",
     "icao": "IDE",
-    "validFrom": "1989-01-01",
+    "validFrom": "2004-06-16",
     "validTo": "2006-01-06"
   },
   {
@@ -13508,7 +13657,7 @@
     "iata": "JP",
     "icao": "",
     "validFrom": "1961-01-01",
-    "validTo": "1987-01-01"
+    "validTo": "1961-03-14"
   },
   {
     "name": "Intair",
@@ -13541,7 +13690,7 @@
     "name": "Interavia Airlines",
     "iata": "ZA",
     "icao": "SUW",
-    "validFrom": "1998-01-01",
+    "validFrom": "2002-01-01",
     "validTo": "2009-01-01"
   },
   {
@@ -13555,7 +13704,7 @@
     "name": "Intercontinental de Aviación",
     "iata": "RS",
     "icao": "ICT",
-    "validFrom": "1960-10-16",
+    "validFrom": "2004-11-02",
     "validTo": "2006-01-01"
   },
   {
@@ -13584,7 +13733,7 @@
     "iata": "6I",
     "icao": "IBZ",
     "validFrom": "1983-01-01",
-    "validTo": "2008-01-01"
+    "validTo": "1992-01-01"
   },
   {
     "name": "Intra Airways",
@@ -13595,7 +13744,7 @@
   },
   {
     "name": "Inversija",
-    "iata": "IA",
+    "iata": "",
     "icao": "INV",
     "validFrom": "1991-01-01",
     "validTo": "2013-01-01"
@@ -13626,7 +13775,7 @@
     "iata": "HH",
     "icao": "ICB",
     "validFrom": "1991-01-01",
-    "validTo": "2005-01-01"
+    "validTo": "1998-01-01"
   },
   {
     "name": "Islas Airways",
@@ -13645,16 +13794,16 @@
   {
     "name": "ItAli Airlines S.p.A.",
     "iata": "FS",
-    "icao": "ACL",
+    "icao": "",
     "validFrom": "2003-01-01",
-    "validTo": "2011-03-12"
+    "validTo": "2011-01-01"
   },
   {
     "name": "Italy First",
     "iata": "IF",
     "icao": "IFS",
     "validFrom": "1999-01-01",
-    "validTo": "2005-01-01"
+    "validTo": "2002-01-01"
   },
   {
     "name": "Itavia",
@@ -13710,13 +13859,13 @@
     "iata": "JD",
     "icao": "JAS",
     "validFrom": "1988-04-01",
-    "validTo": "2006-10-02"
+    "validTo": "2004-04-01"
   },
   {
     "name": "Japan Airlines Domestic",
     "iata": "JD",
     "icao": "JFL",
-    "validFrom": "2004-01-01",
+    "validFrom": "2004-04-01",
     "validTo": "2007-01-01"
   },
   {
@@ -13724,7 +13873,7 @@
     "iata": "EG",
     "icao": "JAA",
     "validFrom": "1975-01-01",
-    "validTo": "2009-01-01"
+    "validTo": "2007-01-01"
   },
   {
     "name": "Jasmin Airways",
@@ -13738,14 +13887,7 @@
     "iata": "JU",
     "icao": "JAT",
     "validFrom": "1927-06-17",
-    "validTo": "2013-10-27"
-  },
-  {
-    "name": "Jat Airways AVIO Taxi",
-    "iata": "JU",
-    "icao": "JAT",
-    "validFrom": "2002-01-01",
-    "validTo": "2011-01-01"
+    "validTo": "2013-10-26"
   },
   {
     "name": "Jersey Airlines",
@@ -13787,14 +13929,14 @@
     "iata": "SG",
     "icao": "JGO",
     "validFrom": "2001-01-01",
-    "validTo": "2006-01-01"
+    "validTo": "2005-03-12"
   },
   {
     "name": "Jetstar Hong Kong",
     "iata": "JM",
     "icao": "JKT",
     "validFrom": "2012-01-01",
-    "validTo": "2016-01-01"
+    "validTo": "2013-01-01"
   },
   {
     "name": "Jetstream Express",
@@ -13807,7 +13949,7 @@
     "name": "Jett8 Airlines",
     "iata": "JX",
     "icao": "JEC",
-    "validFrom": "2006-01-01",
+    "validFrom": "2008-01-01",
     "validTo": "2013-01-01"
   },
   {
@@ -13815,7 +13957,7 @@
     "iata": "JF",
     "icao": "",
     "validFrom": "1926-01-01",
-    "validTo": "1976-01-01"
+    "validTo": "1956-01-01"
   },
   {
     "name": "Jordan Airways",
@@ -13836,28 +13978,28 @@
     "iata": "G7",
     "icao": "KAO",
     "validFrom": "1991-01-01",
-    "validTo": "2016-01-01"
+    "validTo": "1998-01-01"
   },
   {
     "name": "KD Avia",
     "iata": "KD",
     "icao": "KNI",
     "validFrom": "1945-01-01",
-    "validTo": "2009-09-09"
+    "validTo": "1970-07-01"
   },
   {
     "name": "KLM uk",
     "iata": "UK",
     "icao": "UKA",
     "validFrom": "1998-01-01",
-    "validTo": "2002-11-02"
+    "validTo": "1999-01-01"
   },
   {
     "name": "Kabo Air",
     "iata": "N9",
     "icao": "QNK",
     "validFrom": "1980-01-01",
-    "validTo": "2018-01-01"
+    "validTo": "2005-01-01"
   },
   {
     "name": "Kampuchea Airlines",
@@ -13878,14 +14020,14 @@
     "iata": "KR",
     "icao": "KAR",
     "validFrom": "1950-01-01",
-    "validTo": "1997-01-01"
+    "validTo": "1976-01-01"
   },
   {
     "name": "Karat",
     "iata": "V2",
     "icao": "AKT",
     "validFrom": "1993-01-01",
-    "validTo": "2008-01-01"
+    "validTo": "1994-01-01"
   },
   {
     "name": "Karthago Airlines",
@@ -13898,7 +14040,7 @@
     "name": "Kato Airline",
     "iata": "6S",
     "icao": "KAT",
-    "validFrom": "1995-01-01",
+    "validFrom": "2004-01-01",
     "validTo": "2009-01-01"
   },
   {
@@ -13913,7 +14055,7 @@
     "iata": "XY",
     "icao": "KNE",
     "validFrom": "2005-01-01",
-    "validTo": "2009-04-02"
+    "validTo": "2007-02-25"
   },
   {
     "name": "Kazakhstan Airlines",
@@ -13926,8 +14068,8 @@
     "name": "Kendell Airlines",
     "iata": "KD",
     "icao": "KDA",
-    "validFrom": "1967-01-01",
-    "validTo": "2002-01-01"
+    "validFrom": "1991-02-10",
+    "validTo": "2000-01-01"
   },
   {
     "name": "Khalifa Airways",
@@ -13939,9 +14081,9 @@
   {
     "name": "Khors Air",
     "iata": "X9",
-    "icao": "KHO",
+    "icao": "",
     "validFrom": "1990-01-01",
-    "validTo": "2023-01-01"
+    "validTo": "2003-01-01"
   },
   {
     "name": "Khors Air",
@@ -13962,7 +14104,7 @@
     "iata": "KR",
     "icao": "KHA",
     "validFrom": "1976-01-01",
-    "validTo": "2008-01-09"
+    "validTo": "2006-01-01"
   },
   {
     "name": "Kiwi International Air Lines",
@@ -13983,7 +14125,7 @@
     "iata": "8J",
     "icao": "KMV",
     "validFrom": "1996-01-01",
-    "validTo": "2007-01-01"
+    "validTo": "2006-01-01"
   },
   {
     "name": "KoralBlue Airlines",
@@ -13997,7 +14139,7 @@
     "iata": "7B",
     "icao": "KJC",
     "validFrom": "1934-01-01",
-    "validTo": "2009-01-01"
+    "validTo": "1993-06-08"
   },
   {
     "name": "Krylo Airlines",
@@ -14011,14 +14153,14 @@
     "iata": "GW",
     "icao": "KIL",
     "validFrom": "1992-01-01",
-    "validTo": "2013-01-01"
+    "validTo": "2012-01-01"
   },
   {
     "name": "Kullaflyg",
     "iata": "DC",
     "icao": "BRX",
     "validFrom": "2003-01-01",
-    "validTo": "2017-01-01"
+    "validTo": "2005-01-01"
   },
   {
     "name": "Kyrgyz Air",
@@ -14032,7 +14174,7 @@
     "iata": "QH",
     "icao": "LYN",
     "validFrom": "2001-01-01",
-    "validTo": "2020-01-01"
+    "validTo": "2018-01-01"
   },
   {
     "name": "Kyrgyzstan Airlines",
@@ -14067,7 +14209,7 @@
     "iata": "KG",
     "icao": "BNX",
     "validFrom": "1992-01-01",
-    "validTo": "2007-01-01"
+    "validTo": "1997-01-01"
   },
   {
     "name": "LAN Airlines",
@@ -14087,7 +14229,7 @@
     "name": "LTE International Airways",
     "iata": "XO",
     "icao": "LTE",
-    "validFrom": "1987-01-01",
+    "validFrom": "2006-01-01",
     "validTo": "2008-11-16"
   },
   {
@@ -14116,7 +14258,7 @@
     "iata": "N7",
     "icao": "LGA",
     "validFrom": "2003-01-01",
-    "validTo": "2009-01-01"
+    "validTo": "2006-01-01"
   },
   {
     "name": "Lake Central Airlines",
@@ -14137,7 +14279,7 @@
     "iata": "X9",
     "icao": "ISL",
     "validFrom": "2003-01-01",
-    "validTo": "2009-01-01"
+    "validTo": "2004-01-01"
   },
   {
     "name": "Lao Central Airlines",
@@ -14158,7 +14300,7 @@
     "iata": "PV",
     "icao": "LTL",
     "validFrom": "1992-01-01",
-    "validTo": "1997-01-01"
+    "validTo": "1995-01-01"
   },
   {
     "name": "Lauda Air",
@@ -14199,14 +14341,14 @@
     "name": "Lignes Aériennes Congolaises",
     "iata": "6V",
     "icao": "LCG",
-    "validTo": "2004-01-01"
+    "validTo": "1971-01-01"
   },
   {
     "name": "Linea Aeropostal Venezolana",
     "iata": "VH",
     "icao": "ALV",
     "validFrom": "1933-12-31",
-    "validTo": "2017-09-02"
+    "validTo": "2008-01-01"
   },
   {
     "name": "Lineas Aereas Canarias",
@@ -14219,7 +14361,7 @@
     "name": "Lineas Aereas Canedo – LAC",
     "iata": "LAC",
     "icao": "LCN",
-    "validFrom": "1979-08-01",
+    "validFrom": "1991-01-01",
     "validTo": "1998-01-01"
   },
   {
@@ -14240,12 +14382,12 @@
     "name": "Links Air",
     "iata": "W2",
     "icao": "LNQ",
-    "validFrom": "1983-01-01",
+    "validFrom": "2013-11-02",
     "validTo": "2016-04-02"
   },
   {
     "name": "Lionair",
-    "iata": "LN",
+    "iata": "",
     "icao": "LEO",
     "validFrom": "1993-01-01",
     "validTo": "2007-01-01"
@@ -14289,14 +14431,14 @@
     "name": "Lotus Air",
     "iata": "T2",
     "icao": "TAS",
-    "validFrom": "1997-01-01",
+    "validFrom": "2007-01-01",
     "validTo": "2012-01-01"
   },
   {
     "name": "Lotus Air",
     "iata": "LU",
-    "icao": "TAS",
-    "validFrom": "1997-01-01",
+    "icao": "",
+    "validFrom": "2011-10-30",
     "validTo": "2012-01-01"
   },
   {
@@ -14309,8 +14451,8 @@
   {
     "name": "Lugansk Airlines",
     "iata": "LE",
-    "icao": "LHS",
-    "validFrom": "2003-01-01",
+    "icao": "",
+    "validFrom": "2010-01-01",
     "validTo": "2011-01-01"
   },
   {
@@ -14332,7 +14474,7 @@
     "iata": "5V",
     "icao": "UKW",
     "validFrom": "1992-01-01",
-    "validTo": "2010-01-01"
+    "validTo": "1993-01-01"
   },
   {
     "name": "Líneas Aereas Peruanas",
@@ -14353,7 +14495,7 @@
     "iata": "ZE",
     "icao": "LCD",
     "validFrom": "2000-01-01",
-    "validTo": "2008-01-01"
+    "validTo": "2007-01-01"
   },
   {
     "name": "Líneas Aéreas Entre Ríos",
@@ -14388,7 +14530,7 @@
     "iata": "H5",
     "icao": "MVL",
     "validFrom": "1993-01-01",
-    "validTo": "2007-01-01"
+    "validTo": "2002-01-01"
   },
   {
     "name": "MAXjet Airways",
@@ -14400,7 +14542,7 @@
   {
     "name": "MDLR Airlines",
     "iata": "9H",
-    "icao": "MDL",
+    "icao": "",
     "validFrom": "2007-01-01",
     "validTo": "2009-11-06"
   },
@@ -14408,7 +14550,7 @@
     "name": "Maastricht Airlines",
     "iata": "W2",
     "icao": "",
-    "validTo": "2014-01-01"
+    "validTo": "1992-01-01"
   },
   {
     "name": "MacAir Airlines",
@@ -14422,7 +14564,7 @@
     "iata": "MV",
     "icao": "",
     "validFrom": "1927-01-01",
-    "validTo": "1994-01-01"
+    "validTo": "1987-01-01"
   },
   {
     "name": "Macedonian Airlines",
@@ -14443,7 +14585,7 @@
     "iata": "VB",
     "icao": "MSK",
     "validFrom": "1993-01-01",
-    "validTo": "2004-01-01"
+    "validTo": "2003-01-01"
   },
   {
     "name": "Maestro",
@@ -14464,14 +14606,14 @@
     "iata": "8M",
     "icao": "MLH",
     "validFrom": "1993-01-01",
-    "validTo": "1998-01-01"
+    "validTo": "1996-01-01"
   },
   {
     "name": "Malaysia–Singapore Airlines",
     "iata": "ML",
     "icao": "MSA",
     "validFrom": "1966-01-01",
-    "validTo": "1972-10-01"
+    "validTo": "1971-01-01"
   },
   {
     "name": "Maldives Airways",
@@ -14484,21 +14626,21 @@
     "name": "Maldivian Air Taxi",
     "iata": "MV",
     "icao": "MAT",
-    "validFrom": "1993-01-01",
+    "validFrom": "2006-01-01",
     "validTo": "2014-01-01"
   },
   {
     "name": "Malinair",
     "iata": "WG",
     "icao": "MAK",
-    "validTo": "1987-06-02"
+    "validTo": "1966-08-01"
   },
   {
     "name": "Mall Airways",
     "iata": "FH",
     "icao": "",
     "validFrom": "1973-01-01",
-    "validTo": "1989-09-02"
+    "validTo": "1989-01-01"
   },
   {
     "name": "Malmö Aviation",
@@ -14607,7 +14749,7 @@
   },
   {
     "name": "Melilla Airlines",
-    "iata": "LY",
+    "iata": "",
     "icao": "LLY",
     "validFrom": "2013-04-16",
     "validTo": "2016-01-01"
@@ -14666,7 +14808,7 @@
     "iata": "BK",
     "icao": "PDC",
     "validFrom": "2002-01-01",
-    "validTo": "2006-05-28"
+    "validTo": "2004-01-01"
   },
   {
     "name": "Midex Airlines",
@@ -14708,7 +14850,7 @@
     "iata": "MY",
     "icao": "MWA",
     "validFrom": "1998-01-01",
-    "validTo": "2013-01-01"
+    "validTo": "2003-01-01"
   },
   {
     "name": "Mihin Lanka",
@@ -14722,14 +14864,14 @@
     "iata": "N4",
     "icao": "MTC",
     "validFrom": "1996-01-01",
-    "validTo": "2003-10-26"
+    "validTo": "2000-01-01"
   },
   {
     "name": "Minerve",
     "iata": "IW",
     "icao": "MIN",
     "validFrom": "1975-01-01",
-    "validTo": "1993-01-01"
+    "validTo": "1991-01-01"
   },
   {
     "name": "Mint Airways",
@@ -14750,7 +14892,7 @@
     "iata": "XV",
     "icao": "",
     "validFrom": "1968-01-01",
-    "validTo": "1986-01-01"
+    "validTo": "1985-01-01"
   },
   {
     "name": "Modern Air Transport",
@@ -14777,7 +14919,7 @@
     "name": "Monarch Airlines",
     "iata": "ZB",
     "icao": "MON",
-    "validFrom": "1967-01-01",
+    "validFrom": "2005-01-01",
     "validTo": "2018-01-01"
   },
   {
@@ -14785,14 +14927,14 @@
     "iata": "VM",
     "icao": "",
     "validFrom": "1966-01-01",
-    "validTo": "1982-01-01"
+    "validTo": "1975-01-01"
   },
   {
     "name": "Morris Air",
     "iata": "KN",
     "icao": "MSS",
     "validFrom": "1984-01-01",
-    "validTo": "1994-10-02"
+    "validTo": "1986-01-01"
   },
   {
     "name": "Morton Air Services",
@@ -14848,14 +14990,7 @@
     "iata": "UB",
     "icao": "UBA",
     "validFrom": "1989-04-01",
-    "validTo": "2014-12-02"
-  },
-  {
-    "name": "Myanma Airways",
-    "iata": "UB",
-    "icao": "UBA",
-    "validFrom": "1989-04-01",
-    "validTo": "2014-12-02"
+    "validTo": "2014-12-01"
   },
   {
     "name": "NEPC Airlines",
@@ -14883,7 +15018,7 @@
     "iata": "HC",
     "icao": "HCN",
     "validFrom": "1976-01-01",
-    "validTo": "2002-01-01"
+    "validTo": "1995-01-01"
   },
   {
     "name": "National Airlines",
@@ -14897,7 +15032,7 @@
     "iata": "N4",
     "icao": "NCN",
     "validFrom": "1992-12-27",
-    "validTo": "1998-01-09"
+    "validTo": "1996-01-01"
   },
   {
     "name": "National Airlines",
@@ -14939,19 +15074,20 @@
     "iata": "3Z",
     "icao": "NEC",
     "validFrom": "1992-01-01",
-    "validTo": "2004-01-01"
+    "validTo": "2002-01-01"
   },
   {
     "name": "NetherLines",
     "iata": "WU",
     "icao": "NET",
     "validFrom": "1983-01-01",
-    "validTo": "1990-01-01"
+    "validTo": "1986-01-01"
   },
   {
     "name": "Nevis Express",
     "iata": "VF",
     "icao": "",
+    "validFrom": "1993-04-07",
     "validTo": "2004-01-01"
   },
   {
@@ -14959,20 +15095,20 @@
     "iata": "9X",
     "icao": "AXY",
     "validFrom": "1999-01-01",
-    "validTo": "2010-01-01"
+    "validTo": "2003-01-01"
   },
   {
     "name": "New Eastern Air Lines",
     "iata": "EA",
     "icao": "EAL",
-    "validFrom": "2009-01-01",
+    "validFrom": "2017-03-02",
     "validTo": "2017-09-02"
   },
   {
     "name": "New Mexico Airlines",
     "iata": "LW",
     "icao": "NMI",
-    "validFrom": "2007-01-01",
+    "validFrom": "2013-04-01",
     "validTo": "2016-01-01"
   },
   {
@@ -14994,7 +15130,7 @@
     "iata": "ZQ",
     "icao": "NZA",
     "validFrom": "1985-01-01",
-    "validTo": "1988-01-01"
+    "validTo": "1987-01-01"
   },
   {
     "name": "Nicaraguense de Aviación",
@@ -15008,7 +15144,7 @@
     "iata": "WT",
     "icao": "NGA",
     "validFrom": "1958-01-01",
-    "validTo": "2004-01-01"
+    "validTo": "1986-01-01"
   },
   {
     "name": "Niue Airlines",
@@ -15077,7 +15213,7 @@
     "name": "Nordic Regional",
     "iata": "6N",
     "icao": "NRD",
-    "validTo": "2009-01-01"
+    "validTo": "2005-01-01"
   },
   {
     "name": "Norfolk Air",
@@ -15091,7 +15227,7 @@
     "iata": "YE",
     "icao": "",
     "validFrom": "1997-01-01",
-    "validTo": "2006-01-01"
+    "validTo": "2005-01-01"
   },
   {
     "name": "Nort Jet",
@@ -15118,21 +15254,21 @@
     "name": "North Shore Air",
     "iata": "NS",
     "icao": "",
-    "validTo": "2015-10-31"
+    "validTo": "1965-01-01"
   },
   {
     "name": "Northeast Airlines",
     "iata": "NS",
     "icao": "DBH",
     "validFrom": "2006-01-01",
-    "validTo": "2011-01-01"
+    "validTo": "2010-01-01"
   },
   {
     "name": "Northeast Airlines",
     "iata": "NS",
     "icao": "NS",
     "validFrom": "1970-11-01",
-    "validTo": "1976-04-01"
+    "validTo": "1975-01-01"
   },
   {
     "name": "Northeast Airlines",
@@ -15160,7 +15296,7 @@
     "iata": "EN",
     "icao": "NGK",
     "validFrom": "1988-01-01",
-    "validTo": "1991-01-01"
+    "validTo": "1989-12-30"
   },
   {
     "name": "Nürnberger Flugdienst",
@@ -15174,13 +15310,13 @@
     "iata": "UQ",
     "icao": "OCM",
     "validFrom": "1973-01-01",
-    "validTo": "2007-12-15"
+    "validTo": "1996-01-01"
   },
   {
     "name": "OLT Express Germany",
     "iata": "S2",
-    "icao": "OLT",
-    "validFrom": "1958-01-01",
+    "icao": "",
+    "validFrom": "2013-01-01",
     "validTo": "2013-01-31"
   },
   {
@@ -15195,7 +15331,7 @@
     "iata": "OB",
     "icao": "AAN",
     "validFrom": "1986-01-01",
-    "validTo": "1996-01-01"
+    "validTo": "1994-01-01"
   },
   {
     "name": "Oasis Hong Kong Airlines",
@@ -15216,7 +15352,7 @@
     "iata": "5K",
     "icao": "ODS",
     "validFrom": "1996-01-01",
-    "validTo": "2007-01-01"
+    "validTo": "2005-01-01"
   },
   {
     "name": "Odyssey International",
@@ -15236,8 +15372,8 @@
     "name": "Olympic Airlines",
     "iata": "OA",
     "icao": "OAL",
-    "validFrom": "1957-01-01",
-    "validTo": "2010-01-01"
+    "validFrom": "2004-01-01",
+    "validTo": "2009-09-29"
   },
   {
     "name": "Olympic Airways",
@@ -15251,14 +15387,14 @@
     "iata": "ML",
     "icao": "OLY",
     "validFrom": "1971-01-01",
-    "validTo": "2004-01-01"
+    "validTo": "1976-01-01"
   },
   {
     "name": "Oman aviation services",
     "iata": "WY",
     "icao": "OAS",
     "validFrom": "1981-01-01",
-    "validTo": "1994-01-01"
+    "validTo": "1993-01-01"
   },
   {
     "name": "Omni Airlines",
@@ -15272,14 +15408,14 @@
     "iata": "N3",
     "icao": "OMS",
     "validFrom": "1994-01-01",
-    "validTo": "2009-01-01"
+    "validTo": "2005-01-01"
   },
   {
     "name": "One-Two-GO Airlines",
     "iata": "OG",
     "icao": "OTG",
     "validFrom": "2003-01-01",
-    "validTo": "2011-01-01"
+    "validTo": "2007-01-01"
   },
   {
     "name": "Ontario Express",
@@ -15292,7 +15428,7 @@
     "name": "OpenSkies",
     "iata": "LV",
     "icao": "BOS",
-    "validFrom": "2008-01-01",
+    "validFrom": "2017-05-03",
     "validTo": "2020-07-09"
   },
   {
@@ -15307,7 +15443,7 @@
     "iata": "OT",
     "icao": "OTF",
     "validFrom": "2015-09-01",
-    "validTo": "2021-09-02"
+    "validTo": "2018-01-01"
   },
   {
     "name": "Orbest Orizonia Airlines",
@@ -15335,21 +15471,21 @@
     "iata": "V6",
     "icao": "ORT",
     "validFrom": "1994-01-01",
-    "validTo": "1998-01-01"
+    "validTo": "1997-01-01"
   },
   {
     "name": "Orient Eagle Airways",
     "iata": "4R",
     "icao": "OEG",
     "validFrom": "1997-01-01",
-    "validTo": "2003-01-01"
+    "validTo": "1998-01-01"
   },
   {
     "name": "Origin Pacific Airways",
     "iata": "QO",
     "icao": "OGN",
     "validFrom": "1996-01-01",
-    "validTo": "2006-09-16"
+    "validTo": "1999-01-01"
   },
   {
     "name": "Orion Airways",
@@ -15390,7 +15526,7 @@
     "name": "PGA Express",
     "iata": "OC",
     "icao": "",
-    "validTo": "2016-01-01"
+    "validTo": "1967-01-01"
   },
   {
     "name": "PMTair",
@@ -15432,7 +15568,7 @@
     "iata": "DJ",
     "icao": "PBN",
     "validFrom": "2003-01-01",
-    "validTo": "2015-03-02"
+    "validTo": "2014-01-01"
   },
   {
     "name": "Pacific East Airlines",
@@ -15467,14 +15603,14 @@
     "iata": "PS",
     "icao": "PSA",
     "validFrom": "1949-01-01",
-    "validTo": "1988-04-09"
+    "validTo": "1987-01-01"
   },
   {
     "name": "Pacific Western Airlines",
     "iata": "PW",
     "icao": "PWA",
     "validFrom": "1946-01-01",
-    "validTo": "1988-01-01"
+    "validTo": "1983-01-01"
   },
   {
     "name": "PacificFlier",
@@ -15494,7 +15630,7 @@
     "name": "Palau Airways",
     "iata": "P7",
     "icao": "PAU",
-    "validTo": "2014-01-01"
+    "validTo": "2008-01-01"
   },
   {
     "name": "Palau Pacific Airways",
@@ -15514,15 +15650,15 @@
     "name": "Palestinian Airlines",
     "iata": "PF",
     "icao": "PNW",
-    "validFrom": "1995-01-01",
+    "validFrom": "2018-10-02",
     "validTo": "2021-01-01"
   },
   {
     "name": "Pamir Airways",
     "iata": "PM",
-    "icao": "PIR",
+    "icao": "",
     "validFrom": "1994-01-01",
-    "validTo": "2012-01-01"
+    "validTo": "2001-01-01"
   },
   {
     "name": "Pamir Airways",
@@ -15543,7 +15679,7 @@
     "iata": "PA",
     "icao": "PAA",
     "validFrom": "1998-06-29",
-    "validTo": "2004-11-02"
+    "validTo": "2003-01-01"
   },
   {
     "name": "Pan American Airways",
@@ -15571,13 +15707,13 @@
     "iata": "6Z",
     "icao": "PVI",
     "validFrom": "1994-01-01",
-    "validTo": "2007-01-01"
+    "validTo": "1997-01-01"
   },
   {
     "name": "Pantanal Linhas Aéreas",
     "iata": "GP",
     "icao": "PTN",
-    "validFrom": "1992-01-01",
+    "validFrom": "2010-01-01",
     "validTo": "2014-01-01"
   },
   {
@@ -15585,7 +15721,7 @@
     "iata": "DJ",
     "icao": "",
     "validFrom": "2000-01-01",
-    "validTo": "2013-05-17"
+    "validTo": "2003-01-01"
   },
   {
     "name": "Paradise Island Airlines",
@@ -15631,7 +15767,7 @@
   },
   {
     "name": "Pelangi Air",
-    "iata": "PG",
+    "iata": "",
     "icao": "PEG",
     "validFrom": "1987-01-01",
     "validTo": "2002-01-01"
@@ -15647,7 +15783,7 @@
     "name": "Pem-Air",
     "iata": "PD",
     "icao": "PEM",
-    "validFrom": "1970-01-01",
+    "validFrom": "1989-10-12",
     "validTo": "2003-01-01"
   },
   {
@@ -15655,21 +15791,21 @@
     "iata": "5P",
     "icao": "PEP",
     "validFrom": "1995-01-01",
-    "validTo": "2006-01-01"
+    "validTo": "2003-01-01"
   },
   {
     "name": "Perla Airlines",
     "iata": "DP",
     "icao": "PLV",
     "validFrom": "2006-01-01",
-    "validTo": "2019-01-01"
+    "validTo": "2014-09-16"
   },
   {
     "name": "Perm Airlines",
     "iata": "9D",
-    "icao": "PGP",
+    "icao": "",
     "validFrom": "1992-01-01",
-    "validTo": "2010-01-01"
+    "validTo": "2005-01-01"
   },
   {
     "name": "Perm Airlines",
@@ -15683,7 +15819,7 @@
     "iata": "9P",
     "icao": "PTR",
     "validFrom": "2005-01-01",
-    "validTo": "2015-01-01"
+    "validTo": "2010-01-01"
   },
   {
     "name": "Phuket Air",
@@ -15691,13 +15827,6 @@
     "icao": "VAP",
     "validFrom": "2001-12-19",
     "validTo": "2013-01-01"
-  },
-  {
-    "name": "Piedmont Airlines",
-    "iata": "US",
-    "icao": "PDT",
-    "validFrom": "1948-01-01",
-    "validTo": "1989-08-06"
   },
   {
     "name": "Piedmont Airlines",
@@ -15710,7 +15839,7 @@
     "name": "Polarwing",
     "iata": "WO",
     "icao": "",
-    "validTo": "1991-01-01"
+    "validTo": "1948-03-29"
   },
   {
     "name": "Polet Airlines",
@@ -15724,7 +15853,7 @@
     "iata": "TO",
     "icao": "PSD",
     "validFrom": "1997-01-01",
-    "validTo": "2008-01-01"
+    "validTo": "2006-01-01"
   },
   {
     "name": "Presidential Airways",
@@ -15758,7 +15887,7 @@
     "name": "PrivatAir",
     "iata": "PT",
     "icao": "PTI",
-    "validFrom": "1977-01-01",
+    "validFrom": "2014-01-01",
     "validTo": "2018-12-06"
   },
   {
@@ -15766,7 +15895,7 @@
     "iata": "PV",
     "icao": "PTI",
     "validFrom": "1977-01-01",
-    "validTo": "2018-12-06"
+    "validTo": "1987-01-01"
   },
   {
     "name": "Private Jet Expeditions",
@@ -15780,7 +15909,7 @@
     "iata": "YS",
     "icao": "PRB",
     "validFrom": "1986-01-01",
-    "validTo": "2002-01-01"
+    "validTo": "1998-01-01"
   },
   {
     "name": "Provincetown-Boston Airlines",
@@ -15793,14 +15922,14 @@
     "name": "Pulkovo Aviation Enterprise",
     "iata": "FV",
     "icao": "PLK",
-    "validFrom": "1934-05-07",
+    "validFrom": "2000-01-01",
     "validTo": "2006-10-30"
   },
   {
     "name": "Puma Air",
     "iata": "Z4",
     "icao": "PLY",
-    "validFrom": "2002-01-01",
+    "validFrom": "2009-01-01",
     "validTo": "2012-01-01"
   },
   {
@@ -15828,7 +15957,7 @@
     "name": "QuikAir",
     "iata": "Q9",
     "icao": "",
-    "validFrom": "2001-01-01",
+    "validFrom": "2005-01-01",
     "validTo": "2006-10-25"
   },
   {
@@ -15849,7 +15978,7 @@
     "name": "RAS Flug",
     "iata": "RW",
     "icao": "RLD",
-    "validFrom": "1971-01-01",
+    "validFrom": "1987-01-01",
     "validTo": "2003-01-01"
   },
   {
@@ -15857,14 +15986,14 @@
     "iata": "VG",
     "icao": "RFG",
     "validFrom": "1976-01-01",
-    "validTo": "1994-01-01"
+    "validTo": "1992-01-01"
   },
   {
     "name": "Ransome Airlines",
     "iata": "RZ",
     "icao": "",
     "validFrom": "1967-01-01",
-    "validTo": "1996-01-01"
+    "validTo": "1979-01-01"
   },
   {
     "name": "Rayani Air",
@@ -15875,7 +16004,7 @@
   },
   {
     "name": "Rayyan Air",
-    "iata": "RA",
+    "iata": "",
     "icao": "RAB",
     "validFrom": "1993-01-01",
     "validTo": "2016-01-01"
@@ -15892,7 +16021,7 @@
     "iata": "7R",
     "icao": "ERS",
     "validFrom": "1988-01-01",
-    "validTo": "2001-01-01"
+    "validTo": "1999-01-01"
   },
   {
     "name": "Reeve Aleutian Airways",
@@ -15918,7 +16047,7 @@
     "name": "Regional",
     "iata": "VM",
     "icao": "",
-    "validFrom": "1992-01-01",
+    "validFrom": "2008-01-01",
     "validTo": "2014-01-01"
   },
   {
@@ -15932,7 +16061,7 @@
     "name": "Regional Air",
     "iata": "QT",
     "icao": "",
-    "validTo": "2006-01-01"
+    "validTo": "1962-01-01"
   },
   {
     "name": "Regional Paraguaya",
@@ -15971,7 +16100,7 @@
   },
   {
     "name": "Riau Airlines",
-    "iata": "PK",
+    "iata": "",
     "icao": "RIU",
     "validFrom": "2002-01-01",
     "validTo": "2012-01-01"
@@ -15987,7 +16116,7 @@
     "name": "Rico Linhas Aéreas",
     "iata": "C7",
     "icao": "RLE",
-    "validFrom": "1996-01-01",
+    "validFrom": "2003-01-01",
     "validTo": "2011-01-01"
   },
   {
@@ -15995,11 +16124,11 @@
     "iata": "XO",
     "icao": "",
     "validFrom": "1966-01-01",
-    "validTo": "1987-01-01"
+    "validTo": "1985-01-01"
   },
   {
     "name": "Rio Linhas Aéreas",
-    "iata": "RL",
+    "iata": "",
     "icao": "RIO",
     "validFrom": "2007-01-01",
     "validTo": "2018-01-01"
@@ -16037,13 +16166,13 @@
     "iata": "RU",
     "icao": "RU",
     "validFrom": "1963-01-01",
-    "validTo": "1977-01-01"
+    "validTo": "1964-01-01"
   },
   {
     "name": "Rovos Air",
     "iata": "6P",
     "icao": "VOS",
-    "validFrom": "2002-01-01",
+    "validFrom": "2011-01-01",
     "validTo": "2015-01-01"
   },
   {
@@ -16057,6 +16186,7 @@
     "name": "Royal Aruban Airlines",
     "iata": "V5",
     "icao": "RYL",
+    "validFrom": "2002-01-01",
     "validTo": "2003-01-01"
   },
   {
@@ -16071,7 +16201,7 @@
     "iata": "4A",
     "icao": "RRY",
     "validFrom": "2006-01-01",
-    "validTo": "2010-01-01"
+    "validTo": "2008-01-01"
   },
   {
     "name": "Royal Eswatini National Airways",
@@ -16085,14 +16215,14 @@
     "iata": "RL",
     "icao": "RFJ",
     "validFrom": "2007-01-01",
-    "validTo": "2016-08-02"
+    "validTo": "2014-01-01"
   },
   {
     "name": "Royal Khmer Airlines",
     "iata": "RK",
     "icao": "RKH",
     "validFrom": "2000-01-01",
-    "validTo": "2012-01-01"
+    "validTo": "2005-01-01"
   },
   {
     "name": "Royal Phnom Penh Airways",
@@ -16106,7 +16236,7 @@
     "iata": "WR",
     "icao": "HRH",
     "validFrom": "1985-01-01",
-    "validTo": "2005-01-01"
+    "validTo": "1996-01-01"
   },
   {
     "name": "Royale Airlines",
@@ -16125,14 +16255,14 @@
     "name": "Russian Sky Airlines",
     "iata": "P7",
     "icao": "ESL",
-    "validFrom": "1995-01-01",
+    "validFrom": "2011-01-01",
     "validTo": "2015-01-01"
   },
   {
     "name": "Ryan International Airlines",
     "iata": "RD",
     "icao": "RYN",
-    "validFrom": "1972-01-01",
+    "validFrom": "2005-09-02",
     "validTo": "2013-01-12"
   },
   {
@@ -16140,14 +16270,14 @@
     "iata": "W2",
     "icao": "RYJ",
     "validFrom": "1999-01-01",
-    "validTo": "2013-01-01"
+    "validTo": "2010-01-01"
   },
   {
     "name": "Régional",
     "iata": "YS",
     "icao": "RAE",
     "validFrom": "2001-01-01",
-    "validTo": "2018-01-01"
+    "validTo": "2004-01-01"
   },
   {
     "name": "SAETA",
@@ -16161,7 +16291,7 @@
     "iata": "SH",
     "icao": "SHA",
     "validFrom": "1945-01-01",
-    "validTo": "1995-01-01"
+    "validTo": "1990-01-01"
   },
   {
     "name": "SAM Colombia",
@@ -16185,25 +16315,11 @@
     "validTo": "2008-01-01"
   },
   {
-    "name": "SAS Commuter",
-    "iata": "SK",
-    "icao": "SAS",
-    "validFrom": "1988-01-01",
-    "validTo": "2004-10-02"
-  },
-  {
-    "name": "SAS Snowflake",
-    "iata": "SK",
-    "icao": "SAS",
-    "validFrom": "2003-03-19",
-    "validTo": "2004-11-01"
-  },
-  {
     "name": "SAT Airlines",
     "iata": "HZ",
     "icao": "SHU",
     "validFrom": "1992-01-01",
-    "validTo": "2014-01-01"
+    "validTo": "2013-01-01"
   },
   {
     "name": "SBA Airlines",
@@ -16217,7 +16333,7 @@
     "iata": "5O",
     "icao": "SLX",
     "validFrom": "1999-01-01",
-    "validTo": "2016-01-01"
+    "validTo": "2015-06-04"
   },
   {
     "name": "SMB Stage Lines",
@@ -16231,7 +16347,7 @@
     "iata": "SN",
     "icao": "DAT",
     "validFrom": "2002-01-01",
-    "validTo": "2007-01-01"
+    "validTo": "2006-11-07"
   },
   {
     "name": "Sabena",
@@ -16277,7 +16393,7 @@
   },
   {
     "name": "Samair",
-    "iata": "9C",
+    "iata": "",
     "icao": "CCS",
     "validFrom": "2010-01-01",
     "validTo": "2015-01-01"
@@ -16294,7 +16410,7 @@
     "iata": "6W",
     "icao": "SOV",
     "validFrom": "1995-01-01",
-    "validTo": "2018-05-31"
+    "validTo": "2017-11-01"
   },
   {
     "name": "Satgur Air Transport",
@@ -16314,8 +16430,8 @@
     "name": "Sayakhat Airlines",
     "iata": "W7",
     "icao": "SAH",
-    "validFrom": "1989-01-01",
-    "validTo": "2013-01-01"
+    "validFrom": "1998-02-05",
+    "validTo": "2010-01-01"
   },
   {
     "name": "Scanair",
@@ -16329,7 +16445,7 @@
     "iata": "AW",
     "icao": "SCH",
     "validFrom": "1945-01-01",
-    "validTo": "2006-01-01"
+    "validTo": "1987-01-01"
   },
   {
     "name": "Seaboard World Airlines",
@@ -16340,7 +16456,7 @@
   },
   {
     "name": "Seagle Air",
-    "iata": "SJ",
+    "iata": "",
     "icao": "CGL",
     "validFrom": "1995-01-01",
     "validTo": "2010-01-01"
@@ -16349,14 +16465,14 @@
     "name": "Semeyavia",
     "iata": "E8",
     "icao": "SMK",
-    "validTo": "2013-07-02"
+    "validTo": "1979-01-01"
   },
   {
     "name": "Sempati Air",
     "iata": "SG",
     "icao": "SSR",
     "validFrom": "1968-01-01",
-    "validTo": "1998-06-06"
+    "validTo": "1985-01-01"
   },
   {
     "name": "Sepahan Airlines",
@@ -16377,14 +16493,14 @@
     "iata": "FS",
     "icao": "STU",
     "validFrom": "1985-01-01",
-    "validTo": "2006-01-01"
+    "validTo": "2003-01-01"
   },
   {
     "name": "Servivensa",
     "iata": "VC",
     "icao": "SVV",
     "validFrom": "1990-01-01",
-    "validTo": "2003-05-02"
+    "validTo": "2003-01-01"
   },
   {
     "name": "Serviços Aéreos Cruzeiro do Sul",
@@ -16404,7 +16520,7 @@
     "name": "Shanxi Airlines",
     "iata": "8C",
     "icao": "CXI",
-    "validFrom": "1998-01-01",
+    "validFrom": "2009-03-16",
     "validTo": "2010-01-01"
   },
   {
@@ -16413,13 +16529,6 @@
     "icao": "SHK",
     "validFrom": "1992-01-01",
     "validTo": "2004-01-01"
-  },
-  {
-    "name": "Shuttle by United",
-    "iata": "UA",
-    "icao": "UAL",
-    "validFrom": "1994-01-01",
-    "validTo": "2002-01-01"
   },
   {
     "name": "Sibaviatrans",
@@ -16474,7 +16583,7 @@
     "name": "Simmons Airlines",
     "iata": "MQ",
     "icao": "SYM",
-    "validFrom": "1978-01-01",
+    "validFrom": "1987-01-01",
     "validTo": "1998-05-16"
   },
   {
@@ -16486,17 +16595,10 @@
   },
   {
     "name": "Singapore Airlines Cargo",
-    "iata": "SQ",
+    "iata": "",
     "icao": "SQC",
     "validFrom": "2001-01-01",
     "validTo": "2019-01-01"
-  },
-  {
-    "name": "Sky Aviation",
-    "iata": "SY",
-    "icao": "",
-    "validFrom": "2010-01-01",
-    "validTo": "2015-01-01"
   },
   {
     "name": "Sky Cabs",
@@ -16524,14 +16626,14 @@
     "iata": "RS",
     "icao": "SKV",
     "validFrom": "2010-01-01",
-    "validTo": "2021-04-01"
+    "validTo": "2014-01-01"
   },
   {
     "name": "SkyAirWorld",
     "iata": "S9",
     "icao": "SYW",
     "validFrom": "2006-01-01",
-    "validTo": "2009-02-23"
+    "validTo": "2007-01-01"
   },
   {
     "name": "SkyEurope Airlines",
@@ -16552,7 +16654,7 @@
     "iata": "RU",
     "icao": "SKI",
     "validFrom": "1994-01-01",
-    "validTo": "2008-10-23"
+    "validTo": "2004-01-01"
   },
   {
     "name": "SkyStar Airways",
@@ -16565,7 +16667,7 @@
     "name": "SkyValue",
     "iata": "XP",
     "icao": "CXP",
-    "validFrom": "2006-01-01",
+    "validFrom": "2007-02-08",
     "validTo": "2007-05-07"
   },
   {
@@ -16583,13 +16685,6 @@
     "validTo": "1979-01-01"
   },
   {
-    "name": "Skyline Airways",
-    "iata": "SK",
-    "icao": "",
-    "validFrom": "1999-01-01",
-    "validTo": "2004-01-01"
-  },
-  {
     "name": "Skynet Airlines",
     "iata": "SI",
     "icao": "SIH",
@@ -16600,14 +16695,14 @@
     "name": "Skyservice Airlines",
     "iata": "5G",
     "icao": "SSV",
-    "validFrom": "1986-01-01",
+    "validFrom": "2008-01-01",
     "validTo": "2011-01-01"
   },
   {
     "name": "Skyward Aviation",
     "iata": "K9",
     "icao": "SKG",
-    "validFrom": "1986-01-01",
+    "validFrom": "2004-01-01",
     "validTo": "2005-04-02"
   },
   {
@@ -16621,7 +16716,7 @@
     "name": "Skyways",
     "iata": "JZ",
     "icao": "SKX",
-    "validFrom": "1993-01-01",
+    "validFrom": "2008-01-01",
     "validTo": "2013-01-01"
   },
   {
@@ -16650,7 +16745,7 @@
     "iata": "OI",
     "icao": "OIR",
     "validFrom": "1924-01-01",
-    "validTo": "1993-01-01"
+    "validTo": "1984-01-01"
   },
   {
     "name": "Slovak Airlines",
@@ -16698,7 +16793,7 @@
     "name": "Sol América",
     "iata": "6S",
     "icao": "ESC",
-    "validFrom": "1980-01-01",
+    "validFrom": "2009-01-01",
     "validTo": "2015-01-01"
   },
   {
@@ -16712,7 +16807,7 @@
     "name": "Sol del Paraguay",
     "iata": "PI",
     "icao": "SGU",
-    "validFrom": "2010-01-01",
+    "validFrom": "2011-01-01",
     "validTo": "2024-01-01"
   },
   {
@@ -16720,33 +16815,26 @@
     "iata": "HH",
     "icao": "SOM",
     "validFrom": "1964-03-05",
-    "validTo": "1992-01-01"
-  },
-  {
-    "name": "Song",
-    "iata": "DL",
-    "icao": "DAL",
-    "validFrom": "2003-01-01",
-    "validTo": "2006-05-02"
+    "validTo": "1991-01-01"
   },
   {
     "name": "Sonicblue Airways",
     "iata": "VL",
     "icao": "",
-    "validTo": "2007-01-01"
+    "validTo": "1990-01-01"
   },
   {
     "name": "Sosoliso Airlines",
     "iata": "SO",
     "icao": "OSL",
-    "validFrom": "1994-01-01",
+    "validFrom": "1999-01-01",
     "validTo": "2008-01-01"
   },
   {
     "name": "South African Express",
     "iata": "XZ",
     "icao": "EXY",
-    "validFrom": "1994-04-24",
+    "validFrom": "2013-01-01",
     "validTo": "2020-04-29"
   },
   {
@@ -16761,13 +16849,13 @@
     "iata": "NS",
     "icao": "",
     "validFrom": "1965-01-01",
-    "validTo": "1977-01-01"
+    "validTo": "1970-11-01"
   },
   {
     "name": "Southern Air Transport",
     "iata": "SJ",
     "icao": "SJM",
-    "validTo": "1999-01-01"
+    "validTo": "1976-01-01"
   },
   {
     "name": "Southern Airways",
@@ -16795,7 +16883,7 @@
     "iata": "BX",
     "icao": "BXS",
     "validFrom": "1959-01-01",
-    "validTo": "1989-01-01"
+    "validTo": "1975-01-01"
   },
   {
     "name": "Sparrow Aviation",
@@ -16815,14 +16903,14 @@
     "name": "SriLankan AirTaxi",
     "iata": "U9",
     "icao": "",
-    "validTo": "2014-01-01"
+    "validTo": "1993-01-01"
   },
   {
     "name": "Star Air",
     "iata": "5H",
     "icao": "STQ",
     "validFrom": "2000-01-01",
-    "validTo": "2009-01-01"
+    "validTo": "2006-01-01"
   },
   {
     "name": "Star Airways",
@@ -16856,7 +16944,7 @@
     "name": "Sterling Airlines",
     "iata": "NB",
     "icao": "SNB",
-    "validFrom": "1962-01-01",
+    "validFrom": "2008-01-01",
     "validTo": "2008-10-30"
   },
   {
@@ -16870,7 +16958,7 @@
     "name": "Styrian Spirit",
     "iata": "Z2",
     "icao": "STY",
-    "validFrom": "2002-01-01",
+    "validFrom": "2006-03-02",
     "validTo": "2007-01-01"
   },
   {
@@ -16892,7 +16980,7 @@
     "iata": "DC",
     "icao": "GAO",
     "validFrom": "2005-01-01",
-    "validTo": "2017-01-01"
+    "validTo": "2013-01-01"
   },
   {
     "name": "Sunny Airways",
@@ -16919,7 +17007,7 @@
     "name": "Sunways Intersun",
     "iata": "IS",
     "icao": "SWW",
-    "validFrom": "1994-01-01",
+    "validFrom": "1997-10-02",
     "validTo": "1998-01-01"
   },
   {
@@ -16927,14 +17015,14 @@
     "iata": "JK",
     "icao": "SWI",
     "validFrom": "1981-01-01",
-    "validTo": "1989-01-01"
+    "validTo": "1986-12-01"
   },
   {
     "name": "Sverigeflyg",
     "iata": "DC",
     "icao": "GAO",
     "validFrom": "2001-01-01",
-    "validTo": "2017-01-01"
+    "validTo": "2003-01-01"
   },
   {
     "name": "Swazi Express Airways",
@@ -16945,7 +17033,7 @@
   },
   {
     "name": "Swaziland Airlink",
-    "iata": "4Z",
+    "iata": "",
     "icao": "SZL",
     "validFrom": "1999-01-01",
     "validTo": "2022-06-02"
@@ -16980,7 +17068,7 @@
   },
   {
     "name": "Swiss Private Aviation",
-    "iata": "LX",
+    "iata": "",
     "icao": "SWZ",
     "validFrom": "1984-01-01",
     "validTo": "2011-02-02"
@@ -17004,7 +17092,7 @@
     "iata": "FS",
     "icao": "SYA",
     "validFrom": "2011-01-01",
-    "validTo": "2024-01-01"
+    "validTo": "2020-08-14"
   },
   {
     "name": "Sénégal Airlines",
@@ -17018,14 +17106,14 @@
     "iata": "FV",
     "icao": "VXY",
     "validFrom": "1980-01-01",
-    "validTo": "1991-01-01"
+    "validTo": "1988-01-01"
   },
   {
     "name": "TABA – Transportes Aéreos da Bacia Amazônica",
     "iata": "TT",
     "icao": "TAB",
     "validFrom": "1976-01-01",
-    "validTo": "2003-01-01"
+    "validTo": "1991-09-20"
   },
   {
     "name": "TAE Greek National Airlines",
@@ -17039,7 +17127,7 @@
     "iata": "GD",
     "icao": "TEJ",
     "validFrom": "1988-01-01",
-    "validTo": "2001-01-01"
+    "validTo": "1994-01-01"
   },
   {
     "name": "TAF Linhas Aéreas",
@@ -17053,20 +17141,20 @@
     "iata": "L6",
     "icao": "VNZ",
     "validFrom": "2001-01-01",
-    "validTo": "2011-01-01"
+    "validTo": "2010-01-01"
   },
   {
     "name": "TANS Peru",
     "iata": "TJ",
     "icao": "ELV",
     "validFrom": "1963-01-01",
-    "validTo": "2007-01-01"
+    "validTo": "2001-01-01"
   },
   {
     "name": "TAT European Airlines",
     "iata": "VD",
     "icao": "TAT",
-    "validFrom": "1968-01-01",
+    "validFrom": "1985-01-01",
     "validTo": "1997-01-01"
   },
   {
@@ -17081,13 +17169,13 @@
     "iata": "UZ",
     "icao": "TIS",
     "validFrom": "1992-01-01",
-    "validTo": "2008-10-02"
+    "validTo": "2001-01-01"
   },
   {
     "name": "TMA Cargo",
     "iata": "T2",
     "icao": "TMA",
-    "validFrom": "1953-01-01",
+    "validFrom": "2012-01-01",
     "validTo": "2015-01-01"
   },
   {
@@ -17129,7 +17217,7 @@
     "name": "Tchadia Airlines",
     "iata": "9D",
     "icao": "THE",
-    "validFrom": "2004-01-01",
+    "validFrom": "2014-01-01",
     "validTo": "2022-08-02"
   },
   {
@@ -17151,14 +17239,7 @@
     "iata": "GK",
     "icao": "TAE",
     "validFrom": "1935-01-01",
-    "validTo": "1952-01-01"
-  },
-  {
-    "name": "Ted",
-    "iata": "UA",
-    "icao": "UAL",
-    "validFrom": "2003-01-01",
-    "validTo": "2009-01-07"
+    "validTo": "1951-01-01"
   },
   {
     "name": "Teddy Air",
@@ -17198,7 +17279,7 @@
   {
     "name": "Thai Airways Company",
     "iata": "TH",
-    "icao": "THA",
+    "icao": "",
     "validFrom": "1947-01-01",
     "validTo": "1988-04-02"
   },
@@ -17256,7 +17337,7 @@
     "iata": "KI",
     "icao": "TAF",
     "validFrom": "1966-01-01",
-    "validTo": "1998-07-02"
+    "validTo": "1991-01-01"
   },
   {
     "name": "Timor Air",
@@ -17277,7 +17358,7 @@
     "iata": "PM",
     "icao": "TLY",
     "validFrom": "2001-01-01",
-    "validTo": "2010-01-01"
+    "validTo": "2008-01-01"
   },
   {
     "name": "Tor Air",
@@ -17296,7 +17377,7 @@
   {
     "name": "Touraine Air Transport",
     "iata": "IJ",
-    "icao": "TAT",
+    "icao": "",
     "validFrom": "1968-01-01",
     "validTo": "1985-01-01"
   },
@@ -17319,7 +17400,7 @@
     "iata": "N4",
     "icao": "TNB",
     "validFrom": "2000-01-01",
-    "validTo": "2017-01-01"
+    "validTo": "2008-01-01"
   },
   {
     "name": "Trans Australia Airlines",
@@ -17333,14 +17414,14 @@
     "iata": "HE",
     "icao": "TEA",
     "validFrom": "1971-01-01",
-    "validTo": "1991-09-28"
+    "validTo": "1980-01-01"
   },
   {
     "name": "Trans International Airlines",
     "iata": "TV",
     "icao": "TVA",
     "validFrom": "1947-01-01",
-    "validTo": "1986-10-01"
+    "validTo": "1986-01-01"
   },
   {
     "name": "Trans World Airlines",
@@ -17360,14 +17441,14 @@
     "name": "TransAsia Airways",
     "iata": "GE",
     "icao": "TNA",
-    "validFrom": "1951-05-21",
+    "validFrom": "1989-01-01",
     "validTo": "2016-11-23"
   },
   {
     "name": "TransGlobal Airways",
     "iata": "T7",
     "icao": "TCU",
-    "validFrom": "2005-01-01",
+    "validFrom": "2009-01-01",
     "validTo": "2011-01-01"
   },
   {
@@ -17381,13 +17462,13 @@
     "name": "Transair",
     "iata": "JT",
     "icao": "",
-    "validTo": "2006-12-05"
+    "validTo": "1999-01-01"
   },
   {
     "name": "Transair (Canada)",
     "iata": "TZ",
     "icao": "",
-    "validTo": "1980-01-01"
+    "validTo": "1951-01-01"
   },
   {
     "name": "Transbrasil",
@@ -17399,7 +17480,7 @@
   {
     "name": "Transbrasil",
     "iata": "TR",
-    "icao": "TBA",
+    "icao": "",
     "validFrom": "1955-01-01",
     "validTo": "2001-12-04"
   },
@@ -17414,6 +17495,7 @@
     "name": "Transeuropean Airlines",
     "iata": "UE",
     "icao": "TEP",
+    "validFrom": "1985-09-02",
     "validTo": "2001-01-01"
   },
   {
@@ -17442,7 +17524,7 @@
     "iata": "TQ",
     "icao": "TWE",
     "validFrom": "1985-04-01",
-    "validTo": "1999-01-01"
+    "validTo": "1998-01-01"
   },
   {
     "name": "Transwestern Airlines",
@@ -17470,7 +17552,7 @@
     "iata": "T3",
     "icao": "",
     "validFrom": "1995-01-01",
-    "validTo": "1998-01-01"
+    "validTo": "1997-01-01"
   },
   {
     "name": "Trinidad and Tobago Air Services",
@@ -17484,7 +17566,7 @@
     "iata": "YS",
     "icao": "TSY",
     "validFrom": "1998-01-01",
-    "validTo": "2016-01-01"
+    "validTo": "2001-01-01"
   },
   {
     "name": "TruJet",
@@ -17505,14 +17587,14 @@
     "iata": "2T",
     "icao": "TUX",
     "validFrom": "1998-01-01",
-    "validTo": "2010-01-01"
+    "validTo": "2006-01-01"
   },
   {
     "name": "Turan Air",
     "iata": "3T",
     "icao": "URN",
     "validFrom": "1994-01-01",
-    "validTo": "2014-01-01"
+    "validTo": "2009-01-01"
   },
   {
     "name": "Tyrolean Airways",
@@ -17540,13 +17622,7 @@
     "iata": "IH",
     "icao": "UKI",
     "validFrom": "2005-01-01",
-    "validTo": "2008-01-01"
-  },
-  {
-    "name": "US Airways Shuttle",
-    "iata": "US",
-    "icao": "AWE",
-    "validTo": "2015-10-18"
+    "validTo": "2007-04-22"
   },
   {
     "name": "US Helicopter",
@@ -17560,7 +17636,7 @@
     "iata": "U5",
     "icao": "GWY",
     "validFrom": "2001-01-01",
-    "validTo": "2012-01-31"
+    "validTo": "2012-01-01"
   },
   {
     "name": "UTair Express",
@@ -17578,7 +17654,7 @@
   },
   {
     "name": "Ukraine International Airlines",
-    "iata": "UU",
+    "iata": "",
     "icao": "AUI",
     "validFrom": "1992-01-01",
     "validTo": "2022-02-25"
@@ -17602,7 +17678,7 @@
     "iata": "UB",
     "icao": "UBA",
     "validFrom": "1948-12-15",
-    "validTo": "1972-12-02"
+    "validTo": "1972-12-01"
   },
   {
     "name": "Universal Airlines",
@@ -17612,18 +17688,11 @@
     "validTo": "2006-01-01"
   },
   {
-    "name": "Up",
-    "iata": "LY",
-    "icao": "ELY",
-    "validFrom": "2013-01-01",
-    "validTo": "2019-01-01"
-  },
-  {
     "name": "VASP",
     "iata": "VP",
     "icao": "VSP",
     "validFrom": "1933-01-01",
-    "validTo": "2008-09-05"
+    "validTo": "2008-01-01"
   },
   {
     "name": "VG Airlines",
@@ -17685,7 +17754,7 @@
     "name": "Varig Logística",
     "iata": "LC",
     "icao": "VLO",
-    "validFrom": "2000-01-01",
+    "validFrom": "2006-01-01",
     "validTo": "2012-02-02"
   },
   {
@@ -17720,7 +17789,7 @@
     "name": "ViaAir",
     "iata": "VC",
     "icao": "SRY",
-    "validFrom": "1997-01-01",
+    "validFrom": "2012-02-18",
     "validTo": "2019-10-09"
   },
   {
@@ -17741,15 +17810,8 @@
     "name": "Vildanden",
     "iata": "2Q",
     "icao": "",
-    "validFrom": "2004-01-01",
+    "validFrom": "2011-01-01",
     "validTo": "2011-01-17"
-  },
-  {
-    "name": "Virgin Atlantic Little Red",
-    "iata": "VS",
-    "icao": "VIR",
-    "validFrom": "2013-01-01",
-    "validTo": "2015-09-27"
   },
   {
     "name": "Virgin Express",
@@ -17760,8 +17822,8 @@
   },
   {
     "name": "Virgin Sun Airlines",
-    "iata": "VS",
-    "icao": "VIR",
+    "iata": "",
+    "icao": "",
     "validFrom": "1998-01-01",
     "validTo": "2001-11-01"
   },
@@ -17777,7 +17839,7 @@
     "iata": "6E",
     "icao": "",
     "validFrom": "2005-01-01",
-    "validTo": "2010-01-01"
+    "validTo": "2006-08-04"
   },
   {
     "name": "Viva Macau",
@@ -17811,7 +17873,7 @@
     "name": "Volare Airlines",
     "iata": "VE",
     "icao": "VLE",
-    "validFrom": "1997-01-01",
+    "validFrom": "2005-07-28",
     "validTo": "2016-01-01"
   },
   {
@@ -17819,7 +17881,7 @@
     "iata": "T9",
     "icao": "SRL",
     "validFrom": "1961-01-01",
-    "validTo": "2002-12-02"
+    "validTo": "1995-01-01"
   },
   {
     "name": "Wardair",
@@ -17847,7 +17909,7 @@
     "iata": "WT",
     "icao": "",
     "validFrom": "1946-01-01",
-    "validTo": "1959-01-01"
+    "validTo": "1958-01-01"
   },
   {
     "name": "West Caribbean Airways",
@@ -17867,7 +17929,7 @@
     "name": "Westair Benin",
     "iata": "WH",
     "icao": "WSF",
-    "validFrom": "2002-01-01",
+    "validFrom": "2013-01-01",
     "validTo": "2016-01-01"
   },
   {
@@ -17896,7 +17958,7 @@
     "iata": "W2",
     "icao": "WEA",
     "validFrom": "1992-01-01",
-    "validTo": "2011-01-01"
+    "validTo": "1999-01-01"
   },
   {
     "name": "Whitejets",
@@ -17910,7 +17972,7 @@
     "iata": "9C",
     "icao": "WDA",
     "validFrom": "2003-01-01",
-    "validTo": "2015-01-01"
+    "validTo": "2005-07-18"
   },
   {
     "name": "Wind Jet",
@@ -17924,13 +17986,13 @@
     "iata": "WQ",
     "icao": "WAW",
     "validFrom": "1976-01-01",
-    "validTo": "1992-01-01"
+    "validTo": "1991-01-01"
   },
   {
     "name": "Wings West Airlines",
     "iata": "EM",
     "icao": "WWM",
-    "validFrom": "1975-01-01",
+    "validFrom": "1986-01-01",
     "validTo": "1999-01-01"
   },
   {
@@ -17938,7 +18000,7 @@
     "iata": "K5",
     "icao": "SQH",
     "validFrom": "1982-01-01",
-    "validTo": "2017-03-14"
+    "validTo": "2005-01-01"
   },
   {
     "name": "Wizz Air Bulgaria",
@@ -17966,18 +18028,11 @@
     "iata": "WU",
     "icao": "CWU",
     "validFrom": "1986-01-01",
-    "validTo": "2004-01-01"
+    "validTo": "1992-01-01"
   },
   {
     "name": "XL Airways Germany",
     "iata": "G1",
-    "icao": "GXL",
-    "validFrom": "2006-01-01",
-    "validTo": "2013-01-01"
-  },
-  {
-    "name": "XL Airways Germany",
-    "iata": "9E",
     "icao": "GXL",
     "validFrom": "2006-01-01",
     "validTo": "2013-01-01"
@@ -17993,7 +18048,7 @@
     "name": "Xpress Air",
     "iata": "XN",
     "icao": "XAR",
-    "validFrom": "2003-01-01",
+    "validFrom": "2006-03-02",
     "validTo": "2022-01-01"
   },
   {
@@ -18039,7 +18094,7 @@
   },
   {
     "name": "Zimbabwe Airlink",
-    "iata": "SA",
+    "iata": "",
     "icao": "FEM",
     "validFrom": "1995-01-01",
     "validTo": "2004-01-01"
@@ -18063,7 +18118,7 @@
     "iata": "Z4",
     "icao": "BZW",
     "validFrom": "2001-01-01",
-    "validTo": "2003-01-01"
+    "validTo": "2002-01-01"
   },
   {
     "name": "Zoom Airlines",
@@ -18098,14 +18153,7 @@
     "iata": "TE",
     "icao": "LIL",
     "validFrom": "1991-09-20",
-    "validTo": "2022-11-10"
-  },
-  {
-    "name": "kulula.com",
-    "iata": "MN",
-    "icao": "CAW",
-    "validFrom": "2001-01-01",
-    "validTo": "2022-06-10"
+    "validTo": "2013-06-02"
   },
   {
     "name": "Ándalus Líneas Aéreas",
@@ -18139,6 +18187,7 @@
     "name": "T'way Air",
     "iata": "TW",
     "icao": "",
+    "validFrom": "2002-01-01",
     "validTo": "2026-09-10"
   },
   {

@@ -145,14 +145,17 @@ internal class ScrubMap(sections: List<MonthSection>) {
     private fun lastFirst(onScreen: Float) = (count - onScreen).coerceAtLeast(1f)
 }
 
-/** A month's header, kept at the top of the list while its trips scroll by. */
+/**
+ * A month's header, kept at the top of the list while its trips scroll by; in a list with the [YearScrubber]
+ * ([scrubbed]), its count clear of the scrubber's tab.
+ */
 @Composable
-internal fun MonthHeader(section: MonthSection) {
+internal fun MonthHeader(section: MonthSection, scrubbed: Boolean = false) {
     Row(
         Modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.background)
-            .padding(top = 6.dp, bottom = 4.dp)
+            .padding(top = 6.dp, bottom = 4.dp, end = if (scrubbed) TAB_CLEARANCE else 0.dp)
             .semantics { heading() },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -169,6 +172,13 @@ internal fun MonthHeader(section: MonthSection) {
 private const val LINGER_MS = 1_500L
 private val THUMB_HEIGHT = 52.dp
 private val THUMB_WIDTH = 48.dp // the touch area; the tab drawn in it is narrower
+private val TAB_WIDTH = 28.dp
+
+/**
+ * How far in from a list's end padding (16 dp) a month header's count keeps: clear of the scrubber's tab at the
+ * screen's edge, by 4 dp.
+ */
+private val TAB_CLEARANCE = TAB_WIDTH - 16.dp + 4.dp
 
 /**
  * A handle on the list's right edge, as in a photo gallery: shown while the list scrolls, where it stands on the track
@@ -283,7 +293,7 @@ internal fun YearScrubber(state: LazyListState, sections: List<MonthSection>, mo
                     // A tab on the screen's edge, with arrows up and down.
                     Box(
                         Modifier
-                            .size(width = 28.dp, height = THUMB_HEIGHT)
+                            .size(width = TAB_WIDTH, height = THUMB_HEIGHT)
                             .background(
                                 if (dragging) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer,
                                 RoundedCornerShape(topStart = 26.dp, bottomStart = 26.dp),

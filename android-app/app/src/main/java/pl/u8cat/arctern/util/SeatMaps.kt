@@ -106,6 +106,15 @@ object SeatMaps {
     fun typeOf(map: SeatMap, users: List<Aircraft>, flights: List<Flight>, ref: ReferenceData?): String =
         map.typeCode.ifBlank { users.firstNotNullOfOrNull { a -> typeCode(a, flights, ref).takeIf { it.isNotBlank() } }.orEmpty() }
 
+    /**
+     * The type an old map without one is drawn with, so put on the grid with and given ([Regrid.convert]): that of the
+     * aircraft using it, [users] ([typeCode]); when theirs differ, the one most of them have, of those as many the first
+     * by registration's; "" when none has one.
+     */
+    fun usersType(users: List<Aircraft>, flights: List<Flight>, ref: ReferenceData?): String =
+        users.sortedBy { it.registration }.map { typeCode(it, flights, ref).trim().uppercase(Locale.ROOT) }.filter { it.isNotEmpty() }
+            .groupingBy { it }.eachCount().maxByOrNull { it.value }?.key.orEmpty()
+
     /** The map of [maps] (but [except], by id) with [airline] and [name], case and spaces around them aside; null when none has them. */
     fun withName(airline: String, name: String, maps: List<SeatMap>, except: Long? = null): SeatMap? =
         maps.firstOrNull { it.id != except && it.airline.trim().equals(airline.trim(), ignoreCase = true) && it.name.trim().equals(name.trim(), ignoreCase = true) }
@@ -183,6 +192,17 @@ object SeatMaps {
         return content(a) == content(b)
     }
 
+    /**
+     * Whether a seat map file's [file] is the user's map [mine] ([sameMap]), also when [mine] has no type and the file
+     * has that of an aircraft using it, one of [users] ([typeCode]), as sharing [mine] gives it one ([typeOf], [fileText]).
+     */
+    fun sameAsShared(mine: SeatMap, file: SeatMap, users: List<Aircraft>, flights: List<Flight>, ref: ReferenceData?): Boolean {
+        if (sameMap(mine, file)) return true
+        val type = file.typeCode.trim()
+        return mine.typeCode.isBlank() && type.isNotEmpty() && users.any { typeCode(it, flights, ref).trim().equals(type, ignoreCase = true) } &&
+            sameMap(mine.copy(typeCode = type), file)
+    }
+
     /** A new map's airline for [a]: its own, else that of its latest flight with one ([Flight.airlineName]), else its code. */
     fun defaultAirline(a: Aircraft, flights: List<Flight>): String =
         a.airline.trim().ifBlank {
@@ -256,10 +276,11 @@ object SeatMaps {
     /**
      * A map from [toJson]'s JSON, with [id]; null when it isn't one this version can use (see [SeatMap.problem]). Kinds,
      * marks and parts it doesn't know or can't read are left out. One without `decks` (files of version 1, backups of
-     * 0.1.5) is read as it was written ([OldJson]) and put on the grid as it was drawn ([Regrid]).
+     * 0.1.5) is read as it was written ([OldJson]) and put on the grid as it was drawn ([Regrid]): without a type, as
+     * [type] (that of the aircraft it is for, [usersType]).
      */
-    fun fromJson(o: JSONObject, id: Long = 0): SeatMap? {
-        val decks = o.optJSONArray("decks") ?: return OldJson.fromJson(o, id)?.let { runCatching { Regrid.convert(it) }.getOrNull() }?.copy(id = id)
+    fun fromJson(o: JSONObject, id: Long = 0, type: String = ""): SeatMap? {
+        val decks = o.optJSONArray("decks") ?: return OldJson.fromJson(o, id)?.let { runCatching { Regrid.convert(it, type = type) }.getOrNull() }?.copy(id = id)
             ?.takeIf { it.problem() == null }
         val marks = HashMap<String, Set<SeatMap.Mark>>()
         o.optJSONArray("marks")?.let { a ->
@@ -358,8 +379,11 @@ object SeatMaps {
         class Failed(val message: String) : Read
     }
 
-    /** A seat map file's map (see [fileText]), or why it can't be used. */
-    fun readFile(text: String): Read {
+    /**
+     * A seat map file's map (see [fileText]), or why it can't be used. An old map without a type (version 1) is put on
+     * the grid as of the file's type, else [type] (the aircraft's it is opened for), as it is then drawn ([fromJson]).
+     */
+    fun readFile(text: String, type: String = ""): Read {
         val o = try {
             JSONObject(text)
         } catch (e: JSONException) {
@@ -367,13 +391,14 @@ object SeatMaps {
         }
         if (o.optString("format") != FILE_FORMAT) return Read.Failed("This file isn't a seat map from Arctern.")
         if (o.optInt("version", 0) > FILE_VERSION) return Read.Failed("This seat map was made by a newer version of Arctern. Update the app to open it.")
-        val map = o.optJSONObject("seatMap")?.let { fromJson(it) } ?: return Read.Failed("This seat map is damaged.")
+        val fileType = o.optString("typeCode").trim().uppercase(Locale.ROOT).take(MAX_TYPE)
+        val map = o.optJSONObject("seatMap")?.let { fromJson(it, type = fileType.ifBlank { type }) } ?: return Read.Failed("This seat map is damaged.")
         val from = map.label.ifBlank { listOf(o.optString("airline"), o.optString("model").ifBlank { o.optString("typeCode") }).filter { it.isNotBlank() }.joinToString(" · ") }
         // Named after the file's airline, and of its type, when the map itself has none.
         return Read.Ok(
             map.copy(
                 airline = map.airline.ifBlank { o.optString("airline").trim().take(MAX_NAME) },
-                typeCode = map.typeCode.ifBlank { o.optString("typeCode").trim().uppercase(Locale.ROOT).take(MAX_TYPE) },
+                typeCode = map.typeCode.ifBlank { fileType },
             ),
             from,
         )
@@ -396,6 +421,7 @@ object SeatMaps {
     private val WIDE_7 = Usual("A EF K", "A EF K", "AC DEF HK", "AC DEF HK", 35)
     private val WIDE_8 = Usual("A EF K", "A EF K", "AC DEF HK", "AC DEFG HK", 40)
     private val WIDE_9 = Usual("A EF K", "A EF K", "AC DEFG HK", "ABC DEF GHK", 40)
+    private val WIDE_9_252 = Usual("A EF K", "A EF K", "AC DEFG HK", "AC DEFGH JK", 40)
     private val WIDE_10 = Usual("A EF K", "A EF K", "AC DEFG HK", "ABC DEFG HJK", 45)
 
     /** By ICAO type code prefix, longest first; anything else as an A320. */
@@ -405,8 +431,9 @@ object SeatMaps {
         "E17" to REGIONAL, "E19" to REGIONAL, "E75" to REGIONAL, "E29" to REGIONAL, "CRJ" to REGIONAL, "AT4" to REGIONAL,
         "AT7" to REGIONAL, "DH8" to REGIONAL, "SF34" to REGIONAL, "MA60" to REGIONAL,
         "B76" to WIDE_7,
-        "A30" to WIDE_8, "A31" to WIDE_8, "A33" to WIDE_8, "A34" to WIDE_8, "MD11" to WIDE_8,
-        "A35" to WIDE_9, "B78" to WIDE_9,
+        "A30" to WIDE_8, "A31" to WIDE_8, "A33" to WIDE_8, "A34" to WIDE_8,
+        "MD11" to WIDE_9_252, "DC10" to WIDE_9_252, "L101" to WIDE_9_252,
+        "A35" to WIDE_9, "B78" to WIDE_9, "IL86" to WIDE_9, "IL96" to WIDE_9,
         "B77" to WIDE_10, "B74" to WIDE_10, "A38" to WIDE_10,
     )
 
@@ -569,35 +596,122 @@ object SeatMaps {
         return kotlin.math.round(m * 100f).toInt()
     }
 
+    /**
+     * Cabins' lengths in cells (cm) by ICAO type code, the main deck's, and the upper deck's for a type with one: as the
+     * seat map package's maps of the type have them (each deck of a type one length there).
+     */
+    private val LENGTHS = mapOf(
+        "A20N" to (2730 to null), "A21N" to (3417 to null), "A319" to (2353 to null), "A320" to (2729 to null),
+        "A321" to (3418 to null), "A332" to (4525 to null), "A333" to (5075 to null), "A339" to (5076 to null),
+        "A343" to (5073 to null), "A346" to (6129 to null), "A359" to (4985 to null), "A35K" to (5625 to null),
+        "A388" to (5226 to 4615), "AJ27" to (1795 to null), "AT72" to (1784 to null), "AT76" to (1784 to null),
+        "B38M" to (2922 to null), "B39M" to (3184 to null), "B712" to (2248 to null), "B733" to (2400 to null),
+        "B734" to (2828 to null), "B735" to (2240 to null), "B737" to (2400 to null), "B738" to (2922 to null),
+        "B739" to (3184 to null), "B744" to (5738 to 1843), "B748" to (6248 to 2216), "B752" to (3592 to null),
+        "B753" to (4296 to null), "B762" to (3460 to null), "B763" to (4168 to null), "B764" to (4821 to null),
+        "B772" to (4949 to null), "B773" to (5868 to null), "B77L" to (4948 to null), "B77W" to (5882 to null),
+        "B788" to (4290 to null), "B789" to (4889 to null), "B78X" to (5450 to null), "BCS1" to (2437 to null),
+        "BCS3" to (2754 to null), "C919" to (2943 to null), "CRJ2" to (1197 to null), "CRJ7" to (1900 to null),
+        "CRJ9" to (2245 to null), "CRJX" to (2521 to null), "DH8A" to (940 to null), "DH8C" to (1222 to null),
+        "DH8D" to (1871 to null), "DHC6" to (612 to null), "E145" to (1719 to null), "E170" to (1942 to null),
+        "E190" to (2557 to null), "E195" to (2799 to null), "E290" to (2558 to null), "E295" to (3112 to null),
+        "E75L" to (2104 to null), "F100" to (2275 to null), "F70" to (1768 to null), "SU95" to (1925 to null),
+        "T204" to (3517 to null), "T214" to (3517 to null),
+    )
+
+    /** [typeCode]'s [deck]'s cabin length in cells (cm), by its exact code ([LENGTHS]); null when not known. */
+    fun cabinLength(typeCode: String, deck: Int): Int? {
+        val (main, upper) = LENGTHS[typeCode.trim().uppercase(Locale.ROOT)] ?: return null
+        return if (deck == SeatMap.MAIN) main else upper
+    }
+
     /** A cabin a new map can start from: what it is ([title], [split]), how it is laid out ([note]), and the [map]. */
     class Template(val title: String, val split: String, val note: String, val map: SeatMap)
 
     /**
      * The cabins a new map for [a] can start from: one from its seats per cabin when known ([Aircraft.seats]), and one of
-     * economy only, each with its type's usual seats across ([usual]); an A380's business is on its upper deck. Rows are
-     * numbered from 1 without a row 13, deck after deck, the last row of a cabin keeping only the seats its count leaves;
-     * each deck's front has exit doors, a lavatory and a galley, its back two lavatories and then a galley between exit
-     * doors; the wing where its type's is ([wingOf]) when the deck reaches that far, else over the rows from about a
-     * third to three fifths of the way back.
+     * economy only (as many seats, else its type's usual rows, [usualRows]), each with its type's usual seats across
+     * ([usual]); an A380's business is on its upper deck. Rows are numbered from 1 without a row 13, deck after deck, the
+     * last row of a cabin keeping only the seats its count leaves; each deck's front has exit doors, a lavatory and a
+     * galley, its back two lavatories and then a galley between exit doors. Laid out for its type's walls, its seats off
+     * them as drawn; a deck of a type whose cabin length is known ([cabinLength]) is that long when its cabin fits in it,
+     * its back at the deck's back, the floor between it and the last row empty ([OldTemplates.build]); one that doesn't
+     * fit is as long as its seats need, its note saying so. The wing goes where its type's is ([wingOf]) when the deck
+     * reaches that far, else over the rows from about a third to three fifths of the way back.
      */
     fun templates(a: Aircraft): List<Template> {
         val usual = usual(a.typeCode)
         val upper = if (a.typeCode.trim().uppercase(Locale.ROOT).startsWith("A38")) setOf('C') else emptySet()
         val out = mutableListOf<Template>()
         val counts = Aircraft.seatCounts(a.seats).filterValues { it > 0 }
-        if (counts.isNotEmpty()) OldTemplates.build(counts, usual, upper)?.let { out += it }
-        val economy = counts.values.sum().takeIf { it > 0 } ?: (usual.rows * usual.economy.count { it != ' ' })
-        OldTemplates.build(mapOf('Y' to economy), usual, upper)?.let { t -> if (out.none { it.split == t.split }) out += t }
+        if (counts.isNotEmpty()) OldTemplates.build(counts, usual, upper, a.typeCode)?.let { out += it }
+        val economy = counts.values.sum().takeIf { it > 0 } ?: (usualRows(a.typeCode, usual, upper) * usual.economy.count { it != ' ' })
+        OldTemplates.build(mapOf('Y' to economy), usual, upper, a.typeCode)?.let { t -> if (out.none { it.split == t.split }) out += t }
         return out.map { t ->
             var map = t.map
+            var tooLong = false
             for (deck in listOf(SeatMap.MAIN, SeatMap.UPPER)) {
                 val d = map.deck(deck) ?: continue
+                if (cabinLength(a.typeCode, deck)?.let { d.length > it } == true) tooLong = true
                 map = map.withDeck(deck, d.copy(wing = usualWing(a.typeCode, deck, d, d.wing)))
             }
-            Template(t.title, t.split, t.note, map)
+            val note = if (tooLong) t.note + "; longer than the ${a.typeCode.trim().uppercase(Locale.ROOT)}'s cabin" else t.note
+            Template(t.title, t.split, note, map)
         }
     }
 
-    /** An empty start: [rows] rows of economy with [a]'s type's usual seats across, nothing else. */
-    fun empty(a: Aircraft, rows: Int = 10): SeatMap = Regrid.convert(OldSeatMap(sections = listOf(OldSeatMap.Section('Y', 1, rows, usual(a.typeCode).economy))))
+    /**
+     * How many rows a cabin of economy only of [typeCode] starts with when its seats aren't known: its [usual] rows, fewer
+     * when its cabin's length is known ([cabinLength]) and they wouldn't fit in it as a usual cabin lays them out
+     * ([OldTemplates.build], with [upper]'s cabins upstairs, for its type's walls); at least one.
+     */
+    private fun usualRows(typeCode: String, usual: Usual, upper: Set<Char>): Int {
+        val length = cabinLength(typeCode, SeatMap.MAIN) ?: return usual.rows
+        val d = OldTemplates.build(mapOf('Y' to usual.rows * usual.economy.count { it != ' ' }), usual, upper, typeCode)?.map?.main ?: return usual.rows
+        // Each row of economy as long as the next.
+        val pitch = d.seats.maxOfOrNull { it.h } ?: return usual.rows
+        val over = d.length - length
+        return if (over <= 0) usual.rows else (usual.rows - (over + pitch - 1) / pitch).coerceAtLeast(1)
+    }
+
+    /**
+     * An empty start: [rows] rows of economy with [a]'s type's usual seats across, nothing else. For a type whose cabin
+     * length is known ([cabinLength]), on a deck of its cabin's size (as wide as [cabinWidth] says, else as the rows
+     * need), the rows going behind all from where the walls coming in at the nose, as drawn, keep off all their cells
+     * ([SeatEdits.addRows]): as many of them as the cabin holds. For another type, laid out as a usual cabin is, its
+     * seats off its walls as drawn, on a deck long enough for the walls to narrow into the tail behind them
+     * ([clearOfTheTail]).
+     */
+    fun empty(a: Aircraft, rows: Int = 10): SeatMap {
+        val old = OldSeatMap(sections = listOf(OldSeatMap.Section('Y', 1, rows, usual(a.typeCode).economy)), typeCode = a.typeCode)
+        val built = Regrid.convert(old)
+        val length = cabinLength(a.typeCode, SeatMap.MAIN) ?: return clearOfTheTail(old, built)
+        val start = SeatMap(main = SeatMap.Deck(width = cabinWidth(a.typeCode, SeatMap.MAIN) ?: built.main.width, length = length))
+        val (w, h) = SeatMap.footprint('Y')
+        return (rows downTo 1).firstNotNullOfOrNull { n ->
+            SeatEdits.addRows(start, SeatMap.MAIN, SeatEdits.Rows('Y', usual(a.typeCode).economy, 1, n, w, h, SeatMap.AISLE), null, a.typeCode)?.first
+        } ?: built
+    }
+
+    /**
+     * [built], [old] on the grid, made as much longer (floor left empty behind its last row) as it takes for its type's
+     * walls, as drawn ([SeatPlan.taperTop]), to start narrowing into the tail behind its last row, its seats off the walls
+     * as drawn at that length; as it is when they don't narrow, or would only on a deck longer than any.
+     */
+    private fun clearOfTheTail(old: OldSeatMap, built: SeatMap): SeatMap {
+        var map = built
+        // Longer, the deck's nose and tail are drawn longer too, and the rows may have to move back: a few times over.
+        repeat(LENGTHENINGS) {
+            val plan = SeatPlan(map, 390f)
+            val top = plan.taperTop ?: return map
+            val back = map.main.seats.maxOfOrNull { it.y + it.h } ?: return map
+            val by = kotlin.math.ceil(back - (top - plan.nose) / SeatMap.CELL).toInt()
+            if (by <= 0 || map.main.length + by > SeatMap.MAX_LENGTH) return map
+            map = Regrid.convert(old, mapOf(OldSeatMap.MAIN to map.main.length + by))
+        }
+        return map
+    }
+
+    /** How many times [clearOfTheTail] makes a deck longer at most. */
+    private const val LENGTHENINGS = 10
 }

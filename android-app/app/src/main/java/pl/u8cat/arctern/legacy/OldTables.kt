@@ -1,8 +1,12 @@
 package pl.u8cat.arctern.legacy
 
 import android.database.Cursor
+import pl.u8cat.arctern.data.Aircraft
+import pl.u8cat.arctern.data.Flight
+import pl.u8cat.arctern.data.ReferenceData
 import pl.u8cat.arctern.data.SeatMap
 import pl.u8cat.arctern.data.SeatMapRows
+import pl.u8cat.arctern.util.SeatMaps
 
 /** Something to run SQL on: Room's database in a migration, or the database file itself before Room opens it. */
 interface Sql {
@@ -16,7 +20,8 @@ interface Sql {
 /**
  * Seat maps kept as sections of rows: as 0.1.5 kept them (DB v5: `seat_sections`, `seat_lines`, `seat_items`, kinds
  * among `seat_marks`), or with facilities over `seat_spots` and `seat_legroom` (the late columns or not), turned into
- * today's ([Regrid]) and kept in today's tables ([SeatMapRows]), each with its id, so that aircraft keep theirs.
+ * today's ([Regrid]; one without a type given that of the aircraft using it, as it is drawn) and kept in today's tables
+ * ([SeatMapRows]), each with its id, so that aircraft keep theirs.
  */
 object OldTables {
     /** Today's tables of seat maps' parts, as Room makes them. */
@@ -132,12 +137,38 @@ object OldTables {
     }
 
     /**
-     * Turns [db]'s old tables into today's: each map read ([read]) and converted ([Regrid]), kept with its id (one that
-     * can't be read with its name only, no seats), the old tables dropped. Foreign keys must be off.
+     * The type each map of [db] without one is drawn with, by map: that of the aircraft using it ([SeatMaps.usersType],
+     * their flights' types named by [ref]).
      */
-    fun regrid(db: Sql) {
+    private fun usersTypes(db: Sql, ref: ReferenceData?): Map<Long, String> {
+        if ("seatMapId" !in db.columns("aircraft")) return emptyMap()
+        val users = db.query("SELECT id, registration, typeCode, seatMapId FROM aircraft WHERE seatMapId IS NOT NULL").use { c ->
+            buildList {
+                while (c.moveToNext()) add(Aircraft(id = c.getLong(0), registration = c.getString(1).orEmpty(), typeCode = c.getString(2).orEmpty(), seatMapId = c.getLong(3)))
+            }
+        }
+        if (users.isEmpty()) return emptyMap()
+        val flights = if ("aircraftId" !in db.columns("flights")) emptyList() else db.query(
+            "SELECT id, flightDate, aircraftType, aircraftName, aircraftId FROM flights WHERE aircraftId IN (SELECT id FROM aircraft WHERE seatMapId IS NOT NULL)",
+        ).use { c ->
+            buildList {
+                while (c.moveToNext()) {
+                    add(Flight(c.getString(0), c.getLong(1), aircraftType = c.getString(2).orEmpty(), aircraftName = c.getString(3).orEmpty(), aircraftId = c.getLong(4)))
+                }
+            }
+        }
+        return users.groupBy { it.seatMapId ?: 0L }.mapValues { (_, list) -> SeatMaps.usersType(list, flights, ref) }
+    }
+
+    /**
+     * Turns [db]'s old tables into today's: each map read ([read]) and converted ([Regrid]; one without a type given that
+     * of the aircraft using it, [usersTypes], their flights' types named by [ref]), kept with its id (one that can't be
+     * read with its name only, no seats), the old tables dropped. Foreign keys must be off.
+     */
+    fun regrid(db: Sql, ref: ReferenceData? = null) {
+        val types = usersTypes(db, ref)
         val maps = read(db).map { (id, old) ->
-            id to (old?.let { runCatching { Regrid.convert(it) }.getOrNull() } ?: SeatMap())
+            id to (old?.let { runCatching { Regrid.convert(it, type = types[id].orEmpty()) }.getOrNull() } ?: SeatMap())
         }
         val names = db.query("SELECT id, airline, name, typeCode FROM seat_maps").use { c ->
             buildMap { while (c.moveToNext()) put(c.getLong(0), Triple(c.getString(1).orEmpty(), c.getString(2).orEmpty(), c.getString(3).orEmpty())) }
@@ -148,7 +179,7 @@ object OldTables {
             val (airline, name, type) = names[id] ?: Triple(m.airline, m.name, m.typeCode)
             db.exec(
                 "INSERT INTO seat_maps_new (id, airline, name, typeCode, wingSweep, wingTrailing) VALUES (?, ?, ?, ?, ?, ?)",
-                arrayOf<Any?>(id, airline, name, type, m.wingShape?.sweep, m.wingShape?.trailing),
+                arrayOf<Any?>(id, airline, name, type.ifBlank { m.typeCode }, m.wingShape?.sweep, m.wingShape?.trailing),
             )
         }
         db.exec("DROP TABLE seat_maps")

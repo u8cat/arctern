@@ -109,6 +109,7 @@ import pl.u8cat.arctern.ui.statusColors
 import pl.u8cat.arctern.util.Backup
 import pl.u8cat.arctern.util.Csv
 import pl.u8cat.arctern.util.Format
+import pl.u8cat.arctern.util.ImportCheck
 import pl.u8cat.arctern.util.Online
 import pl.u8cat.arctern.util.Units
 import kotlinx.coroutines.CancellationException
@@ -154,6 +155,7 @@ fun WelcomeScreen(vm: ArcternViewModel = viewModel(), onDone: (StartWith, String
     }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     var restoring by remember { mutableStateOf<PendingBackup?>(null) }
+    var reading by remember { mutableStateOf(false) } // a picked file being opened and counted
     val progress by vm.restoreProgress.collectAsStateWithLifecycle()
     var touring by rememberSaveable { mutableStateOf(false) }
     val pager = rememberPagerState(pageCount = { TOUR_PAGES })
@@ -175,7 +177,8 @@ fun WelcomeScreen(vm: ArcternViewModel = viewModel(), onDone: (StartWith, String
                 Online.confirm(context) // the services as the backup set them
                 onDone(
                     StartWith.DASHBOARD,
-                    "Restored ${count(report.imported, "flight")} and ${count(report.tracks, "track")}." +
+                    // What there is none of left out: "Restored 71 flights, 3 tracks and 47 seat maps."
+                    "Restored ${ImportCheck.contents(report.imported, report.tracks, report.seatMaps, settings = false, iconAirlines = 0)}." +
                         if (backup.settings) " Your settings are the backup's." else "",
                 )
             } catch (e: CancellationException) {
@@ -208,7 +211,12 @@ fun WelcomeScreen(vm: ArcternViewModel = viewModel(), onDone: (StartWith, String
         if (uri == null) return@rememberLauncherForActivityResult
         error = null
         scope.launch {
-            val picked = withContext(Dispatchers.IO) { runCatching { readPicked(context, uri) }.getOrNull() }
+            reading = true
+            val picked = try {
+                withContext(Dispatchers.IO) { runCatching { readPicked(context, uri) }.getOrNull() }
+            } finally {
+                reading = false
+            }
             when {
                 picked is Picked.Archive && !picked.pending.iconsOnly && !picked.pending.seatMapsOnly -> restore(picked.pending)
                 picked is Picked.Archive -> {
@@ -260,6 +268,7 @@ fun WelcomeScreen(vm: ArcternViewModel = viewModel(), onDone: (StartWith, String
                             )
                             // From the moment the file is picked; the view model says how far it is once it starts.
                             (progress ?: restoring?.let { RestoreProgress(it.flights, it.tracks, it.settings) })?.let { RestoringSheet(it) }
+                            if (reading) ReadingSheet()
                         }
                     }
                 }

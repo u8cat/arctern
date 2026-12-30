@@ -9,12 +9,12 @@ import kotlin.math.sin
 
 /**
  * Old seat maps ([OldSeatMap]: rows in sections with places between them) as today's, on the grid: each deck as
- * [OldLayout] lays it out in whole cells. Each seat there is (not one marked missing, nor one a facility stands in)
- * keeps its cells, cabin, turn and marks, one facing backward turned round (a turned one's cells those of its cushion as
- * old maps drew it, [asDrawn]); each facility its boxes (a partition's or a
- * curtain's squares a line across the middle of their line, at its front when it has doors); the doors of the places'
- * lines and those beside seats are doors over their line's or seat's cells; the wing's rows its cells from 50 cm before
- * its first row to 20 cm behind its last; a taper of the map's own starts where its row or line does.
+ * [OldLayout] lays it out in whole cells, its seats off the walls as drawn ([OldLayout.offWalls]). Each seat there is
+ * (not one marked missing, nor one a facility stands in) keeps its cells, cabin, turn and marks, one facing backward
+ * turned round (a turned one's cells those of its cushion as old maps drew it, [asDrawn]); each facility its boxes (a
+ * partition's or a curtain's squares a line across the middle of their line, at its front when it has doors); the doors
+ * of the places' lines and those beside seats are doors over their line's or seat's cells; the wing's rows its cells
+ * from 50 cm before its first row to 20 cm behind its last; a taper of the map's own starts where its row or line does.
  */
 object Regrid {
     /**
@@ -43,11 +43,16 @@ object Regrid {
         return SeatMap.Cells((mx - w / 2f).roundToInt(), (my - (if (back) room else 0f) - (h - room) / 2f).roundToInt(), w, h)
     }
 
-    fun convert(old: OldSeatMap): SeatMap {
-        val m = old.normalized()
+    /**
+     * [old] on the grid, a deck shorter than [lengths] says for it (cells, by deck) made that long ([OldLayout.offWalls]);
+     * one without a type of its own of [type] (that of the aircraft using it, as it is drawn with:
+     * [pl.u8cat.arctern.util.SeatMaps.usersType]), its seats off that type's walls, keeping it.
+     */
+    fun convert(old: OldSeatMap, lengths: Map<Int, Int> = emptyMap(), type: String = ""): SeatMap {
+        val m = old.copy(typeCode = old.typeCode.ifBlank { type }).normalized()
         fun deck(d: Int): SeatMap.Deck? {
             if (m.sectionsOf(d).isEmpty()) return null
-            val l = OldLayout(m, d, m.typeCode)
+            val l = OldLayout.offWalls(m, d, m.typeCode, lengths[d])
             fun cx(v: Float) = ((v - l.fx) / OldLayout.CELL).roundToInt()
             fun cy(v: Float) = ((v - l.nose) / OldLayout.CELL).roundToInt()
             fun n(v: Float) = (v / OldLayout.CELL).roundToInt()

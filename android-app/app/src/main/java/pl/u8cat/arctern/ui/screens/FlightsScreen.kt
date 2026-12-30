@@ -64,6 +64,7 @@ import androidx.compose.material3.AlertDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import pl.u8cat.arctern.util.Tracks
 import pl.u8cat.arctern.data.FlightTimes
@@ -72,6 +73,7 @@ import android.provider.OpenableColumns
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalContext
 import androidx.activity.result.contract.ActivityResultContracts
@@ -165,6 +167,7 @@ fun FlightsScreen(
     onUndoable: (String, Undo) -> Unit = { _, _ -> },
 ) {
     val flights by vm.flights.collectAsStateWithLifecycle()
+    val loaded by vm.flightsLoaded.collectAsStateWithLifecycle()
     val ref by vm.refData.collectAsStateWithLifecycle()
     val issues by vm.flightIssues.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -173,6 +176,10 @@ fun FlightsScreen(
     LaunchedEffect(Unit) { if (openForm) onFormOpened() }
     var editing by remember { mutableStateOf<Flight?>(null) }
     var detail by remember { mutableStateOf<Flight?>(null) }
+    // The flights under it, each left for a flight opened from its aircraft page: Back goes to them in turn, each as it
+    // was left (its screen's state kept under its place in the pile, [detailStates]), before the list.
+    var below by remember { mutableStateOf(emptyList<Flight>()) }
+    val detailStates = rememberSaveableStateHolder()
     // The order, the year, the search and the place in the list are kept while another tab is open.
     var sortKey by rememberSaveable { mutableStateOf("date") }
     var view by rememberSaveable { mutableIntStateOf(PAST) }
@@ -278,13 +285,28 @@ fun FlightsScreen(
     BackHandler(enabled = selection.isNotEmpty() && !showForm && detail == null) { selected = emptySet() }
     BackHandler(enabled = searchFocused && !showForm && detail == null) { focusManager.clearFocus() }
 
+    // A flight opened from the list, or over the one shown (from its aircraft page): its screen starts afresh, nothing
+    // kept from before (a tab left and come back to keeps the states, not the flights).
+    fun openDetail(f: Flight) {
+        detail?.let { below = below + it }
+        detailStates.removeState(below.size)
+        detail = f
+    }
+
+    // Back from a flight: to the one it was opened over, as it was left, else to the list.
+    fun closeDetail() {
+        detailStates.removeState(below.size)
+        detail = below.lastOrNull()
+        below = below.dropLast(1)
+    }
+
     // System back gesture behaves like the in-app back arrow.
     BackHandler(enabled = showForm || detail != null) {
         if (showForm) {
             showForm = false
             editing = null
         } else {
-            detail = null
+            closeDetail()
         }
     }
 
@@ -303,7 +325,7 @@ fun FlightsScreen(
                 if (editing == null) vm.addFlight(f) else vm.updateFlight(f)
                 showForm = false
                 editing = null
-                detail = null
+                while (detail != null) closeDetail()
             },
             onCancel = {
                 showForm = false
@@ -444,29 +466,36 @@ fun FlightsScreen(
                 confirmButton = { TextButton(onClick = { onlineResult = null }) { Text("OK") } },
             )
         }
-        FlightDetailScreen(
-            flight = flight,
-            trip = trips.firstOrNull { trip -> trip.any { it.id == flight.id } } ?: listOf(flight),
-            now = now,
-            taxi = ref?.taxiTimes,
-            ref = ref,
-            issues = issues[flight.id].orEmpty(),
-            milestones = milestones.filter { it.flight.id == flight.id }.map { it.text },
-            trackPreview = trackPreview,
-            onAttachTrack = { trackPicker.launch("*/*") },
-            onRemoveTrack = { vm.removeTrack(flight.id) },
-            onUpdateOnline = if (Online.isOn(Online.Service.FLIGHTERA)) ::updateOnline else null,
-            onOpenFlight = { detail = it },
-            onBack = { detail = null },
-            onEdit = {
-                editing = flight
-                showForm = true
-            },
-            onDelete = {
-                vm.deleteFlight(flight.id)
-                detail = null
-            },
-        )
+        // Its own state for each flight in the pile: one opened from the aircraft page goes over it.
+        detailStates.SaveableStateProvider(below.size) {
+            FlightDetailScreen(
+                flight = flight,
+                trip = trips.firstOrNull { trip -> trip.any { it.id == flight.id } } ?: listOf(flight),
+                now = now,
+                taxi = ref?.taxiTimes,
+                ref = ref,
+                issues = issues[flight.id].orEmpty(),
+                milestones = milestones.filter { it.flight.id == flight.id }.map { it.text },
+                trackPreview = trackPreview,
+                onAttachTrack = { trackPicker.launch("*/*") },
+                onRemoveTrack = { vm.removeTrack(flight.id) },
+                onUpdateOnline = if (Online.isOn(Online.Service.FLIGHTERA)) ::updateOnline else null,
+                onOpenFlight = { detail = it },
+                onAircraftFlight = ::openDetail,
+                onBack = ::closeDetail,
+                onEdit = {
+                    editing = flight
+                    showForm = true
+                },
+                onDelete = {
+                    vm.deleteFlight(flight.id)
+                    // Back past it, wherever it was opened.
+                    do {
+                        closeDetail()
+                    } while (detail?.id == flight.id)
+                },
+            )
+        }
         return
     }
 
@@ -480,7 +509,7 @@ fun FlightsScreen(
                 now = now,
                 taxi = ref?.taxiTimes,
                 selected = selection,
-                onClick = { f -> if (selection.isEmpty()) detail = f else selected = selection.toggled(f.id) },
+                onClick = { f -> if (selection.isEmpty()) openDetail(f) else selected = selection.toggled(f.id) },
                 onLongClick = { f -> selected = selection.toggled(f.id) },
                 onSplit = { f -> vm.splitTrip(f.id) },
             )
@@ -541,6 +570,7 @@ fun FlightsScreen(
             }
         },
     ) { pad ->
+        if (!loaded) return@Scaffold // a moment, while the flights are read: not "No flights yet" meanwhile
         if (flights.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(pad), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -604,9 +634,22 @@ fun FlightsScreen(
                                 }
                             }
                             // The years are in the list itself: under month headers, with the scrubber to go through them.
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                val attention = if (attentionCount > 0 || view == ATTENTION) listOf(ATTENTION) else emptyList()
-                                items(attention + (if (upcomingTrips.isEmpty()) emptyList() else listOf(UPCOMING)) + listOf(PAST)) { v ->
+                            val attention = if (attentionCount > 0 || view == ATTENTION) listOf(ATTENTION) else emptyList()
+                            val views = attention + (if (upcomingTrips.isEmpty()) emptyList() else listOf(UPCOMING)) + listOf(PAST)
+                            // The chosen view's chip in sight whenever the row shows ("Past" comes after the others, so it
+                            // may start beyond the edge), and when the view or the chips change.
+                            val chipRow = rememberLazyListState(initialFirstVisibleItemIndex = views.indexOf(view).coerceAtLeast(0))
+                            LaunchedEffect(view, views) {
+                                val i = views.indexOf(view)
+                                if (i < 0) return@LaunchedEffect
+                                val row = snapshotFlow { chipRow.layoutInfo }.first { it.totalItemsCount == views.size }
+                                val chip = row.visibleItemsInfo.firstOrNull { it.index == i }
+                                if (chip == null || chip.offset < row.viewportStartOffset || chip.offset + chip.size > row.viewportEndOffset) {
+                                    chipRow.scrollToItem(i)
+                                }
+                            }
+                            LazyRow(state = chipRow, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(views) { v ->
                                     val label = when (v) {
                                         ATTENTION -> "Needs attention ($attentionCount)"
                                         UPCOMING -> "Upcoming (${upcomingTrips.sumOf { it.size }})"
@@ -653,8 +696,10 @@ fun FlightsScreen(
                             if (sections == null) {
                                 items(display, key = { it.first().id }, contentType = { "trip" }) { TripItem(it) }
                             } else {
+                                // The counts clear of the scrubber's tab, which shows while the list scrolls.
+                                val scrubbed = wantsScrubber(sections)
                                 sections.forEachIndexed { i, s ->
-                                    stickyHeader(key = "month-$i-${s.year}-${s.month}", contentType = "month") { MonthHeader(s) }
+                                    stickyHeader(key = "month-$i-${s.year}-${s.month}", contentType = "month") { MonthHeader(s, scrubbed) }
                                     items(s.trips, key = { it.first().id }, contentType = { "trip" }) { TripItem(it) }
                                 }
                             }

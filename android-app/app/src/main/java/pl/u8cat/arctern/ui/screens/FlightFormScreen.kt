@@ -22,15 +22,19 @@ import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import pl.u8cat.arctern.ui.PanelCard
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -38,6 +42,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -74,14 +79,18 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
+import pl.u8cat.arctern.data.Airline
 import pl.u8cat.arctern.data.Enricher
 import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.FlightTimes
 import pl.u8cat.arctern.data.ReferenceData
+import pl.u8cat.arctern.data.validOn
 import pl.u8cat.arctern.data.Payment
 import pl.u8cat.arctern.data.PaymentBook
 import pl.u8cat.arctern.util.Payments
@@ -92,6 +101,7 @@ import pl.u8cat.arctern.util.ExchangeRates
 import pl.u8cat.arctern.util.Format
 import pl.u8cat.arctern.util.TimeMode
 import pl.u8cat.arctern.util.Units
+import java.text.Normalizer
 import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
@@ -110,6 +120,8 @@ internal fun AutoCompleteField(
     supportingText: String? = null,
 ) {
     var expanded by remember { mutableStateOf(false) }
+    var fieldWidth by remember { mutableStateOf(0.dp) }
+    val density = LocalDensity.current
     ExposedDropdownMenuBox(
         expanded = expanded && enabled,
         onExpandedChange = { expanded = it && enabled },
@@ -129,10 +141,18 @@ internal fun AutoCompleteField(
             modifier = Modifier
                 .fillMaxWidth()
                 .menuAnchor(MenuAnchorType.PrimaryEditable)
-                .onFocusChanged { if (!it.isFocused) expanded = false },
+                .onFocusChanged { if (!it.isFocused) expanded = false }
+                .onSizeChanged { fieldWidth = with(density) { it.width.toDp() } },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
         )
-        ExposedDropdownMenu(expanded = expanded && enabled, onDismissRequest = { expanded = false }) {
+        // As wide as the field, or wider for a suggestion that needs it, up to a menu's widest: a narrow field's
+        // ("A332 · Airbus A330-200" under a type code) in full. One longer still takes two lines.
+        ExposedDropdownMenu(
+            expanded = expanded && enabled,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.widthIn(min = fieldWidth),
+            matchTextFieldWidth = false,
+        ) {
             val options = rankedSuggestions(suggestions, value)
             if (options.isEmpty()) {
                 DropdownMenuItem(
@@ -142,7 +162,7 @@ internal fun AutoCompleteField(
             } else {
                 options.forEach { opt ->
                     DropdownMenuItem(
-                        text = { Text(opt, maxLines = 1) },
+                        text = { Text(opt, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                         onClick = {
                             onChange(opt)
                             expanded = false
@@ -156,34 +176,69 @@ internal fun AutoCompleteField(
 
 /**
  * Code-first ranking for autocomplete suggestions like "FRA · Frankfurt (Germany)".
- * Exact code wins, then code prefix, then label prefix, then any-substring matches,
- * so typing a code surfaces the matching airport/airline instead of burying it
- * under countries/cities that merely contain the letters.
+ * Exact code wins, then code prefix, then label prefix, then a name (what follows the code) equal to the query, then
+ * names starting with it, those with the fewest words (then the shortest) first, so "easy" gives easyJet before
+ * easyJet Europe; then any-substring matches. Typing a code surfaces the matching airport/airline instead of burying
+ * it under countries/cities that merely contain the letters. Case and accents aside ([searchKey]): "air algerie" finds
+ * Air Algérie.
  */
 internal fun rankedSuggestions(suggestions: List<String>, query: String, max: Int = MAX_SUGGESTIONS): List<String> {
     val q = query.trim()
     if (q.isEmpty()) return suggestions.take(max)
-    val upper = q.uppercase(Locale.ROOT)
+    val upper = searchKey(q)
     return suggestions
         .mapNotNull { label ->
-            val li = label.uppercase(Locale.ROOT)
+            val li = searchKey(label)
             if (!li.contains(upper)) {
                 null
             } else {
-                val code = label.substringBefore(" · ").uppercase(Locale.ROOT)
+                val code = li.substringBefore(" · ")
+                val name = li.substringAfter(" · ")
                 val rank = when {
                     code == upper -> 0
                     code.startsWith(upper) -> 1
                     li.startsWith(upper) -> 2
-                    else -> 3
+                    name == upper -> 3
+                    name.startsWith(upper) -> 4
+                    else -> 5
                 }
-                label to rank
+                // Names starting with the query: the fewer words they add to it, the shorter, the sooner.
+                val words = if (rank == 4) name.split(' ').count { it.isNotEmpty() } else 0
+                val length = if (rank == 4) name.length else 0
+                RankedSuggestion(label, rank, words, length)
             }
         }
-        .sortedWith(compareBy({ it.second }, { it.first }))
+        .sortedWith(compareBy({ it.rank }, { it.words }, { it.length }, { it.label }))
         .take(max)
-        .map { it.first }
+        .map { it.label }
 }
+
+/** A suggestion with what [rankedSuggestions] sorts it by. */
+private class RankedSuggestion(val label: String, val rank: Int, val words: Int, val length: Int)
+
+/**
+ * [text] as typed text is matched with it: in capitals, without accents or other marks, and letters that have none to
+ * take off written as plain ones ("AIR ALGERIE" for "Air Algérie", "LODZ" for "Łódź", "SS" for "ß").
+ */
+internal fun searchKey(text: String): String {
+    val upper = text.uppercase(Locale.ROOT)
+    if (upper.all { it < '\u00C0' }) return upper // nothing to take off: most names, and "·"
+    val bare = Normalizer.normalize(upper, Normalizer.Form.NFD).replace(MARKS, "")
+    return buildString(bare.length) {
+        for (c in bare) {
+            val plain = PLAIN_LETTERS[c]
+            if (plain != null) append(plain) else append(c)
+        }
+    }
+}
+
+/** Accents and other marks, apart from their letters once [Normalizer.Form.NFD] has taken them apart. */
+private val MARKS = Regex("\\p{M}+")
+
+/** Capital letters [Normalizer] can't take apart, as plain ones. */
+private val PLAIN_LETTERS = mapOf(
+    'Ł' to "L", 'Ø' to "O", 'Đ' to "D", 'Ð' to "D", 'Ħ' to "H", 'Ŧ' to "T", 'Æ' to "AE", 'Œ' to "OE", 'Þ' to "TH",
+)
 
 private const val MAX_SUGGESTIONS = 8
 
@@ -204,12 +259,28 @@ private fun airportSuggestions(ref: ReferenceData): List<String> =
             }
         }
 
-internal fun airlineSuggestions(ref: ReferenceData): List<String> =
-    ref.airlines.values
-        .map { a -> a to a.iata.ifEmpty { a.icao } }
+/**
+ * The airlines to pick from, "CODE · Name" (IATA, else ICAO). For a flight on [date] (UTC-midnight millis), every
+ * airline whose record says it flew then, under the name it had then (ended and renamed airlines too), and today's
+ * airline of a code no record gives for that date. Without a date, today's airlines, once per code.
+ */
+internal fun airlineSuggestions(ref: ReferenceData, date: Long? = null): List<String> {
+    fun codeOf(a: Airline) = a.iata.ifEmpty { a.icao }
+    if (date != null) {
+        return ref.allAirlines
+            .filter { a ->
+                val code = codeOf(a)
+                code.isNotEmpty() && (a.validOn(date) || (ref.airlineOn(code, date) == null && ref.airline(code) == a))
+            }
+            .map { a -> "${codeOf(a)} · ${a.name}" }
+            .distinct()
+    }
+    return ref.airlines.values
+        .map { a -> a to codeOf(a) }
         .filter { (_, code) -> code.isNotEmpty() }
         .distinctBy { (_, code) -> code }
         .map { (a, code) -> "$code · ${a.name}" }
+}
 
 internal fun planeSuggestions(ref: ReferenceData): List<String> =
     ref.planes.values
@@ -332,7 +403,8 @@ fun FlightFormScreen(
     var operatingNumber by remember { mutableStateOf(editing?.operatingFlightNumber ?: "") }
 
     val airportOpts = remember(ref) { ref?.let { airportSuggestions(it) } ?: emptyList() }
-    val airlineOpts = remember(ref) { ref?.let { airlineSuggestions(it) } ?: emptyList() }
+    // The airlines of the flight's date: ended ones too, under the name they had then.
+    val airlineOpts = remember(ref, flightDate) { ref?.let { airlineSuggestions(it, flightDate) } ?: emptyList() }
     val currencyOpts = remember(usedCurrencies) { currencySuggestions(usedCurrencies) }
     // The airline code before the flight number's digits: the airline picked (or typed as a code), else the one the
     // flight number had, else the flight's airline code.
@@ -343,7 +415,7 @@ fun FlightFormScreen(
     else Csv.extractCode(airline, 2).takeIf { it.length in 2..3 } ?: keptDesignator
     // The price's currency as a code: picked from the list, or typed ("eur"); blank when what is typed isn't one.
     fun currencyCode(): String = priceCurrency.trim().uppercase(Locale.ROOT).takeIf { it.matches(Regex("[A-Z]{3}")) }.orEmpty()
-    val planeOpts = remember(ref) { ref?.let { planeSuggestions(it) } ?: emptyList() }
+    val planeOpts = remember(ref) { ref?.let { typeSuggestions(planeSuggestions(it)) } ?: emptyList() }
 
     fun zoneOf(text: String): ZoneId? {
         val code = Csv.extractCode(text).takeIf { it.isNotEmpty() } ?: return null
@@ -625,18 +697,30 @@ fun FlightFormScreen(
         ) {
             // Always open: the flight and its times.
             FormSection("Flight") {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PickerField("Date", Format.dateWithWeekday(shownFlightDate), onClick = { pickingDate = DateTarget.FLIGHT }, Modifier.weight(3f))
-                    // Digits only; the airline's code stands before them.
-                    OutlinedTextField(
-                        value = flightDigits,
-                        onValueChange = { flightDigits = it.filter(Char::isDigit).take(4) },
-                        label = { Text("Flight number") },
-                        prefix = if (designator.isEmpty()) null else { { Text(designator) } },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(2f),
-                    )
+                // The flight number as wide as its label needs on one line (at most half the row), the date taking the
+                // rest: on a phone 411 dp wide even the widest date fits on one line beside it. A date on two lines
+                // makes the flight number as tall.
+                BoxWithConstraints {
+                    val numberLabel = "Flight number"
+                    val labelStyle = MaterialTheme.typography.bodyLarge // the label's in the empty field
+                    val measurer = rememberTextMeasurer()
+                    val labelWidth = remember(measurer, labelStyle) { measurer.measure(numberLabel, labelStyle, maxLines = 1, softWrap = false).size.width }
+                    // The field's padding on either side of its label (16 dp), and a hair to spare.
+                    val numberWidth = minOf(with(LocalDensity.current) { labelWidth.toDp() } + 33.dp, (maxWidth - 10.dp) / 2)
+                    Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        // Below the room an outlined field keeps above its box for the label (8 dp), so that the two boxes line up.
+                        PickerField("Date", Format.dateWithWeekday(shownFlightDate), onClick = { pickingDate = DateTarget.FLIGHT }, Modifier.weight(1f).padding(top = 8.dp).fillMaxHeight())
+                        // Digits only; the airline's code stands before them.
+                        OutlinedTextField(
+                            value = flightDigits,
+                            onValueChange = { flightDigits = it.filter(Char::isDigit).take(4) },
+                            label = { Text(numberLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            prefix = if (designator.isEmpty()) null else { { Text(designator) } },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.width(numberWidth).fillMaxHeight(),
+                        )
+                    }
                 }
                 AutoCompleteField("Airline", airline, { airline = it }, airlineOpts, Modifier.fillMaxWidth())
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

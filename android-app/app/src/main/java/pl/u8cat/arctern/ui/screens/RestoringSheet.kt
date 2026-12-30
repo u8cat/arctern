@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -26,7 +27,9 @@ import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,13 +41,15 @@ import pl.u8cat.arctern.ui.statusColors
 /**
  * A backup being restored, from the welcome screen or Settings: a sheet listing what it puts back, each ticked once
  * done, and how far it is in all (a seat map package's maps being added: how many are saved). It stays until the
- * restore is done: it can't be swiped away or closed with Back.
+ * restore is done: it can't be swiped away or closed with Back. While it closes it keeps the furthest step it showed.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun RestoringSheet(progress: RestoreProgress) {
-    val colors = MaterialTheme.colorScheme
-    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { it != SheetValue.Hidden })
+internal fun RestoringSheet(given: RestoreProgress) {
+    // As a restore ends, the view model's progress is gone a moment before the sheet, and the screen hands back the
+    // progress it opened the sheet with until the sheet has closed: the furthest one given stays shown instead.
+    val reached = remember { Reached() }
+    val progress = furthest(reached.progress, given)
+    SideEffect { reached.progress = progress }
     val shown by animateFloatAsState(progress.fraction, label = "restore")
     // The steps run in this order: flights, then settings, then the tracks one by one.
     val current = when {
@@ -52,6 +57,50 @@ internal fun RestoringSheet(progress: RestoreProgress) {
         progress.settings && !progress.settingsDone -> 1
         else -> 2
     }
+    ProgressSheet(if (progress.seatMapPack) "Adding seat maps" else "Restoring your logbook", fraction = { shown }) {
+        if (progress.seatMapPack) {
+            // Each map read, compared with the user's and saved in turn, counted from the first.
+            Step(if (progress.seatMaps == 0) "Reading the package" else "Seat maps: ${progress.seatMapsDone} of ${progress.seatMaps}", done = false, active = true)
+        } else {
+            Step("${progress.flights} flight${if (progress.flights == 1) "" else "s"}", progress.flightsDone, current == 0)
+            if (progress.settings) Step("Settings", progress.settingsDone, current == 1)
+            if (progress.tracks > 0) {
+                Step("Tracks: ${progress.tracksDone} of ${progress.tracks}", progress.tracksDone == progress.tracks, current == 2)
+            }
+        }
+    }
+}
+
+/** The furthest step a [RestoringSheet] has shown. */
+private class Reached(var progress: RestoreProgress? = null)
+
+/**
+ * What a restore's sheet shows when handed [given], having shown [shown]: a restore only goes forward, so a step
+ * before the one shown ([RestoreProgress.fraction]) leaves it as it is.
+ */
+internal fun furthest(shown: RestoreProgress?, given: RestoreProgress): RestoreProgress =
+    if (shown != null && shown.fraction > given.fraction) shown else given
+
+/**
+ * A picked file being read until it is known what it holds, which takes seconds for a large backup or seat map
+ * package: a sheet like [RestoringSheet], from the moment the file is picked until the choice of what to do with it.
+ */
+@Composable
+internal fun ReadingSheet() {
+    ProgressSheet("Reading the file", fraction = null) {
+        Step("Checking what it holds", done = false, active = true)
+    }
+}
+
+/**
+ * The sheet of [RestoringSheet] and [ReadingSheet]: [title], its steps ([content]), and a bar filled to [fraction]
+ * (running without one). It can't be swiped away or closed with Back.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ProgressSheet(title: String, fraction: (() -> Float)?, content: @Composable ColumnScope.() -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { it != SheetValue.Hidden })
     ModalBottomSheet(
         onDismissRequest = {},
         sheetState = state,
@@ -68,20 +117,10 @@ internal fun RestoringSheet(progress: RestoreProgress) {
             ) {
                 Icon(Icons.Outlined.History, contentDescription = null, tint = colors.onPrimaryContainer)
             }
-            Text(if (progress.seatMapPack) "Adding seat maps" else "Restoring your logbook", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (progress.seatMapPack) {
-                    // Each map read, compared with the user's and saved in turn, counted from the first.
-                    Step(if (progress.seatMaps == 0) "Reading the package" else "Seat maps: ${progress.seatMapsDone} of ${progress.seatMaps}", done = false, active = true)
-                } else {
-                    Step("${progress.flights} flight${if (progress.flights == 1) "" else "s"}", progress.flightsDone, current == 0)
-                    if (progress.settings) Step("Settings", progress.settingsDone, current == 1)
-                    if (progress.tracks > 0) {
-                        Step("Tracks: ${progress.tracksDone} of ${progress.tracks}", progress.tracksDone == progress.tracks, current == 2)
-                    }
-                }
-            }
-            LinearProgressIndicator(progress = { shown }, modifier = Modifier.fillMaxWidth())
+            Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+            if (fraction != null) LinearProgressIndicator(progress = fraction, modifier = Modifier.fillMaxWidth())
+            else LinearProgressIndicator(Modifier.fillMaxWidth())
         }
     }
 }

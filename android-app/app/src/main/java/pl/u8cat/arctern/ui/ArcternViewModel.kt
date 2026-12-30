@@ -58,6 +58,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -102,16 +103,34 @@ private const val TRACKS_IN_THE_AIR = "tracksInTheAir"
  */
 private val startupUpdates = Mutex()
 
+/**
+ * How many seat maps there were when a view model last read them all; null until one has since the app started.
+ * Reading every map takes a moment when there are hundreds, and a tab's new view model reads them afresh: until then,
+ * it counts them as this.
+ */
+private val seatMapsLastCounted = MutableStateFlow<Int?>(null)
+
 class ArcternViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repo = FlightRepository.get(application)
+
+    /** Every flight as stored, null until they have been read. */
+    private val storedFlights: StateFlow<List<Flight>?> = repo.allFlights
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     /**
      * All flights. Their date is the flight date (local date of the scheduled departure) in either time mode, so
      * lists, sorting and statistics by date stay the same when the user switches between local time and UTC.
      */
-    val flights: StateFlow<List<Flight>> = repo.allFlights
+    val flights: StateFlow<List<Flight>> = storedFlights.map { it.orEmpty() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /**
+     * Whether the flights have been read: until then the flight lists are empty, and the screens show no empty logbook
+     * ("No flights yet", zeros) meanwhile.
+     */
+    val flightsLoaded: StateFlow<Boolean> = storedFlights.map { it != null }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
     /** Flights that took place: cancelled ones stay in My Flights but are left out of statistics and the map. */
     val flownFlights: StateFlow<List<Flight>> = flights.map { list -> list.filter { !it.cancelled } }
@@ -144,9 +163,22 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
     val aircraft: StateFlow<List<Aircraft>> = repo.aircraft
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    /** Every seat map as stored, null until they have been read (off the main thread: there can be hundreds). */
+    private val storedSeatMaps: StateFlow<List<SeatMap>?> = repo.seatMaps
+        .onEach { seatMapsLastCounted.value = it.size }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
     /** Every seat map, whether aircraft use it ([Aircraft.seatMapId]) or not. */
-    val seatMaps: StateFlow<List<SeatMap>> = repo.seatMaps
+    val seatMaps: StateFlow<List<SeatMap>> = storedSeatMaps.map { it.orEmpty() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /**
+     * How many seat maps there are: until they have been read, as many as when last read ([seatMapsLastCounted]), so
+     * the count shows at once; null before they have been read once, so that "None" isn't shown meanwhile.
+     */
+    val seatMapCount: StateFlow<Int?> = storedSeatMaps.map { it?.size ?: seatMapsLastCounted.value }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), seatMapsLastCounted.value)
 
     /**
      * Saves [map], as aircraft [aircraftId]'s seat map when given; every aircraft using it gets its seats per cabin.
@@ -733,7 +765,8 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
     suspend fun restoreBackup(file: File, replace: Boolean): ImportCheck.Report = viewModelScope.async {
         // Opened, read and deleted here, so leaving the screen midway doesn't close the file under the restore.
         try {
-            withContext(Dispatchers.IO) { Backup.open(file) }.use { restore(it, replace) }
+            val ref = ensureRef() // for the types of old seat maps' aircraft
+            withContext(Dispatchers.IO) { Backup.open(file, ref = ref) }.use { restore(it, replace) }
         } finally {
             _restoreProgress.value = null
             withContext(NonCancellable + Dispatchers.IO) { file.delete() }
@@ -758,12 +791,14 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         if (replace) {
             val flights = if (archive.connectionsKnown) archive.flights else Groups.applyRule(archive.flights)
             // A backup from before 0.1.4 has prices but no payment methods or aircraft: those of the user's are kept.
-            if (!archive.hasBook) {
+            val maps = if (!archive.hasBook) {
                 repo.replaceAll(repo.adopt(flights, archive.book))
+                0
             } else {
-                repo.replaceLogbook(flights, archive.book, archive.aircraft, archive.seatMaps)
+                val stored = repo.replaceLogbook(flights, archive.book, archive.aircraft, archive.seatMaps)
                 for (a in archive.aircraft) if (a.photo.isNotEmpty()) withContext(Dispatchers.IO) { archive.photo(a) }?.let { repo.setPhoto(a.id, it, a.photoCredit) }
                 repo.deleteBareAircraft() // after the photos, which keep an aircraft of nothing else
+                stored
             }
             resolvePendingTimes(ref) // codes, names and times brought up to date now, not at the next start
             restoreStep { copy(flightsDone = true) }
@@ -778,14 +813,14 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
             }
             val issues = withContext(Dispatchers.Default) { Connections.check(flights, ref) }
             val marked = flights.count { Connections.marker(it, issues[it.id]) != null }
-            return ImportCheck.Report(flights.size, 0, 0, emptyList(), marked, restored, icons)
+            return ImportCheck.Report(flights.size, 0, 0, emptyList(), marked, restored, icons, seatMaps = maps)
         }
         // The backup's ids may be in use already (restored before, or the flight edited since): those get new ones.
         val used = repo.getAll().map { it.id }.toSet()
         val newIds = archive.flights.associate { it.id to if (it.id in used) UUID.randomUUID().toString() else it.id }
         val adopted = repo.adopt(archive.flights.map { it.copy(id = newIds.getValue(it.id)) }, archive.book)
         val (report, plan) = importNow(adopted, replace = false, ref, archive.connectionsKnown)
-        repo.addAircraft(archive.aircraft, archive.seatMaps) { a -> withContext(Dispatchers.IO) { archive.photo(a) } }
+        val (mapsAdded, mapsHad) = repo.addAircraft(archive.aircraft, archive.seatMaps) { a -> withContext(Dispatchers.IO) { archive.photo(a) } }
         val conflicted = plan.conflicts.map { it.imported.id }.toSet()
         restoreStep { copy(flightsDone = true) }
         var restored = 0
@@ -801,7 +836,7 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
             }
             restoreStep { copy(tracksDone = tracksDone + 1) }
         }
-        return report.copy(tracks = restored, icons = icons)
+        return report.copy(tracks = restored, icons = icons, seatMaps = mapsAdded, seatMapsHad = mapsHad)
     }
 
     /** A seat map package's maps added to the user's ([SeatMaps.planPack]); flights, icons and the edit history stay. */

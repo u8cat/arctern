@@ -156,8 +156,10 @@ class SeatMapTest {
         fun ahead(kind: Kind) = scaled(SeatMap(main = Deck(27, 30, row(1, "ABC DEF", 4), facilities = listOf(Facility(kind, listOf(Cells(0, 2, 27, 2))))))).describe(1, 'A')!!
         assertFalse(ahead(Kind.OTTOMAN), "behind" in ahead(Kind.OTTOMAN))
         assertTrue(ahead(Kind.GALLEY), "behind a galley" in ahead(Kind.GALLEY))
-        // Behind an exit: a door in the walls of the floor in front of a row.
-        val exit = scaled(SeatMap(main = Deck(27, 30, row(1, "ABC DEF", 0) + row(2, "ABC DEF", 8) + row(3, "ABC DEF", 14), doors = listOf(Door(false, 4, 4)))))
+        // Behind an exit: a door in the walls of the floor in front of a row. The rows behind have no floor between them,
+        // as the cabin's rows usually haven't.
+        val rows = listOf(0, 8, 14, 18, 22).flatMapIndexed { i, y -> row(i + 1, "ABC DEF", y) }
+        val exit = scaled(SeatMap(main = Deck(27, 30, rows, doors = listOf(Door(false, 4, 4)))))
         assertEquals("Window · extra legroom, behind an exit", exit.describe(2, 'A'))
         assertEquals("Window · extra legroom", exit.describe(3, 'A')) // 2 cells more
         assertEquals("Window", exit.describe(1, 'A'))
@@ -256,10 +258,10 @@ class SeatMapTest {
 
     @Test
     fun mapsAreNamed() {
-        val ek = SeatMap(main = Deck(seats = row(1, "AB", 0)), airline = "Emirates Airline", name = "A388A")
-        assertEquals("Emirates Airline A388A", ek.label)
+        val ek = SeatMap(main = Deck(seats = row(1, "AB", 0)), airline = "Emirates", name = "A388A")
+        assertEquals("Emirates A388A", ek.label)
         assertEquals("", a320.label)
-        assertEquals("A388B", SeatMaps.defaultName("A388", "Airbus A380-861", "emirates airline", listOf(ek)))
+        assertEquals("A388B", SeatMaps.defaultName("A388", "Airbus A380-861", "emirates", listOf(ek)))
         assertEquals("A388A", SeatMaps.defaultName("A388", "", "Qantas", listOf(ek)))
         assertEquals("Boeing 777A", SeatMaps.defaultName("", "Boeing 777", "", emptyList()))
         assertEquals("Seat map A", SeatMaps.defaultName("", "", "", emptyList()))
@@ -269,7 +271,7 @@ class SeatMapTest {
         assertEquals("Example Air", SeatMaps.defaultAirline(plane.copy(airline = "Example Air"), listOf(flown)))
         assertEquals("EK", SeatMaps.defaultAirline(plane, emptyList()))
         // A map from before names is titled by its aircraft's airline and type, never its registration.
-        assertEquals("Emirates Airline A388A", SeatMaps.title(ek, plane, emptyList(), null))
+        assertEquals("Emirates A388A", SeatMaps.title(ek, plane, emptyList(), null))
         assertEquals("Emirates A388", SeatMaps.title(a320, plane, listOf(flown.copy(aircraftType = "A388")), null))
         assertEquals("Seat map", SeatMaps.title(a320, Aircraft(6, "A6-XYZ"), emptyList(), null))
     }

@@ -23,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import pl.u8cat.arctern.data.Flight
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AirlineSeatReclineExtra
 import androidx.compose.material.icons.filled.FlightTakeoff
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Public
@@ -165,7 +167,7 @@ internal fun BreakdownPanel(
     onItemClick: ((Stats.Ranked) -> Unit)? = null,
 ) {
     if (items.isEmpty()) return
-    var showAll by remember { mutableStateOf(false) }
+    var showAll by rememberSaveable { mutableStateOf(false) }
     val total = items.sumOf { it.count }.coerceAtLeast(1)
     val visible = if (showAll) items else items.take(max)
     PanelCard {
@@ -209,7 +211,7 @@ internal const val SUN_KM = 149_597_870.7
 
 /**
  * The six totals of [flights]: flights; distance, then round the Earth, to the Moon and to the Sun, in turn (as
- * myFlightradar24 shows it); time in the air in days, then hours and minutes, months and years, in turn; airlines,
+ * myFlightradar24 shows it); time in the air in days, then hours and minutes, months and years (once there is one of them), in turn; airlines,
  * countries and airports; and a note on what was estimated. The two cycling tiles turn together. The Dashboard shows
  * them for every flight taken, Stats for the year picked.
  */
@@ -237,7 +239,8 @@ internal fun TotalsTiles(flights: List<Flight>, taxi: TaxiTimes) {
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             // Totals carry no "~"; the note below says what was estimated.
             CyclingStatTile(Format.airTimes(air.minutes).map { it to "in the air" }, { beat }, Icons.Default.Schedule, colors.secondary, Modifier.weight(1f))
-            StatTile("${stats.uniqueAirlines}", "Airlines", Icons.Default.Public, colors.primary, Modifier.weight(1f))
+            // A seat, as for the airline flown most on Stats; the globe is the countries'.
+            StatTile("${stats.uniqueAirlines}", "Airlines", Icons.Default.AirlineSeatReclineExtra, colors.primary, Modifier.weight(1f))
         }
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             StatTile("${stats.uniqueCountries}", "Countries", Icons.Default.Public, colors.primary, Modifier.weight(1f))
@@ -330,7 +333,7 @@ internal fun EmissionsPanel(amount: Emissions.Amount, flights: Int) {
 @Composable
 internal fun MilestoneList(items: List<Milestones.Milestone>, max: Int, onFlightClick: (Flight) -> Unit) {
     if (items.isEmpty()) return
-    var showAll by remember { mutableStateOf(false) }
+    var showAll by rememberSaveable { mutableStateOf(false) }
     val newest = items.asReversed()
     val visible = if (showAll) newest else newest.take(max)
     PanelCard {

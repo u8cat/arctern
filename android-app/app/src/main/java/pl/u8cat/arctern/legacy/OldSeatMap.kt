@@ -11,7 +11,7 @@ import java.util.Locale
  * "12F", exit doors beside seats among them); lavatories, galleys and more ([facilities]), each over its spots: seats'
  * places and squares of the places' lines; the rows the wing spans on each deck ([wing], [upperWing]) and its look
  * ([wingShape]); where each deck's cabin narrows into the tail ([tail], [upperTail]); what it is called
- * ([airline] and [name]: "Emirates Airline" "A388A", together its [label]); and the aircraft type it is of
+ * ([airline] and [name]: "Emirates" "A388A", together its [label]); and the aircraft type it is of
  * ([typeCode]). Row numbers are the map's own across both decks and may skip one (no row 13): a section ends before the
  * gap. A map stands on its own: any number of the user's aircraft use it ([Aircraft.seatMapId]), none too.
  */
@@ -39,7 +39,7 @@ data class OldSeatMap(
     /** Extra legroom in front of a row (as at exit rows), by row: a share of the row's pitch (0.05 to 2). */
     val legroom: Map<Int, Float> = emptyMap(),
 ) {
-    /** "Emirates Airline A388A": its airline and name; empty when it has neither (maps from before names). */
+    /** "Emirates A388A": its airline and name; empty when it has neither (maps from before names). */
     val label: String get() = listOf(airline.trim(), name.trim()).filter { it.isNotEmpty() }.joinToString(" ")
 
     /**

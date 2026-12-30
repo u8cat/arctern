@@ -181,10 +181,10 @@ class FlightRepository(
 
     /**
      * Replaces the whole logbook with a backup's: its flights, payment methods, payees, aircraft and seat maps (all with
-     * their ids; the built-in payees stay). Tracks go; the backup's are restored after.
+     * their ids; the built-in payees stay). Tracks go; the backup's are restored after. Gives how many seat maps it stored.
      */
-    suspend fun replaceLogbook(flights: List<Flight>, book: PaymentBook, aircraft: List<Aircraft>, seatMaps: List<SeatMap> = emptyList()) {
-        db.withTransaction {
+    suspend fun replaceLogbook(flights: List<Flight>, book: PaymentBook, aircraft: List<Aircraft>, seatMaps: List<SeatMap> = emptyList()): Int {
+        val stored = db.withTransaction {
             dao.clear() // with every payment
             paymentDao.clearMethods()
             paymentDao.clearPayees()
@@ -199,6 +199,7 @@ class FlightRepository(
             // Photos come after, with [setPhoto].
             aircraft.forEach { aircraftDao.insert(it.copy(photo = "", seatMapId = it.seatMapId?.takeIf { id -> id in maps })) }
             dao.save(flights, insert = true, keepBare = true) // the photos come after: see deleteBareAircraft
+            maps.size
         }
         tracks.clear()
         io {
@@ -206,6 +207,7 @@ class FlightRepository(
             photos.listFiles()?.forEach { it.delete() }
             logbookReplaced()
         }
+        return stored
     }
 
     // Aircraft.
@@ -241,14 +243,17 @@ class FlightRepository(
      * registration lacks (one made when there is none, linked to the flights with that registration when they are saved
      * next), its seat map too (one of [seatMaps], by the backup's ids; aircraft sharing one there share one here). Every
      * map of [seatMaps] is added, one the user has already (the same in all but its id) not again. [photo] reads an
-     * aircraft's photo from the backup (null: none or unreadable), used only where the user's has none.
+     * aircraft's photo from the backup (null: none or unreadable), used only where the user's has none. Gives how many
+     * of the maps were added, and how many the user had already.
      */
-    suspend fun addAircraft(list: List<Aircraft>, seatMaps: List<SeatMap> = emptyList(), photo: suspend (Aircraft) -> ByteArray?) {
+    suspend fun addAircraft(list: List<Aircraft>, seatMaps: List<SeatMap> = emptyList(), photo: suspend (Aircraft) -> ByteArray?): Pair<Int, Int> {
         val mine = aircraftDao.getAll().associateBy { Aircraft.key(it.registration) }
         val maps = seatMaps.filter { it.problem() == null }.associateBy { it.id }
         val have = allSeatMaps().associateBy { it.normalized().copy(id = 0) }
         val added = HashMap<Long, Long>()
-        suspend fun mapFor(map: SeatMap): Long = added.getOrPut(map.id) { have[map.normalized().copy(id = 0)]?.id ?: seatMapDao.save(map.copy(id = 0)) }
+        var saved = 0
+        suspend fun mapFor(map: SeatMap): Long =
+            added.getOrPut(map.id) { have[map.normalized().copy(id = 0)]?.id ?: seatMapDao.save(map.copy(id = 0)).also { saved++ } }
         suspend fun mapFor(a: Aircraft): Long? {
             val map = maps[a.seatMapId ?: return null] ?: return null
             return mapFor(map)
@@ -275,6 +280,7 @@ class FlightRepository(
         maps.values.forEach { mapFor(it) }
         // Linked now, not at the next save: the flights with those registrations are saved as they are.
         dao.save(dao.getAll().map { it.toFlight() }.filter { f -> Aircraft.key(f.registration).let { it.isNotEmpty() && f.aircraftId == null } }, insert = false)
+        return saved to maps.size - saved
     }
 
     // Seat maps.

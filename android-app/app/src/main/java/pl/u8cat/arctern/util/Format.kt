@@ -269,17 +269,20 @@ object Format {
     private const val DAYS_PER_YEAR = 365.2425
 
     /**
-     * A total time in the air, to show in turn: in days, in hours and minutes, in months and in years ("12.3 days",
-     * "295 h 12 m", "0.404 months", "0.0337 years"). Under two days, just hours and minutes.
+     * A total time in the air, to show in turn: in days, in hours and minutes, in months from a month on and in years
+     * from a year on ("45.2 days", "1,084 h 48 m", "1.5 months"; "1.1 years" too from a year). Under two days, just
+     * hours and minutes.
      */
     fun airTimes(minutes: Long): List<String> {
         if (minutes < 2 * 1440) return listOf(duration(minutes.toInt()))
         val days = minutes / 1440.0
-        return listOf(
+        val months = days * 12 / DAYS_PER_YEAR
+        val years = days / DAYS_PER_YEAR
+        return listOfNotNull(
             longDuration(minutes),
             duration(minutes.toInt()),
-            significant(days * 12 / DAYS_PER_YEAR) + " months",
-            significant(days / DAYS_PER_YEAR) + " years",
+            "%,.1f months".format(numberLocale, months).takeIf { months >= 1 },
+            "%,.1f years".format(numberLocale, years).takeIf { years >= 1 },
         )
     }
 

@@ -21,6 +21,10 @@ object ImportCheck {
         val tracks: Int = 0,
         /** Airlines given an icon from a backup or an icon pack. */
         val icons: Int = 0,
+        /** A backup's seat maps restored ("Replace all") or added. */
+        val seatMaps: Int = 0,
+        /** A backup's seat maps not added, as the user had them already ("Add"). */
+        val seatMapsHad: Int = 0,
         /** What adding a seat map package did. */
         val seatMapPack: SeatMapPack? = null,
     ) {
@@ -33,6 +37,68 @@ object ImportCheck {
      * ([skipped]: damaged files, maps without a seat, a second map of a name).
      */
     data class SeatMapPack(val added: Int, val replaced: Int, val same: Int, val kept: Int, val skipped: Int)
+
+    /**
+     * What a backup holds, for the question how to restore it: "71 flights, 3 tracks, 794 seat maps and settings". What
+     * it has none of is left out; "no flights" when that is everything.
+     */
+    fun contents(flights: Int, tracks: Int, seatMaps: Int, settings: Boolean, iconAirlines: Int): String =
+        inWords(
+            listOfNotNull(
+                count(flights, "flight").takeIf { flights > 0 },
+                count(tracks, "track").takeIf { tracks > 0 },
+                count(seatMaps, "seat map").takeIf { seatMaps > 0 },
+                "settings".takeIf { settings },
+                "icons for ${count(iconAirlines, "airline")}".takeIf { iconAirlines > 0 },
+            ),
+        ).ifEmpty { "no flights" }
+
+    /**
+     * The message once the flights of a CSV file or a [backup] are in: how many, and with [replace] ("Replace all") that
+     * they and the backup's seat maps took the logbook's place, else how they went in; then the tracks attached, the
+     * seat maps added and those the user had already, the airlines given an icon, the [settings] restored and the
+     * flights marked. What there is none of is left out.
+     */
+    fun summary(report: Report, replace: Boolean, backup: Boolean, settings: Boolean = false): String = buildString {
+        val flights = count(report.imported, "flight")
+        val maps = count(report.seatMaps, "seat map")
+        when {
+            report.imported == 0 && backup && replace && report.seatMaps > 0 -> append("Restored $maps; the backup has no flights")
+            report.imported == 0 && backup -> append(if (replace) "Restored the backup, which has no flights" else "The backup has no flights to add")
+            report.imported == 0 -> append(if (replace) "Replaced logbook with no flights" else "No flights were imported")
+            replace && backup -> append("Restored $flights" + if (report.seatMaps > 0) " and $maps" else "")
+            replace -> append("Replaced logbook with $flights")
+            else -> {
+                append("Imported $flights: ")
+                append(
+                    listOfNotNull(
+                        "${report.added} new".takeIf { report.added > 0 },
+                        "${report.merged} merged with entries you had".takeIf { report.merged > 0 },
+                        "${report.conflicts} to decide".takeIf { report.conflicts > 0 },
+                    ).joinToString(", "),
+                )
+            }
+        }
+        append(if (report.tracks > 0) "; ${count(report.tracks, "track")} attached." else ".")
+        if (!replace) {
+            val had = "${report.seatMapsHad} of yours ${if (report.seatMapsHad == 1) "was" else "were"} the same already"
+            when {
+                report.seatMaps > 0 && report.seatMapsHad > 0 -> append(" Added $maps; $had.")
+                report.seatMaps > 0 -> append(" Added $maps.")
+                report.seatMapsHad > 0 -> append(" No seat maps were added; $had.")
+            }
+        }
+        if (report.icons > 0) append(" Icons for ${count(report.icons, "airline")}.")
+        if (settings) append(" Settings restored.")
+        if (report.marked > 0) append(" ${count(report.marked, "flight")} ${if (report.marked == 1) "is" else "are"} marked as possibly wrong in My Flights.")
+    }
+
+    /** "1 flight", "3 flights". */
+    private fun count(n: Int, what: String) = "$n $what${if (n == 1) "" else "s"}"
+
+    /** Items as words: "a", "a and b", "a, b and c". */
+    private fun inWords(items: List<String>): String =
+        if (items.size < 2) items.joinToString() else items.dropLast(1).joinToString(", ") + " and " + items.last()
 
     /** Flights whose file duration differs by more than a minute from their departure-to-arrival time. */
     fun durationMismatches(parsed: List<Flight>, enriched: List<Flight>): List<DurationMismatch> =

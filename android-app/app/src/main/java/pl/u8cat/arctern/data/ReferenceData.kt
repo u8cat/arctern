@@ -117,6 +117,11 @@ class ReferenceData(
         (airportHistory.values.flatten() + airports.values).distinct()
     }
 
+    /** Every airline, historical ones first, for offering those that flew on a flight's date. */
+    val allAirlines: List<Airline> by lazy {
+        (airlineHistory.values.flatten() + airlines.values).distinct()
+    }
+
     private fun <T : Dated> on(code: String?, date: Long, current: Map<String, T>, history: Map<String, List<T>>): T? {
         val key = code?.takeIf { it.isNotEmpty() }?.uppercase(Locale.ROOT) ?: return null
         return history[key]?.firstOrNull { it.validOn(date) } ?: current[key]?.takeIf { it.validOn(date) }

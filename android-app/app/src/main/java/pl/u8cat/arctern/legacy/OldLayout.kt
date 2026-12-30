@@ -1,6 +1,8 @@
 package pl.u8cat.arctern.legacy
 
+import pl.u8cat.arctern.data.SeatMap
 import pl.u8cat.arctern.util.SeatMaps
+import pl.u8cat.arctern.util.SeatPlan
 import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlin.math.cos
@@ -14,11 +16,18 @@ import kotlin.math.tan
  * ([CELL], 1 cm), so that [Regrid] can keep it: seats in whole cells (by cabin, wider where a row has room, one size for
  * a cabin on the deck), aisles of whole cells, no gaps; the fuselage as wide as its type's cabin (or its widest row); a
  * place's lines 1 m deep with a lavatory, galley or the like, 80 cm with doors, 40 cm with bassinets or empty, none with
- * partitions or curtains only; half a row and extra legroom rounded to cells; where the walls come in (as its type's, or
- * its taper), the outer blocks moved in by whole cells. Positions are in dp from the cabin's front ([nose]) and the
- * fuselage's left wall ([fx]).
+ * partitions or curtains only; half a row and extra legroom rounded to cells; where the walls come in (as the deck is
+ * drawn once on the grid, [SeatPlan]: its type's, or its taper), the outer blocks moved in by whole cells; [floor]
+ * (dp, whole cells) empty in front of rows (and their places; the deck's front's for its first row) and before the
+ * back's place ([OldSeatMap.BACK]), as [offWalls] finds it (there also to make the deck as long as asked). Positions are
+ * in dp from the cabin's front ([nose]) and the fuselage's left wall ([fx]).
  */
-class OldLayout(val map: OldSeatMap, val deck: Int = OldSeatMap.MAIN, typeCode: String = "") {
+class OldLayout(
+    val map: OldSeatMap,
+    val deck: Int = OldSeatMap.MAIN,
+    private val typeCode: String = "",
+    private val floor: Map<Int, Float> = emptyMap(),
+) {
     private val width = 0f
     private val rowGaps = false
 
@@ -86,20 +95,11 @@ class OldLayout(val map: OldSeatMap, val deck: Int = OldSeatMap.MAIN, typeCode: 
     val cabinEnd: Float
     val height: Float
 
-    /** Where the cabin starts narrowing into the tail; null when it doesn't. */
-    val taperTop: Float?
-
-    /** How far each wall has come in at the cabin's back where it narrows. */
-    private val taperDepth: Float
-
-    /** Where the walls reach the full width behind the nose, when the cabin's front is in the nose (its type's); null when it isn't. */
-    val noseEnd: Float?
-
-    /** The nose's curve ([noseInset]): the larger, the blunter. */
-    private val noseCurve: Float
+    /** The deck's walls as drawn once it is on the grid ([wallsOf]). */
+    private val walls: SeatPlan
 
     /** Whether the walls come in anywhere: where the cabin narrows into the tail, or at its front in the nose. */
-    val narrows: Boolean get() = taperTop != null || noseEnd != null
+    val narrows: Boolean get() = walls.narrows
 
 
     /** Each section's seats across, by its index in the map. */
@@ -141,8 +141,9 @@ class OldLayout(val map: OldSeatMap, val deck: Int = OldSeatMap.MAIN, typeCode: 
         val grown = secs.groupBy { it.value.cabin }.mapValues { (_, list) -> list.minOf { across(it.value).w } }
         val across = secs.associate { it.index to across(it.value, grown.getValue(it.value.cabin)) }
         acrossOf.putAll(across)
-        var y = nose
         val first = secs.firstOrNull()?.value?.first
+        // Floor left empty in front of the first row: before the deck's front's place.
+        var y = nose + (first?.let { floor[it] } ?: 0f)
         val frontTop = y
         val front = layPlace(OldSeatMap.FRONT, y, secs.firstOrNull()?.let { across[it.index] })
         y = front ?: y
@@ -188,6 +189,8 @@ class OldLayout(val map: OldSeatMap, val deck: Int = OldSeatMap.MAIN, typeCode: 
             }
             for (r in s.first..s.last) {
                 if (r != first) {
+                    // Floor left empty in front of the row: before its place.
+                    floor[r]?.let { y += it }
                     val gapTop = y - ROW_GAP
                     if (rowGaps && previous != null && r > previous + 1) {
                         skips += Skip(previous + 1, r - 1, y)
@@ -247,38 +250,45 @@ class OldLayout(val map: OldSeatMap, val deck: Int = OldSeatMap.MAIN, typeCode: 
             else runs += Run(s.cabin, top, end)
         }
         val backTop = y
+        // Floor left empty behind the last row: before the back's place.
+        y += floor[OldSeatMap.BACK] ?: 0f
         val back = layPlace(OldSeatMap.BACK, y, secs.lastOrNull()?.let { across[it.index] })
         y = back ?: y
         spots += Spot(OldSeatMap.BACK, backTop - ROW_GAP + 2f, y + 12f, if (back != null) (backTop + 4f + back) / 2f else backTop + (y - backTop) / 2f)
         cabinEnd = y
         val total = y + tail
         height = total + 4f
-        // The cabin narrowing into the tail: from the map's row, else as far before the cabin's back as its type's tail
-        // narrows (over the back 60% of the cabin at most), to the width at the cabin's back.
-        val typeShape = SeatMaps.shapeOf(typeCode.ifBlank { map.typeCode })
-        // The deck's own: the main deck's, or the upper deck's when its type has one.
-        val type = if (deck == OldSeatMap.MAIN) typeShape else typeShape?.upper
-        val own = map.tailOf(deck)
-        val (start, narrowTo) = when {
-            own != null -> topOf(own) to own.width
-            type != null && secs.isNotEmpty() && type.tailLength > 0f ->
-                max(cabinEnd - type.tailLength * DP_PER_M, nose + (cabinEnd - nose) * 0.4f) to type.tailWidth
-            else -> null to 1f
-        }
-        taperTop = start?.takeIf { it < cabinEnd - 1f && narrowTo < 1f }
-        taperDepth = if (taperTop != null) fw * (1f - narrowTo) / 2f else 0f
-        // The cabin's front in the nose (the main deck, as its type's): the walls reach the full width that far behind it
-        // (over the front 40% of the cabin at most), the nose's curve through its width at the cabin's front.
-        val inNose = type?.takeIf { secs.isNotEmpty() && it.noseWidth < 1f && it.noseLength > 0f }
-        noseEnd = inNose?.let { min(nose + it.noseLength * DP_PER_M, nose + (cabinEnd - nose) * 0.4f) }
-        noseCurve = if (inNose != null && noseEnd != null) {
-            val w = inNose.noseWidth
-            (kotlin.math.ln(1.0 - w * w) / kotlin.math.ln(1.0 - nose / noseEnd)).toFloat().coerceIn(1.2f, 6f)
-        } else 2f
+        // The walls where they come in: in the nose and into the tail as the deck is drawn once on the grid, of its size,
+        // from its taper (from the map's row or line) else as its type's.
+        walls = wallsOf(cy(cabinEnd), BOTH)
         if (narrows) narrow()
         layFacilities()
 
     }
+
+    /** [v] (dp from the fuselage's tip, as [nose] is) in cells from the cabin's front, as [Regrid] puts it on the grid. */
+    private fun cy(v: Float): Int = ((v - nose) / CELL).roundToInt()
+
+    /**
+     * This deck's walls as drawn once it is on the grid ([Regrid], [SeatPlan]), [length] cells long: as wide as the
+     * fuselage, narrowing into the tail from the map's taper (its row's or line's front) else as its type's, its front in
+     * its type's nose; only the nose with [only] [NOSE], only the narrowing into the tail with [TAIL].
+     */
+    private fun wallsOf(length: Int, only: Int): SeatPlan {
+        val own = map.tailOf(deck)?.let { t -> topOf(t)?.let { SeatMap.Taper(cy(it), t.width) } }
+        val d = SeatMap.Deck(
+            width = (fw / CELL).roundToInt(),
+            length = length,
+            // With a seat, as the type's nose and tail are drawn only on a deck with seats.
+            seats = listOf(SeatMap.Seat(1, 'A', 'Y', 0, 0, 1, 1)),
+            tail = if (only == NOSE) SeatMap.Taper(0, 1f) else own,
+            nose = if (only == TAIL) SeatMap.Nose(1, 1f) else null,
+        )
+        return SeatPlan(SeatMap().withDeck(deck, d), fw + 100f, deck, typeCode.ifBlank { map.typeCode })
+    }
+
+    /** How far [plan]'s walls (this deck's, [wallsOf]) have come in at [y] (dp, as [nose] is). */
+    private fun insetOf(plan: SeatPlan, y: Float): Float = plan.inset(plan.nose + y - nose)
 
     /**
      * [s]'s seats across the fuselage: wider than their cabin's size when there is room (up to [MAX_WIDTHS], and [most]),
@@ -342,66 +352,101 @@ class OldLayout(val map: OldSeatMap, val deck: Int = OldSeatMap.MAIN, typeCode: 
     }
 
     /**
-     * How far each wall has come in at [y]: in the nose, as far as the cabin's front is in it ([noseInset]); where the
-     * cabin narrows into the tail, along an airliner's tail curve from [taperTop] (0) to [taperDepth] at the cabin's back,
-     * then on into the tail; 0 elsewhere.
+     * How far each wall has come in at [y] ([walls]): in the nose, as far as the cabin's front is in it; where the cabin
+     * narrows into the tail, along an airliner's tail curve, then on into the tail; 0 elsewhere.
      */
-    fun inset(y: Float): Float {
-        val atNose = noseInset(y)
-        val top = taperTop ?: return atNose
-        if (y <= top) return atNose
-        val t = (y - top) / (cabinEnd - top)
-        return max(atNose, if (t <= 1f) taperDepth * (0.45f * t + 0.55f * t * t) else tailInset(y - cabinEnd))
-    }
-
-    /** How far each wall is in at [y] in the nose, from its tip (0) to [noseEnd]: a half width of `√(1 − (1 − s)^k)`. */
-    private fun noseInset(y: Float): Float {
-        val end = noseEnd ?: return 0f
-        if (y >= end) return 0f
-        val s = (y / end).coerceIn(0f, 1f)
-        return fw / 2f * (1f - kotlin.math.sqrt(1.0 - Math.pow(1.0 - s, noseCurve.toDouble())).toFloat())
-    }
-
-    /** The tail's flat end, how far in from each wall, when the cabin narrows into it: half way in from the cabin's back. */
-    private val tipInset: Float get() = max(fw * 0.22f, taperDepth + (fw / 2f - taperDepth) * 0.5f)
-
-    /**
-     * How far each wall has come in [u] behind the cabin's back, over the tail's length ([tail]) to [tipInset]: going on
-     * as it came and narrowing faster, or, when it came in fast, slowing down to the end (but still narrowing to its end,
-     * not straight behind a short steep start).
-     */
-    private fun tailInset(u: Float): Float {
-        val slope = taperDepth * 1.55f / (cabinEnd - (taperTop ?: cabinEnd)).coerceAtLeast(1f)
-        val x = (u / tail).coerceIn(0f, 1f)
-        val rest = tipInset - taperDepth
-        val p = slope * tail / rest
-        return if (p <= 1f) taperDepth + slope * u + (rest - slope * tail) * x * x
-        else taperDepth + rest * (1f - Math.pow((1f - x).toDouble(), min(p, 2.5f).toDouble()).toFloat())
-    }
+    fun inset(y: Float): Float = insetOf(walls, y)
 
     /**
      * Where the walls come in: each row's seats with their outer blocks moved in as far as the wall has come in at their
      * narrower end ([narrowed]); the places' lines stay as they are, cut along the walls when drawn.
      */
     private fun narrow() {
-        val moved = seats.groupBy { it.row }.flatMap { (row, inRow) ->
-            val k = map.sections.indexOfFirst { row in it }
-            val s = map.sections.getOrNull(k)
-            val a = acrossOf[k]
-            if (s == null || a == null) return@flatMap inRow
-            val block = blockOf(s)
-            val last = s.blocks.lastIndex
-            fun depth(b: Int) = inRow.filter { block[s.units.indexOf(it.letter)] == b }.maxOfOrNull { max(inset(it.box.y), inset(it.box.bottom)) } ?: 0f
-            val units = narrowed(a.units, s, depth(0), depth(last))
-            inRow.map { st ->
-                val span = units[s.units.indexOf(st.letter)]
-                Seat(st.row, st.letter, st.cabin, Box(span.left, st.box.y, st.box.w, st.box.h), st.labelled, st.turn)
-            }
-        }
+        val moved = seats.groupBy { it.row }.flatMap { (_, inRow) -> narrowed(inRow, ::inset) }
         seats.clear()
         seats += moved
         moved.forEach { seatBoxes[it.id] = it.box }
         // The places' lines keep their aisles: what stands at their walls is cut along the walls when drawn.
+    }
+
+    /**
+     * [inRow] (a row's seats), [dy] further back, its outer blocks moved in as far as the walls have come in ([wallAt], at
+     * a y) at their seats' narrower end ([narrowed]).
+     */
+    private fun narrowed(inRow: List<Seat>, wallAt: (Float) -> Float, dy: Float = 0f): List<Seat> {
+        val row = inRow.first().row
+        val k = map.sections.indexOfFirst { row in it }
+        val s = map.sections.getOrNull(k)
+        val a = acrossOf[k]
+        if (s == null || a == null) return inRow.map { st -> Seat(st.row, st.letter, st.cabin, Box(st.box.x, st.box.y + dy, st.box.w, st.box.h), st.labelled, st.turn) }
+        val block = blockOf(s)
+        val last = s.blocks.lastIndex
+        val kinds = s.units
+        fun depth(b: Int) = inRow.filter { block[kinds.indexOf(it.letter)] == b }.maxOfOrNull { max(wallAt(it.box.y + dy), wallAt(it.box.bottom + dy)) } ?: 0f
+        val units = narrowed(a.units, s, depth(0), depth(last))
+        return inRow.map { st ->
+            val span = units[kinds.indexOf(st.letter)]
+            Seat(st.row, st.letter, st.cabin, Box(span.left, st.box.y + dy, st.box.w, st.box.h), st.labelled, st.turn)
+        }
+    }
+
+    /**
+     * Whether the seats of [inRow] the map has (not missing, nor a facility's place) keep their cells off the walls' line
+     * where the walls come in ([wallAt], at a y): [WALL_LINE] inside its middle.
+     */
+    private fun off(inRow: List<Seat>, wallAt: (Float) -> Float): Boolean = inRow.filter { map.hasSeat(it.row, it.letter) }.all { st ->
+        val i = max(wallAt(st.box.y), wallAt(st.box.bottom)) + WALL_LINE - NEAR
+        st.box.x - fx >= i && fx + fw - st.box.right >= i
+    }
+
+    /**
+     * The floor the deck needs besides [floor] for its seats to keep off the walls' line ([off]) where their aisles can't
+     * narrow enough for them: in front of each row the walls coming in at the nose would still reach (and its place), as
+     * little as takes it back to where they don't, front to back; else, when no row needs that, behind its last row, as
+     * little as lets the walls narrowing into the tail start that much further back. Empty when its seats keep off the
+     * walls, or no floor within a deck's longest would keep them off.
+     */
+    private fun short(): Map<Int, Float> {
+        if (!narrows) return emptyMap()
+        val rows = seats.groupBy { it.row }.values.sortedBy { r -> r.minOf { it.box.y } }
+        if (rows.all { off(it, ::inset) }) return emptyMap()
+        val length = cy(cabinEnd)
+        // The nose's walls alone: each row they reach moved back, with all behind it, until they leave it be (at the
+        // latest where they reach the full width).
+        val front = wallsOf(length, NOSE)
+        val atNose = { y: Float -> insetOf(front, y) }
+        val more = LinkedHashMap<Int, Float>()
+        var added = 0
+        val end = front.noseEnd
+        if (end != null) for (inRow in rows) {
+            fun clear(cells: Int) = off(narrowed(inRow, atNose, (added + cells) * CELL), atNose)
+            if (clear(0)) continue
+            var lo = 1
+            var hi = kotlin.math.ceil((end - front.nose - (inRow.minOf { it.box.y } - nose)) / CELL).toInt() - added
+            if (hi < 1) continue
+            while (lo < hi) {
+                val mid = (lo + hi) / 2
+                if (clear(mid)) hi = mid else lo = mid + 1
+            }
+            more[inRow.first().row] = lo * CELL
+            added += lo
+        }
+        if (more.isNotEmpty()) return if (length + added <= SeatMap.MAX_LENGTH) more else emptyMap()
+        // The narrowing into the tail alone: the cabin's back, and the walls narrowing toward it, that much further back.
+        fun clear(cells: Int): Boolean {
+            val back = wallsOf(length + cells, TAIL)
+            val atTail = { y: Float -> insetOf(back, y) }
+            return rows.all { off(narrowed(it, atTail), atTail) }
+        }
+        val most = SeatMap.MAX_LENGTH - length
+        if (most < 1 || !clear(most)) return emptyMap()
+        var lo = 1
+        var hi = most
+        while (lo < hi) {
+            val mid = (lo + hi) / 2
+            if (clear(mid)) hi = mid else lo = mid + 1
+        }
+        return mapOf(OldSeatMap.BACK to lo * CELL)
     }
 
     /**
@@ -410,9 +455,11 @@ class OldLayout(val map: OldSeatMap, val deck: Int = OldSeatMap.MAIN, typeCode: 
      * middle of its block instead (none in it); turned round when it faces [backward].
      */
     private fun turnOf(s: OldSeatMap.Section, u: Int, backward: Boolean): Float {
+        if (s.angle == 0) return if (backward) 180f else 0f
         val blocks = blockOf(s)
         val block = blocks[u]
-        val start = s.units.indices.first { blocks[it] == block && s.units[it] != null }
+        val units = s.units
+        val start = units.indices.first { blocks[it] == block && units[it] != null }
         val size = s.blocks.getOrNull(block)?.length ?: 1
         val i = u - start
         val left = block > 0
@@ -576,6 +623,47 @@ class OldLayout(val map: OldSeatMap, val deck: Int = OldSeatMap.MAIN, typeCode: 
     fun rowBottom(row: Int): Float? = rowBottom[row]
 
     companion object {
+        /**
+         * [map]'s [deck] laid out (of [typeCode], else its own type) with as much floor in front of rows and behind its
+         * last as its seats need to keep off the walls as drawn where their aisles can't narrow enough for them ([short]).
+         * With a [length] (cells), a deck shorter than that is made that long by floor before the back's place, its walls
+         * as drawn at that length; one whose seats need more stays as long as they need.
+         */
+        fun offWalls(map: OldSeatMap, deck: Int = OldSeatMap.MAIN, typeCode: String = "", length: Int? = null): OldLayout {
+            // Laid out with [floor], and made [length] long when that is shorter.
+            fun laid(floor: Map<Int, Float>): OldLayout {
+                val l = OldLayout(map, deck, typeCode, floor)
+                val by = (length ?: return l) - l.cy(l.cabinEnd)
+                return if (by <= 0) l else OldLayout(map, deck, typeCode, floor + (OldSeatMap.BACK to (floor[OldSeatMap.BACK] ?: 0f) + by * CELL))
+            }
+            // The floor its seats need: in front of rows, out of what made the deck that long; behind its last row (the
+            // walls narrowing into the tail as at that length), on top of it.
+            var floor = emptyMap<Int, Float>()
+            var l = laid(floor)
+            repeat(TRIES) {
+                val more = l.short()
+                if (more.isEmpty()) return l
+                val base = if (OldSeatMap.BACK in more) l.floor else floor
+                floor = (base.keys + more.keys).associateWith { (base[it] ?: 0f) + (more[it] ?: 0f) }
+                l = laid(floor)
+            }
+            return l
+        }
+
+        /** How many times [offWalls] lays a deck out at most: the floor it adds changes the walls a little each time. */
+        private const val TRIES = 20
+
+        /** The walls of [wallsOf]: both where they come in at the nose and into the tail, only the former, only the latter. */
+        private const val BOTH = 0
+        private const val NOSE = 1
+        private const val TAIL = 2
+
+        /** Half the width of the line the walls are drawn with, in dp: seats keep their cells that far inside its middle. */
+        private const val WALL_LINE = 1.5f
+
+        /** As good as there, in dp, for positions worked out in whole cells. */
+        private const val NEAR = 0.01f
+
         /** A cell of the grid: 1 cm, in dp at [DP_PER_M]. */
         const val CELL = 0.32f
 

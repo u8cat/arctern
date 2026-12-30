@@ -151,13 +151,19 @@ abstract class AppDatabase : RoomDatabase() {
          * `typeCode`, `wingSweep`, `wingTrailing`, ids kept), `seat_decks`, `seat_seats`, `seat_marks` (anew),
          * `seat_facilities` over `seat_boxes`, and `seat_doors`, instead of sections of rows with places between them
          * (`seat_sections`, `seat_lines`, `seat_items`, dropped): each map turned into today's as it was drawn
-         * ([OldTables.regrid]). The statements are Room's own for this schema.
+         * ([OldTables.regrid]; one without a type given that of the aircraft using it, their flights' types named by
+         * [planes]). The statements are Room's own for this schema.
          */
-        internal val MIGRATION_5_6 = object : Migration(5, 6) {
+        private fun migration5To6(context: Context) = object : Migration(5, 6) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                OldTables.regrid(supportSql(db))
+                OldTables.regrid(supportSql(db), planes(context))
             }
         }
+
+        /** The aircraft types of `planes.json`, to name the types of old seat maps' aircraft by; none when it can't be read. */
+        private fun planes(context: Context): ReferenceData? = runCatching {
+            ReferenceData(emptyMap(), emptyMap(), ReferenceData.parsePlanes(context.assets.open("planes.json").bufferedReader(Charsets.UTF_8).use { it.readText() }))
+        }.getOrNull()
 
         private fun supportSql(db: SupportSQLiteDatabase) = object : Sql {
             override fun exec(sql: String, args: Array<Any?>) = if (args.isEmpty()) db.execSQL(sql) else db.execSQL(sql, args)
@@ -166,7 +172,7 @@ abstract class AppDatabase : RoomDatabase() {
 
         /**
          * A v6 database still keeping its seat maps as sections of rows ([OldTables.old]) gets them on the grid as
-         * [MIGRATION_5_6] does; one with them on the grid but its decks without a nose of their own gets the columns for
+         * [migration5To6] does; one with them on the grid but its decks without a nose of their own gets the columns for
          * it; either way Room then checks its schema anew instead of its recorded identity. Any other database is left as
          * it is.
          */
@@ -185,7 +191,7 @@ abstract class AppDatabase : RoomDatabase() {
                     if (!OldTables.old(sql) && !noseless) return@use
                     db.beginTransaction()
                     try {
-                        if (OldTables.old(sql)) OldTables.regrid(sql)
+                        if (OldTables.old(sql)) OldTables.regrid(sql, planes(context))
                         else {
                             db.execSQL("ALTER TABLE seat_decks ADD COLUMN noseTo INTEGER")
                             db.execSQL("ALTER TABLE seat_decks ADD COLUMN noseWidth REAL")
@@ -204,7 +210,7 @@ abstract class AppDatabase : RoomDatabase() {
                 instance ?: run {
                     upgradeV6(context.applicationContext)
                     Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "arctern.db")
-                        .addMigrations(migration1To2(context.applicationContext), MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                        .addMigrations(migration1To2(context.applicationContext), MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, migration5To6(context.applicationContext))
                         .addCallback(object : Callback() {
                             override fun onCreate(db: SupportSQLiteDatabase) {
                                 Payee.INSERT_BUILT_IN.forEach(db::execSQL)

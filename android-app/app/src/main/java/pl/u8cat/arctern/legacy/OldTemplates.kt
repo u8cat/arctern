@@ -20,7 +20,12 @@ object OldTemplates {
     fun lineFacilities(deck: Int, before: Int, line: Int, items: List<OldSeatMap.Item>): List<OldSeatMap.Facility> =
         items.map { i -> OldSeatMap.Facility(i.kind, (i.from..i.to).map { OldSeatMap.Spot.Square(deck, before, line, it) }) }
 
-    fun build(counts: Map<Char, Int>, usual: SeatMaps.Usual, upperCabins: Set<Char>): SeatMaps.Template? {
+    /**
+     * A usual cabin of [counts] seats per cabin, with [usual]'s seats across, [upperCabins] upstairs when there are others
+     * too; of a [typeCode] (blank: none) when known, so that its seats keep off that type's walls as drawn and each deck is
+     * as long as the type's cabin ([SeatMaps.cabinLength]) when it fits in it ([Regrid.convert]).
+     */
+    fun build(counts: Map<Char, Int>, usual: SeatMaps.Usual, upperCabins: Set<Char>, typeCode: String = ""): SeatMaps.Template? {
         val sections = mutableListOf<OldSeatMap.Section>()
         val marks = HashMap<String, Set<OldSeatMap.Mark>>()
         val parts = mutableMapOf<Int, MutableList<String>>()
@@ -67,6 +72,7 @@ object OldTemplates {
         }
         val map = OldSeatMap(
             sections = sections, places = places, marks = marks, wing = wings[OldSeatMap.MAIN], upperWing = wings[OldSeatMap.UPPER], facilities = facilities,
+            typeCode = typeCode,
         ).normalized()
         val names = counts.keys.map { OldSeatMap.CABIN_NAMES.getValue(it).lowercase(Locale.ROOT) }
         val title = when (names.size) {
@@ -77,7 +83,7 @@ object OldTemplates {
         else decks.joinToString("; ") { OldSeatMap.DECK_NAMES.getValue(it).lowercase(Locale.ROOT) + ": " + parts.getValue(it).joinToString(", then ") }
             .replaceFirstChar { it.uppercase() }
         val note = laid + (if (row > 14) "; no row 13" else "")
-        val grid = Regrid.convert(map)
+        val grid = Regrid.convert(map, decks.mapNotNull { d -> SeatMaps.cabinLength(typeCode, d)?.let { d to it } }.toMap())
         return SeatMaps.Template(title, grid.seatsText, note, grid)
     }
 }

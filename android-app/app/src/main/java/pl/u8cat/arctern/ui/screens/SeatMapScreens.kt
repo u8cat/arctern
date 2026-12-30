@@ -76,8 +76,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -102,6 +104,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
@@ -133,9 +136,20 @@ internal fun mySeats(flights: List<Flight>, aircraftId: Long): List<MySeat> =
     flights.filter { it.aircraftId == aircraftId }.sortedByDescending { it.flightDate }
         .mapNotNull { f -> SeatMap.parseSeat(f.seatNumber)?.let { (r, l) -> MySeat(f, r, l) } }
 
-/** "N123AB · Example Air · Airbus A320-214". */
-internal fun aircraftLine(a: Aircraft): String =
-    listOf(a.registration, a.airline.ifBlank { a.airlineCode }, a.model.ifBlank { a.typeCode }).filter { it.isNotBlank() }.joinToString(" · ")
+/** No deck picked yet: a seat map's view ([SeatMapViewScreen]) shows the deck it opens on ([deckShown]). */
+internal const val NO_DECK = -1
+
+/**
+ * The deck a seat map's view shows: the one [picked] on it while the map has it; else (none picked yet: [NO_DECK]) a
+ * double-decker opens on the deck of the user's latest seat on it ([yours], newest first), else on the main deck.
+ */
+internal fun deckShown(map: SeatMap, picked: Int, yours: List<MySeat>): Int =
+    picked.takeIf { it in map.decks } ?: yours.firstOrNull()?.let { map.find(it.row, it.letter)?.first } ?: map.decks.firstOrNull() ?: SeatMap.MAIN
+
+/** "N123AB · Example Air · Airbus A320-214"; without the airline when it is [named] (case aside). */
+internal fun aircraftLine(a: Aircraft, named: String = ""): String =
+    listOf(a.registration, a.airline.ifBlank { a.airlineCode }.takeUnless { it.trim().equals(named.trim(), ignoreCase = true) }.orEmpty(), a.model.ifBlank { a.typeCode })
+        .filter { it.isNotBlank() }.joinToString(" · ")
 
 /** "Example Air A320", or the registration when neither is known. */
 private fun aircraftKind(a: Aircraft): String =
@@ -147,13 +161,18 @@ private fun aircraftKind(a: Aircraft): String =
 internal fun SeatMapTopBar(title: String, subtitle: String, navigationIcon: @Composable () -> Unit, actions: @Composable RowScope.() -> Unit = {}) {
     TopAppBar(
         title = {
-            Column {
-                // A map's name can be long ("Emirates Airline A388L"): smaller then, and cut with an ellipsis.
-                Text(
-                    title, style = if (title.length > 16) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // A map's name can be long ("Air China Inner Mongolia 73H-2"): as large as it fits on its line, else on two
+            // small ones. What is below it ("Singapore Airlines · 9V-SMQ · A359") goes on to a second line. Only then (or
+            // with no room left below) are they cut with an ellipsis.
+            BoxWithConstraints {
+                val measurer = rememberTextMeasurer()
+                val room = Constraints(maxWidth = constraints.maxWidth)
+                val sizes = with(MaterialTheme.typography) { listOf(titleLarge, titleMedium, titleSmall) }.map { it.copy(fontWeight = FontWeight.Bold) }
+                val style = sizes.firstOrNull { !measurer.measure(title, it, maxLines = 1, constraints = room).hasVisualOverflow } ?: sizes.last()
+                Column {
+                    Text(title, style = style, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
             }
         },
         navigationIcon = navigationIcon,
@@ -233,7 +252,7 @@ internal fun SeatMapCard(a: Aircraft, map: SeatMap?, mine: List<MySeat>, onOpen:
  * [SHOWN_MATCHES] it finds best, [SeatMaps.relevance]); with nothing typed, the maps aircraft use, then every map under its airline, each airline's shown
  * when it is tapped ([query] and the airlines [opened], kept by the caller while a map shows). [onOpen] opens one. A new one gets its airline, type and name first
  * ([SeatMapNameDialog]) for [onAdd] to draw; one from a seat map file goes to [onImport] as the file has it (without a
- * name, named as a new map), unless one of the airline's maps has its name: when the two are the same, the user is told
+ * name, named as a new map), unless one of the airline's maps has its name: when the two are the same ([SeatMaps.sameAsShared]), the user is told
  * so and can open it; else the user keeps that one (nothing added), has the file's replace it (with its id, airline and
  * name), or renames the file's ([NameClashDialog]).
  */
@@ -263,7 +282,8 @@ internal fun SeatMapList(
         val same = SeatMaps.withName(named.airline, named.name, maps)
         when {
             same == null -> onImport(named)
-            SeatMaps.sameMap(same, named) -> had = same
+            // One shared from it has the type of an aircraft using it when it has none.
+            SeatMaps.sameAsShared(same, named, all.filter { it.seatMapId == same.id }, flights, ref) -> had = same
             else -> clash = named to same
         }
     }
@@ -470,10 +490,11 @@ private fun NameClashDialog(
 
 /**
  * Opening a seat map file someone shared: gives what opens the file picker; [onRead] gets the file's map
- * ([SeatMaps.readFile]), [onProblem] why it can't be used.
+ * ([SeatMaps.readFile]; an old one without a type of [type], the type it will be drawn with), [onProblem] why it can't
+ * be used.
  */
 @Composable
-internal fun rememberSeatMapFile(onRead: (SeatMap) -> Unit, onProblem: (String) -> Unit): () -> Unit {
+internal fun rememberSeatMapFile(onRead: (SeatMap) -> Unit, onProblem: (String) -> Unit, type: String = ""): () -> Unit {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val read by rememberUpdatedState(onRead)
@@ -490,7 +511,7 @@ internal fun rememberSeatMapFile(onRead: (SeatMap) -> Unit, onProblem: (String) 
                                 "This is a ZIP file, such as a seat map package or a backup. Add it in Settings → Backup & Restore → Import CSV or ZIP.",
                             )
                             bytes.size > SeatMaps.MAX_FILE_BYTES -> SeatMaps.Read.Failed("This file is too large to be a seat map.")
-                            else -> SeatMaps.readFile(bytes.toString(Charsets.UTF_8))
+                            else -> SeatMaps.readFile(bytes.toString(Charsets.UTF_8), type)
                         }
                     }
                 }.getOrNull() ?: SeatMaps.Read.Failed("This file can't be read.")
@@ -546,8 +567,10 @@ internal fun SeatMapPage(mapId: Long?, new: SeatMap?, onBack: () -> Unit, vm: Ar
     val mine = users.flatMap { mySeats(flights, it.id) }.sortedByDescending { it.flight.flightDate }
     // A seat of the user's tapped: its flight, over the map.
     var flightShown by remember { mutableStateOf<Flight?>(null) }
-    // Where the map's view is scrolled to, kept while its editor or a seat's flight shows instead.
+    // Where the map's view is scrolled to and the deck it shows, kept together while its editor (opening on that deck) or a
+    // seat's flight shows instead, or another tab.
     val viewScroll = rememberScrollState()
+    val viewDeck = rememberSaveable { mutableIntStateOf(NO_DECK) }
     val issues by vm.flightIssues.collectAsStateWithLifecycle()
     val milestones by vm.milestones.collectAsStateWithLifecycle()
     flightShown?.let { shown ->
@@ -572,6 +595,7 @@ internal fun SeatMapPage(mapId: Long?, new: SeatMap?, onBack: () -> Unit, vm: Ar
                 onRename = { air, name, type -> map.copy(airline = air, name = name, typeCode = type).let { m -> vm.saveSeatMap(null, m); saved = m } },
                 onFlight = { flightShown = it },
                 scroll = viewScroll,
+                shownDeck = viewDeck,
             )
         } else if (id != null && seen) {
             LaunchedEffect(Unit) { onBack() }
@@ -593,7 +617,7 @@ internal fun SeatMapPage(mapId: Long?, new: SeatMap?, onBack: () -> Unit, vm: Ar
             val start = draft?.let { runCatching { SeatMaps.fromJson(JSONObject(it), map?.id ?: 0) }.getOrNull() } ?: map
             if (start != null) {
                 SeatMapEditor(
-                    standIn(start), start, mine, title = SeatMaps.title(start, users.firstOrNull(), flights, ref),
+                    standIn(start), start, mine, title = SeatMaps.title(start, users.firstOrNull(), flights, ref), firstDeck = viewDeck.intValue,
                     onSave = { m ->
                         saved = m
                         vm.saveSeatMap(null, m) { newId -> saved = m.copy(id = newId); id = newId }
@@ -610,8 +634,10 @@ internal fun SeatMapPage(mapId: Long?, new: SeatMap?, onBack: () -> Unit, vm: Ar
 /**
  * The seat map of [a] (none: one from Settings, its seats those of every aircraft using it), drawn as the aircraft with
  * the user's seats marked ([mine]: tapping one opens its flight), what it holds, and the user's seats on it as a list.
- * The pencil opens the editor; share sends it as a file or a picture, or has another aircraft use it. Of an aircraft, it
- * can be removed from it (the map stays); else deleted.
+ * The pencil opens the editor, on the deck shown (then kept in [shownDeck]); share sends it as a file or a picture, or has
+ * another aircraft use it. Of an aircraft, it can be removed from it (the map stays); else deleted. Where it is scrolled
+ * to ([scroll]) and the deck picked ([shownDeck], a [SeatMap] deck or [NO_DECK]) are the caller's, to keep while the
+ * editor shows instead; another deck picked starts at its top.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -632,6 +658,7 @@ internal fun SeatMapViewScreen(
     typeOf: (Aircraft) -> String = { it.typeCode },
     airlineOf: (Aircraft) -> String = { it.airline },
     scroll: ScrollState = rememberScrollState(),
+    shownDeck: MutableIntState = remember(map.id) { mutableIntStateOf(NO_DECK) },
 ) {
     BackHandler(onBack = onBack)
     val colors = MaterialTheme.colorScheme
@@ -672,11 +699,11 @@ internal fun SeatMapViewScreen(
             saveTo(uri, "picture") { image.asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
         }
     }
-    // A double-decker opens on the deck of the user's latest seat on it.
-    var deck by remember(map.id) { mutableIntStateOf(yours.firstOrNull()?.let { map.find(it.row, it.letter)?.first } ?: map.decks.firstOrNull() ?: SeatMap.MAIN) }
-    if (deck !in map.decks) deck = map.decks.firstOrNull() ?: SeatMap.MAIN
+    val deck = deckShown(map, shownDeck.intValue, yours)
     // The seat tapped, to read about it in the bar below.
     var picked by remember(map.id, deck) { mutableStateOf<String?>(null) }
+    // Back puts the seat tapped away first, as the bar's close button does; then it leaves the map.
+    BackHandler(enabled = picked != null) { picked = null }
     val shared = all.filter { it.id != a?.id && it.seatMapId == map.id }
     val type = map.typeCode.ifBlank { a?.typeCode.orEmpty() }
     val of = a?.registration ?: title
@@ -687,13 +714,15 @@ internal fun SeatMapViewScreen(
                 map.name.ifBlank { title },
                 listOfNotNull(
                     map.airline.takeIf { map.name.isNotBlank() && it.isNotBlank() },
-                    if (a != null) aircraftLine(a) else type.takeIf { map.name.isNotBlank() && it.isNotBlank() },
+                    // Its airline once: left out of the aircraft's line when the map's airline, before it, is the same.
+                    if (a != null) aircraftLine(a, map.airline.takeIf { map.name.isNotBlank() }.orEmpty()) else type.takeIf { map.name.isNotBlank() && it.isNotBlank() },
                 ).joinToString(" · "),
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
                 actions = {
                     IconButton(onClick = { sharing = true }) { Icon(Icons.Outlined.Share, contentDescription = "Share the seat map") }
                     IconButton(onClick = { saving = true }) { Icon(Icons.Outlined.SaveAs, contentDescription = "Save the seat map") }
-                    IconButton(onClick = onEdit) { Icon(Icons.Outlined.Edit, contentDescription = "Edit the seat map") }
+                    // The deck shown kept, for the editor to open on and this view to show again after it.
+                    IconButton(onClick = { shownDeck.intValue = deck; onEdit() }) { Icon(Icons.Outlined.Edit, contentDescription = "Edit the seat map") }
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "More") }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -728,7 +757,11 @@ internal fun SeatMapViewScreen(
                 shared.isNotEmpty() -> "The seat map of " + shared.joinToString { it.registration } + "."
                 else -> "None of your aircraft uses it yet: pick it on an aircraft's page."
             }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant) }
-            if (map.decks.size > 1) DeckChoice(map, deck, yours.map { it.id }.toSet()) { deck = it }
+            // Another deck starts at its top, as the map opens.
+            if (map.decks.size > 1) DeckChoice(map, deck, yours.map { it.id }.toSet()) {
+                if (it != deck) scope.launch { scroll.scrollTo(0) }
+                shownDeck.intValue = it
+            }
             Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(palette.background).padding(vertical = 12.dp)) {
                 val ids = yours.map { it.id }.toSet()
                 FittedSeatPlan(
@@ -851,7 +884,7 @@ internal fun DeckChoice(map: SeatMap, deck: Int, mine: Set<String>, onDeck: (Int
             val yours = mine.count { id -> SeatMap.parseSeat(id)?.let { map.find(it.first, it.second)?.first } == d }
             FilterChip(
                 selected = d == deck, onClick = { onDeck(d) },
-                label = { Text(SeatMap.DECK_NAMES.getValue(d) + if (yours > 0) " · $yours yours" else "") },
+                label = { Text(SeatMap.deckLabel(d, yours)) },
             )
         }
     }
@@ -950,8 +983,9 @@ private fun pictureOf(map: SeatMap, type: String, title: String, p: SeatPalette,
 
 /**
  * Sending [map]: as a seat map file (opened in Arctern on any phone), as a picture (the user's seats, [mine], marked or
- * not), or for another of the user's aircraft of its type to use too ([onUse]: later changes show on both). With
- * [onSave], saving it instead: the file or the picture (and whether the seats are marked) goes to [onSave].
+ * not), or for another of the user's aircraft of its type to use ([onUse]; too, when [a] or another aircraft uses it:
+ * later changes show on both). With [onSave], saving it instead: the file or the picture (and whether the seats are
+ * marked) goes to [onSave].
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -979,7 +1013,9 @@ private fun SeatMapShareSheet(
     // Aircraft of its type and airline, as their details or else their flights give them.
     val others = all.filter { it.id != a?.id && it.seatMapId != map.id && type.isNotBlank() && typeOf(it).equals(type, ignoreCase = true) }
         .sortedWith(compareBy({ !airlineOf(it).equals(airline, ignoreCase = true) }, { it.registration }))
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    // Open all the way, no half-open step: one Back closes it (a half-open step would take a Back of its own).
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
             Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(palette.background).padding(14.dp)) {
                 SeatMapThumbnail(map, "Seat map of ${a?.registration ?: title}", mine = if (marked) mine else emptySet())
@@ -1039,10 +1075,16 @@ private fun SeatMapShareSheet(
             }
             if (onSave == null && others.isNotEmpty()) {
                 HorizontalDivider(Modifier.padding(horizontal = 24.dp, vertical = 6.dp), color = colors.outlineVariant)
+                // Shared with another aircraft only when one uses it already.
+                val used = a != null || all.any { it.seatMapId == map.id }
                 for (o in others.take(5)) {
-                    val note = if (o.seatMapId != null) "Instead of the one it uses; later changes show on both" else "Later changes show on both"
+                    val note = when {
+                        !used -> if (o.seatMapId != null) "Instead of the one it uses" else ""
+                        o.seatMapId != null -> "Instead of the one it uses; later changes show on both"
+                        else -> "Later changes show on both"
+                    }
                     val kind = listOf(airlineOf(o), typeOf(o).ifBlank { o.model }).filter { it.isNotBlank() }.joinToString(" ")
-                    SheetItem(Icons.Outlined.FlightTakeoff, "Use it for ${o.registration} too", if (kind.isEmpty()) note else "$kind · $note") {
+                    SheetItem(Icons.Outlined.FlightTakeoff, "Use it for ${o.registration}${if (used) " too" else ""}", listOf(kind, note).filter { it.isNotEmpty() }.joinToString(" · ")) {
                         onUse(listOf(o.id))
                         onDismiss()
                     }
@@ -1093,8 +1135,11 @@ internal fun SeatMapStartScreen(
         if (preset == null) naming = m
         else draft(m.copy(id = 0, airline = preset.airline, name = preset.name, typeCode = preset.typeCode.ifBlank { m.typeCode }))
     }
-    val open = rememberSeatMapFile(onRead = ::pick, onProblem = { problem = it })
+    val open = rememberSeatMapFile(onRead = ::pick, onProblem = { problem = it }, type = a.typeCode)
     val templates = remember(a) { SeatMaps.templates(a) }
+    // Ten rows of economy, or as many as its type's cabin holds.
+    val empty = remember(a) { SeatMaps.empty(a) }
+    val emptyRows = empty.main.rows.size
     // Other maps of its airline (case aside): all of its type (one without a type by an aircraft using it), else three,
     // of its type first.
     val users = all.filter { it.seatMapId != null }.groupBy { it.seatMapId }
@@ -1137,7 +1182,7 @@ internal fun SeatMapStartScreen(
                 }
             }
             Text(
-                if (a.registration.isNotBlank() && a.seats.isBlank()) "Its seats per cabin, in its details, give it a cabin of its own here." else "Exits over the wing, and galleys between cabins, you add in the editor.",
+                if (a.registration.isNotBlank() && a.seats.isBlank()) "Add its seats in the aircraft's details (like C30 Y150) to also start from a cabin with those seats." else "Exits over the wing, and galleys between cabins, you add in the editor.",
                 style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp),
             )
             Text("Or", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp, top = 8.dp))
@@ -1155,7 +1200,7 @@ internal fun SeatMapStartScreen(
                 }
                 StartItem(Icons.Outlined.FileOpen, "Open a seat map file", "One someone shared from Arctern") { open() }
                 HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colors.outlineVariant)
-                StartItem(Icons.Outlined.AddBox, "Start empty", "Ten rows of economy to shape") { pick(SeatMaps.empty(a)) }
+                StartItem(Icons.Outlined.AddBox, "Start empty", (if (emptyRows == 10) "Ten rows" else count(emptyRows, "row")) + " of economy to shape") { pick(empty) }
             }
         }
     }
@@ -1174,8 +1219,9 @@ internal fun SeatMapStartScreen(
 /**
  * Asks for a seat map's [airline] and [name] (filled in) under [title], and its aircraft type when [typeCode] isn't null:
  * a map being made, or one renamed. Airlines and types are suggested from [ref] (an airline picked as its name, a type
- * as its ICAO code); [suggest] gives the name for an airline and type until the name is typed in. [onDone] takes them
- * trimmed (the type as given when not asked); a name is needed, one that is not [taken] for the airline.
+ * as its ICAO code; [typeSuggestions]); [suggest] gives the name for an airline and type until the name is typed in.
+ * [onDone] takes them trimmed (the type as given when not asked); a name is needed, one that is not [taken] for the
+ * airline.
  */
 @Composable
 internal fun SeatMapNameDialog(
@@ -1195,7 +1241,7 @@ internal fun SeatMapNameDialog(
     var named by remember { mutableStateOf(name.ifBlank { suggest?.invoke(airline, typeCode.orEmpty()).orEmpty() }) }
     var typed by remember { mutableStateOf(name.isNotBlank()) }
     val airlines = remember(ref) { ref?.let { airlineSuggestions(it) }.orEmpty() }
-    val planes = remember(ref) { ref?.let { planeSuggestions(it) }.orEmpty() }
+    val planes = remember(ref) { ref?.let { typeSuggestions(planeSuggestions(it)) }.orEmpty() }
     fun suggested() {
         if (!typed && suggest != null) named = suggest(air.trim(), type.trim().uppercase(Locale.ROOT))
     }
@@ -1232,6 +1278,13 @@ internal fun SeatMapNameDialog(
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
+
+/**
+ * Aircraft types to suggest ("A320 · Airbus A320", [planeSuggestions]): the airliners whose cabins the app
+ * knows ([SeatMaps.cabinLength]) first, those offered before anything is typed; each part by its code.
+ */
+internal fun typeSuggestions(planes: List<String>): List<String> =
+    planes.sortedWith(compareBy({ SeatMaps.cabinLength(it.substringBefore(" · "), SeatMap.MAIN) == null }, { it }))
 
 @Composable
 private fun StartItem(icon: ImageVector, title: String, detail: String, onClick: () -> Unit) {

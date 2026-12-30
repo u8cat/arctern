@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -66,6 +67,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -155,13 +157,15 @@ internal fun AircraftScreen(
     }
     // Where the page is scrolled to, kept while the details' editor or a seat map screen shows instead.
     val scroll = rememberScrollState()
-    // Where its seat map's view is scrolled to, kept while the map's editor shows instead.
-    val mapScroll = rememberScrollState()
     if (editing && aircraft != null) {
         AircraftEditScreen(aircraft, vm, onClose = { editing = false })
         return
     }
     val seatMap = aircraft?.seatMapId?.let { id -> maps.firstOrNull { it.id == id } } ?: saved?.takeIf { aircraft?.seatMapId == null || it.id == aircraft.seatMapId }
+    // The deck its seat map's view shows and where the view is scrolled to, kept together while the map's editor (opening
+    // on that deck) or a seat's flight shows instead, or another tab; opened again, the view starts afresh, at its top.
+    val mapDeck = rememberSaveable(seatMap?.id, seatScreen == SeatScreen.NONE) { mutableIntStateOf(NO_DECK) }
+    val mapScroll = rememberSaveable(seatMap?.id, seatScreen == SeatScreen.NONE, saver = ScrollState.Saver) { ScrollState(0) }
     if (aircraft != null && seatScreen != SeatScreen.NONE) {
         val mine = mySeats(flights, aircraft.id)
         // Its flights' type when its details have none, for the usual cabins and the drawing's width.
@@ -179,6 +183,7 @@ internal fun AircraftScreen(
                     onRename = { air, name, type -> seatMap.copy(airline = air, name = name, typeCode = type).let { m -> vm.saveSeatMap(aircraft.id, m); saved = m } },
                     onFlight = onFlight,
                     scroll = mapScroll,
+                    shownDeck = mapDeck,
                 )
                 return
             }
@@ -196,6 +201,7 @@ internal fun AircraftScreen(
                 if (start != null) {
                     SeatMapEditor(
                         typed.copy(typeCode = start.typeCode.ifBlank { typed.typeCode }), start, mine, title = SeatMaps.title(start, aircraft, flights, ref),
+                        firstDeck = mapDeck.intValue,
                         onSave = { m -> vm.saveSeatMap(aircraft.id, m); saved = m; draft = null; seatScreen = SeatScreen.VIEW },
                         onClose = { draft = null; seatScreen = if (seatMap != null) SeatScreen.VIEW else SeatScreen.START },
                     )
@@ -457,7 +463,7 @@ private fun AircraftEditScreen(a: Aircraft, vm: ArcternViewModel, onClose: () ->
     // The aircraft types, airlines and countries the app knows, to pick from ("A320 · Airbus A320"): a type picked
     // fills the model and type code, an airline its name and code.
     val ref by vm.refData.collectAsStateWithLifecycle()
-    val planeOpts = remember(ref) { ref?.let(::planeSuggestions).orEmpty() }
+    val planeOpts = remember(ref) { ref?.let { typeSuggestions(planeSuggestions(it)) }.orEmpty() }
     val airlineOpts = remember(ref) { ref?.let(::airlineSuggestions).orEmpty() }
     val countryOpts = remember(ref) { ref?.countries.orEmpty() }
     val maps by vm.seatMaps.collectAsStateWithLifecycle()

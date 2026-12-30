@@ -15,6 +15,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -30,12 +31,16 @@ import pl.u8cat.arctern.util.TimeStats
 @Composable
 fun DashboardScreen(vm: ArcternViewModel = viewModel()) {
     val flights by vm.pastFlights.collectAsStateWithLifecycle() // flights that have left, not cancelled
+    val loaded by vm.flightsLoaded.collectAsStateWithLifecycle()
     val ref by vm.refData.collectAsStateWithLifecycle()
     val issues by vm.flightIssues.collectAsStateWithLifecycle()
     val milestones by vm.milestones.collectAsStateWithLifecycle()
     var detail by remember { mutableStateOf<Flight?>(null) }
     var list by remember { mutableStateOf<Pair<String, List<Flight>>?>(null) } // the flights behind a count
     val listState = rememberLazyListState()
+    // Kept while a flight or a list shows instead: the scroll, and what its panels have open.
+    val scroll = rememberScrollState()
+    val states = rememberSaveableStateHolder()
 
     BackHandler(enabled = detail != null || list != null) { if (detail != null) detail = null else list = null }
     detail?.let { f ->
@@ -58,28 +63,31 @@ fun DashboardScreen(vm: ArcternViewModel = viewModel()) {
     val delays = remember(flights, taxi) { TimeStats.delays(flights, taxi) }
     val emissions = remember(flights) { Emissions.total(flights) }
 
-    Scaffold(
-        topBar = { ScreenTopBar(title = "Arctern") },
-        contentWindowInsets = WindowInsets(0),
-    ) { pad ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(pad)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            TotalsTiles(flights, taxi)
+    states.SaveableStateProvider("dashboard") {
+        Scaffold(
+            topBar = { ScreenTopBar(title = "Arctern") },
+            contentWindowInsets = WindowInsets(0),
+        ) { pad ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(pad)
+                    .verticalScroll(scroll)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (!loaded) return@Column // a moment, while the flights are read: no zeros meanwhile
+                TotalsTiles(flights, taxi)
 
-            if (flights.isEmpty()) {
-                FinePrint("Flights you have taken show up here once they have left. Add one in My Flights, or import a file in Settings → Backup & Restore.")
-            } else {
-                DelayPanel(delays, onFlightClick = { detail = it }, onFlightsClick = { title, flights -> list = title to flights })
-                EmissionsPanel(emissions, flights.size)
+                if (flights.isEmpty()) {
+                    FinePrint("Flights you have taken show up here once they have left. Add one in My Flights, or import a file in Settings → Backup & Restore.")
+                } else {
+                    DelayPanel(delays, onFlightClick = { detail = it }, onFlightsClick = { title, flights -> list = title to flights })
+                    EmissionsPanel(emissions, flights.size)
+                }
+
+                MilestoneList(milestones, max = 6, onFlightClick = { detail = it })
             }
-
-            MilestoneList(milestones, max = 6, onFlightClick = { detail = it })
         }
     }
 }

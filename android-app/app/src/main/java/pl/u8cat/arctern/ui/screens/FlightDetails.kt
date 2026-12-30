@@ -52,6 +52,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -133,6 +134,9 @@ internal fun FlightDetailScreen(
     onEdit: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
     onOpenFlight: ((Flight) -> Unit)? = null,
+    // Opens a flight from the aircraft page over this screen, whose saved state the caller keeps: Back then finds the page
+    // as it was left. Null: the page's flights don't open.
+    onAircraftFlight: ((Flight) -> Unit)? = null,
     onAttachTrack: (() -> Unit)? = null, // null: no track card (opened from a tab that can't change the flight)
     onRemoveTrack: (() -> Unit)? = null,
     onUpdateOnline: (() -> Unit)? = null, // Flightera's update; null when that service is off or the tab can't change the flight
@@ -148,11 +152,13 @@ internal fun FlightDetailScreen(
     var iconSheet by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var showSource by remember { mutableStateOf(false) }
-    // The aircraft's page, from the aircraft tile.
-    var aircraftPage by remember { mutableStateOf(false) }
+    // The aircraft's page, from the aircraft tile. Saved when its flights open over this screen, so it shows again on the
+    // way back from one; else not, or a tab's saved state could open it on the next flight shown.
+    var aircraftPage by if (onAircraftFlight != null) rememberSaveable { mutableStateOf(false) } else remember { mutableStateOf(false) }
+    // Where the page is scrolled to: taken before the aircraft page can show instead, so Back from it finds the page there.
+    val scroll = rememberScrollState()
     if (aircraftPage && flight.registration.isNotBlank()) {
-        AircraftScreen(flight.registration, onBack = { aircraftPage = false },
-            onFlight = onOpenFlight?.let { open -> { f: Flight -> aircraftPage = false; open(f) } })
+        AircraftScreen(flight.registration, onBack = { aircraftPage = false }, onFlight = onAircraftFlight)
         return
     }
     if (showSource) DataSourceDialog(flight.dataSource, onDismiss = { showSource = false })
@@ -199,7 +205,7 @@ internal fun FlightDetailScreen(
             Modifier
                 .fillMaxSize()
                 .padding(pad)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scroll)
                 .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {

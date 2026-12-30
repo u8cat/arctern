@@ -2,6 +2,8 @@ package pl.u8cat.arctern.util
 
 import pl.u8cat.arctern.data.SeatMap
 import pl.u8cat.arctern.data.SeatMap.Companion.CELL
+import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.max
@@ -30,7 +32,8 @@ class SeatPlan(val map: SeatMap, val width: Float, val deck: Int = SeatMap.MAIN,
     /**
      * A seat: its [cells] and the cushion drawn in them ([box]: 1 in from each side, its room behind its back left free),
      * turned [turn] degrees clockwise when drawn (its angle, and round when it faces backward); [labelled] when its letter
-     * shows (the column's seat ahead of it has another, or there is none).
+     * shows (the column's seat ahead of it has another, or there is none, and it didn't move out or in with the walls
+     * from the seat of its letter in the row ahead: [movedWithTheWalls]).
      */
     class Seat(val seat: SeatMap.Seat, val cells: Box, val box: Box, val labelled: Boolean) {
         val id: String get() = seat.label
@@ -45,10 +48,12 @@ class SeatPlan(val map: SeatMap, val width: Float, val deck: Int = SeatMap.MAIN,
 
     /**
      * A facility as drawn ([SeatMap.Deck.facilities] [index]): its boxes ([rects]: 1 inside its cells where no box of it
-     * joins; a partition's or curtain's lines as boxes 0 high or wide), its pictogram in [icon].
+     * joins; a partition's or curtain's lines as boxes 0 high or wide), its pictogram in the middle of [icon], [iconSize]
+     * across ([iconSizeIn]; 0 for none).
      */
     class Shape(val index: Int, val kind: SeatMap.Kind, val rects: List<Box>, val icon: Box) {
         val bounds: Box get() = Box(rects.minOf { it.x }, rects.minOf { it.y }, rects.maxOf { it.right } - rects.minOf { it.x }, rects.maxOf { it.bottom } - rects.minOf { it.y })
+        val iconSize: Float get() = iconSizeIn(icon.w, icon.h)
     }
 
     /** An exit door in the [right] or left wall from [y], [h] long; [beside] seats (a small sign) or not. */
@@ -67,6 +72,9 @@ class SeatPlan(val map: SeatMap, val width: Float, val deck: Int = SeatMap.MAIN,
 
     /** Whether the fuselage ends round behind the cabin (an upper deck) rather than in a tail. */
     val roundBack: Boolean = deck != SeatMap.MAIN
+
+    /** Whether the cockpit's windows are in the deck's nose: on the deck the cockpit is on ([cockpitDeck]). */
+    val cockpit: Boolean = deck == cockpitDeck(typeCode.ifBlank { map.typeCode })
 
     /** Where the cabin ends; the tail follows. */
     val cabinEnd: Float
@@ -197,10 +205,11 @@ class SeatPlan(val map: SeatMap, val width: Float, val deck: Int = SeatMap.MAIN,
         val list = cells.seats
         for (s in list) {
             val c = box(s.cells)
-            // The column's seat ahead: the nearest in front over at least half of its cells across (a row moved in a little
-            // where the walls come in stays in its column).
-            val ahead = list.filter { it !== s && it.y + it.h <= s.y && minOf(it.x + it.w, s.x + s.w) - maxOf(it.x, s.x) >= s.w / 2 }.maxByOrNull { it.y }
-            val labelled = ahead == null || ahead.letter != s.letter || ahead.cabin != s.cabin
+            // The column's seat ahead: the nearest starting in front of it over at least half of its cells across (a row
+            // moved in a little where the walls come in stays in its column), though its cells may reach into this one's:
+            // rows overlap a little where the cells behind a seat's cushion reach into the next row's.
+            val ahead = list.filter { it !== s && it.y < s.y && minOf(it.x + it.w, s.x + s.w) - maxOf(it.x, s.x) >= s.w / 2 }.maxByOrNull { it.y }
+            val labelled = (ahead == null || ahead.letter != s.letter || ahead.cabin != s.cabin) && !movedWithTheWalls(s, list)
             seats += Seat(s, c, Box(c.x + GAP / 2f, if (s.facesBack) c.y + ROW_GAP else c.y, c.w - GAP, c.h - ROW_GAP), labelled)
         }
         // Each row's number beside its seats where most of them are.
@@ -215,6 +224,41 @@ class SeatPlan(val map: SeatMap, val width: Float, val deck: Int = SeatMap.MAIN,
             else if (last != null && s.box.y < last.bottom - 0.5f && runs.any { it.cabin == s.cabin }) continue
             else runs += Run(s.cabin, s.box.y, s.box.bottom)
         }
+    }
+
+    /**
+     * Whether [s] stays in the column of the seat of its letter and cabin in the row ahead, having moved out or in with
+     * the walls: where they come in (at the nose, into the tail), the rows of seats by them widen or narrow, each a
+     * little further out or in than the one ahead, by about as much as the walls. [s] has to be in a block by the walls
+     * ([byTheWalls]); the row ahead is that of the nearest seat of [list] starting in front of [s] over at least a third
+     * of the narrower one's cells across; its seat of [s]'s letter and cabin has to overlap [s] as much, and the walls
+     * have to come in or go out between the two (at their middles) by at least [WALLS_SHARE] of how far [s] is moved
+     * across from it. Rows laid out otherwise (an aisle moved, another number of seats in a block, seats staggered) move
+     * further than the walls, or away from them, and start new columns.
+     */
+    private fun movedWithTheWalls(s: SeatMap.Seat, list: List<SeatMap.Seat>): Boolean {
+        if (!narrows) return false
+        val ahead = list.filter { it !== s && it.y < s.y && 3 * (minOf(it.x + it.w, s.x + s.w) - maxOf(it.x, s.x)) >= minOf(it.w, s.w) }
+        val row = ahead.maxByOrNull { it.y }?.row ?: return false
+        val same = ahead.firstOrNull { it.row == row && it.letter == s.letter && it.cabin == s.cabin } ?: return false
+        val moved = abs(s.x + s.w / 2f - (same.x + same.w / 2f)) * CELL
+        val walls = abs(inset(y(same.y) + same.h * CELL / 2f) - inset(y(s.y) + s.h * CELL / 2f))
+        return walls > 0f && walls >= WALLS_SHARE * moved && byTheWalls(s, list)
+    }
+
+    /**
+     * Whether [s] is in a block of seats by the walls: of its row's seats of [list] side by side with it, each less than
+     * [BLOCK_GAP] cells from the next, one is less than [NEAR_WALLS] cells inside the walls' line at its middle.
+     */
+    private fun byTheWalls(s: SeatMap.Seat, list: List<SeatMap.Seat>): Boolean {
+        val row = list.filter { it.row == s.row }.sortedBy { it.x }
+        var first = row.indexOfFirst { it === s }
+        var last = first
+        while (first > 0 && row[first].x - (row[first - 1].x + row[first - 1].w) < BLOCK_GAP) first--
+        while (last < row.lastIndex && row[last + 1].x - (row[last].x + row[last].w) < BLOCK_GAP) last++
+        fun walls(t: SeatMap.Seat) = inset(y(t.y) + t.h * CELL / 2f) / CELL
+        val (l, r) = row[first] to row[last]
+        return l.x - walls(l) < NEAR_WALLS || cells.width - walls(r) - (r.x + r.w) < NEAR_WALLS
     }
 
     /**
@@ -351,7 +395,8 @@ class SeatPlan(val map: SeatMap, val width: Float, val deck: Int = SeatMap.MAIN,
             val whole = kotlin.math.abs(f.boxes.sumOf { it.w * it.h } - f.boxes.let { bs -> (bs.maxOf { it.right } - bs.minOf { it.x }) * (bs.maxOf { it.bottom } - bs.minOf { it.y }) }) == 0
             val cx = bounds.x + bounds.w / 2f
             val cy = bounds.y + bounds.h / 2f
-            // The pictogram in the middle when it fits in the shape there (its corners 8 out), else in its biggest box.
+            // The pictogram in the middle when it fits in the shape there (its corners 8 out), else in the box inside the
+            // shape where it is biggest.
             fun inside(x: Float, y: Float) = rects.any { it.contains(x, y) }
             val fits = listOf(-8f, 8f).all { dx -> listOf(-8f, 8f).all { dy -> inside(cx + dx, cy + dy) } }
             val box = if (whole || fits) bounds else biggest(rects)
@@ -365,27 +410,40 @@ class SeatPlan(val map: SeatMap, val width: Float, val deck: Int = SeatMap.MAIN,
     }
 
     /**
-     * The biggest box [rects] (a shape's, meeting where they join) make together: those side by side at about one
-     * height as one (as high as all of them are), then those of one span one above the other as one (e.g. a U's bar, or
-     * a leg when it is bigger).
+     * The box inside [rects] (a shape's, meeting where they join) where a pictogram is biggest ([iconSizeIn]), the
+     * roomiest of those: e.g. the upright of an L whose foot is too low for one, or a U's bar.
      */
     private fun biggest(rects: List<Box>): Box {
-        fun meet(a: Float, b: Float) = kotlin.math.abs(a - b) < 0.5f
-        fun level(a: Box, b: Box) = min(a.bottom, b.bottom) - max(a.y, b.y) > min(a.h, b.h) / 2f
-        val runs = mutableListOf<Box>()
-        for (r in rects.sortedBy { it.x }) {
-            val i = runs.indexOfLast { meet(it.right, r.x) && level(it, r) }
-            if (i >= 0) {
-                val top = max(runs[i].y, r.y)
-                runs[i] = Box(runs[i].x, top, r.right - runs[i].x, min(runs[i].bottom, r.bottom) - top)
-            } else runs += r
+        // The shape's edges across and down (those less than half a dp apart as one), and which of the cells between
+        // them it covers.
+        fun edges(at: List<Float>): List<Float> = at.sorted().fold(mutableListOf<Float>()) { out, v ->
+            if (out.isEmpty() || v - out.last() >= 0.5f) out += v
+            out
         }
-        val stacks = mutableListOf<Box>()
-        for (r in runs.sortedWith(compareBy({ it.x }, { it.w }, { it.y }))) {
-            val i = stacks.indexOfLast { meet(it.x, r.x) && meet(it.w, r.w) && meet(it.bottom, r.y) }
-            if (i >= 0) stacks[i] = Box(stacks[i].x, stacks[i].y, stacks[i].w, r.bottom - stacks[i].y) else stacks += r
+        val xs = edges(rects.flatMap { listOf(it.x, it.right) })
+        val ys = edges(rects.flatMap { listOf(it.y, it.bottom) })
+        val covered = Array(max(xs.size - 1, 0)) { i ->
+            BooleanArray(max(ys.size - 1, 0)) { j -> rects.any { it.contains((xs[i] + xs[i + 1]) / 2f, (ys[j] + ys[j + 1]) / 2f) } }
         }
-        return stacks.maxBy { it.w * it.h }
+        // From each covered cell, each box of covered cells reaching right, as far down as all its columns go.
+        var best = rects.first()
+        var bestSize = iconSizeIn(best.w, best.h)
+        for (i in covered.indices) for (j in covered[i].indices) {
+            var down = ys.size - 2
+            for (k in i until covered.size) {
+                if (!covered[k][j]) break
+                var l = j
+                while (l < down && covered[k][l + 1]) l++
+                down = l
+                val box = Box(xs[i], ys[j], xs[k + 1] - xs[i], ys[l + 1] - ys[j])
+                val size = iconSizeIn(box.w, box.h)
+                if (size > bestSize || (size == bestSize && box.w * box.h > best.w * best.h)) {
+                    best = box
+                    bestSize = size
+                }
+            }
+        }
+        return best
     }
 
     /** The fuselage's outline: the nose a half ellipse [nose] long, the tail tapering (or the back rounding) over [tail]. */
@@ -419,6 +477,25 @@ class SeatPlan(val map: SeatMap, val width: Float, val deck: Int = SeatMap.MAIN,
     fun facilityAt(x: Float, y: Float): Int? =
         shapes.lastOrNull { s -> s.rects.any { r -> if (r.w == 0f || r.h == 0f) Box(r.x - 4f, r.y - 4f, r.w + 8f, r.h + 8f).contains(x, y) else r.contains(x, y) } }?.index
 
+    /**
+     * Where door [d] is drawn: the middle of a bar [DOOR_BAR] wide with round ends, from 2 inside each of its ends, on
+     * its wall's line and outside it (following the wall where it comes in), so that it covers nothing in the cabin: a
+     * point every 2 front to back (one for a door too short for a line).
+     */
+    fun doorBar(d: Door): List<Point> {
+        fun x(y: Float) = if (d.right) fx + fw - inset(y) + DOOR_BAR / 2f else fx + inset(y) - DOOR_BAR / 2f
+        val middle = d.y + d.h / 2f
+        val top = min(d.y + 2f + DOOR_BAR / 2f, middle)
+        val bottom = max(d.y + d.h - 2f - DOOR_BAR / 2f, middle)
+        val points = mutableListOf(Point(x(top), top))
+        var y = top
+        while (y < bottom) {
+            y = min(y + 2f, bottom)
+            points += Point(x(y), y)
+        }
+        return points
+    }
+
     companion object {
         /** A seat cushion's room in its cells: across (half at each side), and behind it. */
         const val GAP = 2f
@@ -427,7 +504,48 @@ class SeatPlan(val map: SeatMap, val width: Float, val deck: Int = SeatMap.MAIN,
         /** How many dp a metre of a type's real length is ([SeatMaps.Shape.tailLength]): an economy row's 25 for its 0.78 m. */
         const val DP_PER_M = 32f
 
+        /**
+         * How much of a seat's move across, at least, the walls come in or go out between it and the seat of its letter
+         * in the row ahead where it stays in that one's column ([movedWithTheWalls]).
+         */
+        const val WALLS_SHARE = 0.4f
+
+        /** Cells between two seats side by side, fewer than which they are in one block ([byTheWalls]); an aisle is wider. */
+        const val BLOCK_GAP = 20
+
+        /** Cells inside the walls' line, fewer than which a block of seats is by the walls ([byTheWalls]): no room for an aisle. */
+        const val NEAR_WALLS = 50
+
+        /** The deck an aircraft of [typeCode] (ICAO) has its cockpit on: a 747's upper deck, else the main deck (an A380's too). */
+        fun cockpitDeck(typeCode: String): Int =
+            if (typeCode.trim().uppercase(Locale.ROOT).startsWith("B74")) SeatMap.UPPER else SeatMap.MAIN
+
         /** Where a facility's pictogram keeps clear of the walls. */
         const val WALL = 4f
+
+        /** How wide an exit door is drawn ([doorBar]). */
+        const val DOOR_BAR = 4f
+
+        /** A facility's pictogram at its biggest, and the smallest drawn. */
+        const val ICON = 16f
+        const val MIN_ICON = 6f
+
+        /**
+         * How big a facility's pictogram is in a box [w] × [h]: with 4 above and below it and 3 at each side, [ICON] at
+         * most; where that leaves less than 8, three quarters of the box's narrower side, up to 8; 0 (none) under
+         * [MIN_ICON].
+         */
+        fun iconSizeIn(w: Float, h: Float): Float {
+            val roomy = min(ICON, min(h - 8f, w - 6f))
+            val size = if (roomy >= 8f) roomy else min(8f, min(w, h) * 0.75f)
+            return if (size >= MIN_ICON) size else 0f
+        }
+
+        /**
+         * Where something left of the fuselage from [top] to [bottom] (an exit sign) ends: at [right], or 3 left of the
+         * [boxes] there it would meet (the row numbers).
+         */
+        fun leftOf(boxes: List<Box>, right: Float, top: Float, bottom: Float): Float =
+            boxes.filter { it.y < bottom && it.bottom > top }.fold(right) { end, b -> min(end, b.x - 3f) }
     }
 }

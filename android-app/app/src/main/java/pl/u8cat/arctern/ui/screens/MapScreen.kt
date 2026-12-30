@@ -48,11 +48,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
 import androidx.core.graphics.toColorInt
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
@@ -114,13 +118,15 @@ internal object MapPrefs {
 @Composable
 fun MapScreen(vm: ArcternViewModel = viewModel()) {
     val flights by vm.flownFlights.collectAsStateWithLifecycle() // cancelled flights are left out
+    val loaded by vm.flightsLoaded.collectAsStateWithLifecycle()
     val ref by vm.refData.collectAsStateWithLifecycle()
     val issues by vm.flightIssues.collectAsStateWithLifecycle()
     val now by vm.now.collectAsStateWithLifecycle()
     // A set, so the routes are worked out again only when a flight leaves, not each minute.
     val upcoming = remember(flights, now) { flights.filterNot { FlightTimes.departedBy(it, now) }.mapTo(HashSet()) { it.id } }
     val routes = remember(flights, ref, upcoming) { ref?.let { Stats.mapRoutes(flights, it, upcoming) } ?: emptyList() }
-    val loading = ref == null
+    // Until the airports and the flights are read: not "No flight routes yet" meanwhile.
+    val loading = ref == null || !loaded
 
     val context = LocalContext.current
     // Read each time the tab opens, so choices restored from a backup show.
@@ -149,6 +155,16 @@ fun MapScreen(vm: ArcternViewModel = viewModel()) {
     // Where the map looks (latitude, longitude, zoom, bearing): each visit to the tab makes a new map, and it
     // opens here. Kept while other tabs are open, and if Android closes the app in the background.
     var lastView by rememberSaveable { mutableStateOf<DoubleArray?>(null) }
+    // The first map since the app started holds up the screen for a moment while MapLibre's engine starts: it is made
+    // once the tab has come in (Navigation resumes a tab when it has faded in), so the screen shows at once, with its
+    // spinner. Later maps are made with the screen.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val makeMap by produceState(MapLibre.hasInstance(), lifecycle) {
+        if (!value) {
+            lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
+            value = true
+        }
+    }
 
     BackHandler(enabled = showSettings) { showSettings = false }
     BackHandler(enabled = detail != null) { detailId = null }
@@ -174,7 +190,7 @@ fun MapScreen(vm: ArcternViewModel = viewModel()) {
                 SpaceBackdrop(dark, { sky.value }, Modifier.fillMaxSize())
                 // A view kept only once there are airports: the one before them is no view of the user's.
                 val hasAirports = rememberUpdatedState(airports.isNotEmpty())
-                ArcternMap(
+                if (makeMap) ArcternMap(
                     style = style,
                     data = listOfNotNull(MapStyle.AIRPORTS to airportJson, routeJson?.let { MapStyle.ROUTES to it }).toMap(),
                     modifier = Modifier.fillMaxSize(),
@@ -251,7 +267,7 @@ fun MapScreen(vm: ArcternViewModel = viewModel()) {
                 }
 
                 when {
-                    loading -> {
+                    loading || !makeMap -> {
                         CircularProgressIndicator(
                             modifier = Modifier.align(Alignment.Center),
                             color = MaterialTheme.colorScheme.primary,

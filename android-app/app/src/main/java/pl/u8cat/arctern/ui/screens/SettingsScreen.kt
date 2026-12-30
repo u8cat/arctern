@@ -7,7 +7,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.AirplaneTicket
+import androidx.compose.material.icons.automirrored.outlined.AirplaneTicket
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.AirlineSeatReclineNormal
 import androidx.compose.material.icons.outlined.Cloud
@@ -88,6 +88,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import pl.u8cat.arctern.ui.ArcternViewModel
 import pl.u8cat.arctern.ui.PanelCard
+import pl.u8cat.arctern.ui.RestoreProgress
 import pl.u8cat.arctern.ui.ScreenTopBar
 import pl.u8cat.arctern.util.Backup
 import pl.u8cat.arctern.util.Csv
@@ -173,7 +174,7 @@ internal fun readPicked(context: Context, uri: Uri): Picked? {
 private enum class SettingsPage(val title: String, val icon: ImageVector) {
     APPEARANCE("Appearance", Icons.Outlined.Palette),
     UNITS("Format & Units", Icons.Outlined.Straighten),
-    CARD("Flight card", Icons.Outlined.AirplaneTicket),
+    CARD("Flight card", Icons.AutoMirrored.Outlined.AirplaneTicket),
     PAYMENTS("Payments", Icons.Outlined.Payments),
     SEAT_MAPS("Seat maps", Icons.Outlined.AirlineSeatReclineNormal),
     ONLINE("Online services", Icons.Outlined.Cloud),
@@ -211,8 +212,10 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val flights by vm.flights.collectAsStateWithLifecycle()
+    val flightsLoaded by vm.flightsLoaded.collectAsStateWithLifecycle()
     val paymentBook by vm.paymentBook.collectAsStateWithLifecycle()
     val seatMaps by vm.seatMaps.collectAsStateWithLifecycle()
+    val seatMapCount by vm.seatMapCount.collectAsStateWithLifecycle()
     val aircraft by vm.aircraft.collectAsStateWithLifecycle()
     val ref by vm.refData.collectAsStateWithLifecycle()
     val conflicts by vm.importConflicts.collectAsStateWithLifecycle()
@@ -224,6 +227,10 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
     var importReport by remember { mutableStateOf<ImportCheck.Report?>(null) }
     var confirmSample by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
+    // A picked file being read until it is known what it holds (seconds for a large backup), and a backup from the
+    // moment Add or Replace is tapped until the restore says how far it is: a sheet shows each at once.
+    var reading by remember { mutableStateOf(false) }
+    var restoring by remember { mutableStateOf<RestoreProgress?>(null) }
     // null: the top level; Backup & Restore when the welcome screen asks to import
     var page by rememberSaveable { mutableStateOf(if (openImport) SettingsPage.BACKUP else null) }
     // Where the page is scrolled to, kept while a screen of its own (a seat map, a conflict, legal information) shows instead.
@@ -239,17 +246,23 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
 
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
+        message = null // what an earlier export or import said
+        reading = true
         scope.launch {
-            val read = withContext(Dispatchers.IO) { runCatching { readPicked(context, uri) } }
-            when (val picked = read.getOrElse { e -> Picked.Failed("Couldn't read the file: ${e.message ?: e.javaClass.simpleName}") }) {
-                is Picked.Archive -> pendingBackup = picked.pending
-                is Picked.Failed -> message = picked.reason
-                is Picked.Text -> {
-                    val count = withContext(Dispatchers.Default) { Csv.read(picked.text).flights.size }
-                    if (count > 0) pendingImport = PendingImport(picked.text, count, utc = Csv.declaresUtc(picked.text))
-                    else message = "No valid flights found in file"
+            try {
+                val read = withContext(Dispatchers.IO) { runCatching { readPicked(context, uri) } }
+                when (val picked = read.getOrElse { e -> Picked.Failed("Couldn't read the file: ${e.message ?: e.javaClass.simpleName}") }) {
+                    is Picked.Archive -> pendingBackup = picked.pending
+                    is Picked.Failed -> message = picked.reason
+                    is Picked.Text -> {
+                        val count = withContext(Dispatchers.Default) { Csv.read(picked.text).flights.size }
+                        if (count > 0) pendingImport = PendingImport(picked.text, count, utc = Csv.declaresUtc(picked.text))
+                        else message = "No valid flights found in file"
+                    }
+                    null -> message = "No valid flights found in file"
                 }
-                null -> message = "No valid flights found in file"
+            } finally {
+                reading = false
             }
         }
     }
@@ -414,12 +427,13 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                                         paymentBook.methods.size.takeIf { it > 0 }?.let { "$it method${if (it == 1) "" else "s"}" },
                                         paymentBook.payees.count { !it.builtIn }.takeIf { it > 0 }?.let { "$it payee${if (it == 1) "" else "s"}" },
                                     ).joinToString(" · ")
-                                    SettingsPage.SEAT_MAPS -> {
-                                        val n = seatMaps.size
-                                        if (n == 0) "None" else "$n map${if (n == 1) "" else "s"}"
+                                    SettingsPage.SEAT_MAPS -> when (val n = seatMapCount) {
+                                        null -> "" // not read yet
+                                        0 -> "None"
+                                        else -> "$n map${if (n == 1) "" else "s"}"
                                     }
                                     SettingsPage.ONLINE -> if (Online.allOff) "Off" else "${Online.Service.entries.count(Online::isOn)} on"
-                                    SettingsPage.BACKUP -> "${flights.size} flight${if (flights.size == 1) "" else "s"}"
+                                    SettingsPage.BACKUP -> if (flightsLoaded) "${flights.size} flight${if (flights.size == 1) "" else "s"}" else "" // not read yet
                                     SettingsPage.ABOUT -> "v$versionName"
                                 },
                             ) {
@@ -751,17 +765,7 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
             scope.launch {
                 val flights = withContext(Dispatchers.Default) { Csv.read(pending.text, pending.utc) }
                 val report = vm.importFlights(flights, replace, connectionsKnown = Csv.declaresConnections(pending.text))
-                message = buildString {
-                    if (replace) {
-                        append("Replaced logbook with ${count(report.imported, "flight")}.")
-                    } else {
-                        append("Imported ${count(report.imported, "flight")}: ${report.added} new")
-                        if (report.merged > 0) append(", ${report.merged} merged with entries you had")
-                        if (report.conflicts > 0) append(", ${report.conflicts} to decide")
-                        append(".")
-                    }
-                    if (report.marked > 0) append(" ${report.marked} ${if (report.marked == 1) "is" else "are"} marked as possibly wrong in My Flights.")
-                }
+                message = ImportCheck.summary(report, replace, backup = false)
                 if (report.durationMismatches.isNotEmpty()) importReport = report
             }
         }
@@ -807,7 +811,9 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
         )
     }
 
-    restoreProgress?.let { RestoringSheet(it) }
+    // From the moment Add or Replace is tapped; the view model says how far it is once the file is open.
+    (restoreProgress ?: restoring)?.let { RestoringSheet(it) }
+    if (reading) ReadingSheet()
 
     pendingBackup?.let { backup ->
         fun dismiss() {
@@ -816,6 +822,11 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
         }
         fun restore(replace: Boolean) {
             pendingBackup = null
+            restoring = when {
+                backup.seatMapsOnly -> RestoreProgress(0, 0, settings = false, seatMapPack = true, seatMaps = backup.seatMaps)
+                backup.iconsOnly -> null // the sheet has no steps for icons
+                else -> RestoreProgress(backup.flights, backup.tracks, settings = replace && backup.settings)
+            }
             scope.launch {
                 val report = try {
                     vm.restoreBackup(backup.file, replace)
@@ -824,6 +835,8 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                 } catch (e: Exception) {
                     message = (e as? Backup.Invalid)?.message ?: (if (backup.seatMapsOnly) "Couldn't add the seat maps: " else "Couldn't restore the backup: ") + e.message
                     return@launch
+                } finally {
+                    restoring = null
                 }
                 fun airlines(n: Int) = "$n airline${if (n == 1) "" else "s"}"
                 val pack = report.seatMapPack
@@ -850,19 +863,8 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                 } else if (backup.iconsOnly) {
                     if (replace) "Your airline icons are now the pack's: ${airlines(report.icons)}."
                     else "Added icons for ${airlines(report.icons)}. Airlines that had an icon of yours kept it."
-                } else buildString {
-                    if (replace) {
-                        append("Restored ${count(report.imported, "flight")};")
-                    } else {
-                        append("Imported ${count(report.imported, "flight")}: ${report.added} new")
-                        if (report.merged > 0) append(", ${report.merged} merged with entries you had")
-                        if (report.conflicts > 0) append(", ${report.conflicts} to decide")
-                        append(";")
-                    }
-                    append(" ${report.tracks} track${if (report.tracks == 1) "" else "s"} attached.")
-                    if (report.icons > 0) append(" Icons for ${airlines(report.icons)}.")
-                    if (replace && backup.settings) append(" Settings restored.")
-                    if (report.marked > 0) append(" ${report.marked} ${if (report.marked == 1) "is" else "are"} marked as possibly wrong in My Flights.")
+                } else {
+                    ImportCheck.summary(report, replace, backup = true, settings = replace && backup.settings)
                 }
             }
         }
@@ -885,21 +887,15 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                         fun list(items: List<String>) =
                             if (items.size < 2) items.joinToString() else items.dropLast(1).joinToString(", ") + " and " + items.last()
                         val icons = backup.icons > 0
-                        val holds = listOfNotNull(
-                            "${backup.flights} flight${if (backup.flights == 1) "" else "s"}",
-                            "${backup.tracks} track${if (backup.tracks == 1) "" else "s"}",
-                            count(backup.seatMaps, "seat map").takeIf { backup.seatMaps > 0 },
-                            "settings".takeIf { backup.settings },
-                            "icons for ${backup.icons} airline${if (backup.icons == 1) "" else "s"}".takeIf { icons },
-                        )
+                        val holds = ImportCheck.contents(backup.flights, backup.tracks, backup.seatMaps, backup.settings, backup.icons)
                         val replaced = listOfNotNull("flights", "seat maps".takeIf { backup.book }, "settings".takeIf { backup.settings }, "airline icons".takeIf { icons })
                         val adding = listOfNotNull(
                             "matching flights are merged",
-                            "a track goes onto your flight only if it has none",
+                            "a track goes onto your flight only if it has none".takeIf { backup.tracks > 0 },
                             "a seat map you have already isn't added again".takeIf { backup.seatMaps > 0 },
                             "an icon goes only to an airline without one of yours".takeIf { icons },
                         )
-                        "It holds ${list(holds)}. Replace your ${list(replaced)} with it, or add them to yours? " +
+                        "It holds $holds. Replace your ${list(replaced)} with it, or add them to yours? " +
                             (if (icons) "" else "Your airline icons stay as they are. ") +
                             // Clauses, so a comma before the last of three or more keeps it apart from the one before.
                             "When adding, ${if (adding.size > 2) adding.dropLast(1).joinToString(", ") + ", and " + adding.last() else list(adding)}" +

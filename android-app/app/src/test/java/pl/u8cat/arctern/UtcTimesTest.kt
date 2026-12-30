@@ -277,8 +277,9 @@ class UtcTimesTest {
 
     @Test
     fun timeInTheAir_isShownInDays_hoursAndMinutes_monthsAndYears() {
+        // Months and years only from one on (GeneralPolishTest).
         assertEquals(
-            listOf("12.3 days", "295\u2006\u2060h\u00A012\u2006\u2060m", "0.404 months", "0.0337 years"),
+            listOf("12.3 days", "295\u2006\u2060h\u00A012\u2006\u2060m"),
             Format.airTimes(295 * 60 + 12L),
         )
         assertEquals(listOf("8\u2006\u2060h\u00A051\u2006\u2060m"), Format.airTimes(531L)) // under two days
