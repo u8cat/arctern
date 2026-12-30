@@ -78,7 +78,7 @@ data class RestoreProgress(
     val flightsDone: Boolean = false,
     val settingsDone: Boolean = false,
     val tracksDone: Int = 0,
-    /** A seat map package's maps are being added: [seatMaps] of them to save (0 while it is read), [seatMapsDone] saved. */
+    /** A seat map package's maps are being added: [seatMaps] files in it, [seatMapsDone] of them read, compared and saved. */
     val seatMapPack: Boolean = false,
     val seatMaps: Int = 0,
     val seatMapsDone: Int = 0,
@@ -806,13 +806,18 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
 
     /** A seat map package's maps added to the user's ([SeatMaps.planPack]); flights, icons and the edit history stay. */
     private suspend fun addSeatMapPack(archive: Backup.Archive, replace: Boolean): ImportCheck.Report {
-        _restoreProgress.value = RestoreProgress(0, 0, settings = false, seatMapPack = true)
-        val read = withContext(Dispatchers.IO) { archive.packMaps() }
-        val mine = repo.allSeatMaps()
-        val plan = withContext(Dispatchers.Default) { SeatMaps.planPack(read.maps, mine, replace) }
-        restoreStep { copy(seatMaps = plan.added.size + plan.replaced.size) }
-        repo.addSeatMaps(plan.added, plan.replaced) { n -> restoreStep { copy(seatMapsDone = n) } }
-        val result = ImportCheck.SeatMapPack(plan.added.size, plan.replaced.size, plan.same, plan.kept, plan.skipped + read.unreadable)
+        val files = archive.seatMapFiles
+        _restoreProgress.value = RestoreProgress(0, 0, settings = false, seatMapPack = true, seatMaps = files)
+        val planner = SeatMaps.PackPlanner(repo.allSeatMaps(), replace)
+        var added = 0
+        var replaced = 0
+        var unreadable = 0
+        // Each map read, compared with the user's and saved before the next, so the sheet counts from the first.
+        repo.addPackMaps(files, next = { i ->
+            val m = archive.packMap(i)
+            if (m == null) { unreadable++; null } else planner.next(m)?.also { if (it.id == 0L) added++ else replaced++ }
+        }) { n -> restoreStep { copy(seatMapsDone = n) } }
+        val result = ImportCheck.SeatMapPack(added, replaced, planner.same, planner.kept, planner.skipped + unreadable)
         return ImportCheck.Report(0, 0, 0, emptyList(), 0, seatMapPack = result)
     }
 

@@ -71,7 +71,7 @@ internal fun RestoringSheet(progress: RestoreProgress) {
             Text(if (progress.seatMapPack) "Adding seat maps" else "Restoring your logbook", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (progress.seatMapPack) {
-                    // Read and compared with the user's first, then saved one by one.
+                    // Each map read, compared with the user's and saved in turn, counted from the first.
                     Step(if (progress.seatMaps == 0) "Reading the package" else "Seat maps: ${progress.seatMapsDone} of ${progress.seatMaps}", done = false, active = true)
                 } else {
                     Step("${progress.flights} flight${if (progress.flights == 1) "" else "s"}", progress.flightsDone, current == 0)

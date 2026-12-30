@@ -174,11 +174,14 @@ object Backup {
          * larger than a seat map file can be, or not a seat map).
          */
         fun packMaps(): PackMaps {
-            val maps = mapFiles.mapNotNull { entry ->
-                val text = runCatching { read(zip, entry, SeatMaps.MAX_FILE_BYTES) }.getOrNull()
-                (text?.let(SeatMaps::readFile) as? SeatMaps.Read.Ok)?.map
-            }
+            val maps = mapFiles.indices.mapNotNull(::packMap)
             return PackMaps(maps, mapFiles.size - maps.size)
+        }
+
+        /** A seat map package's map file [i] (of [seatMapFiles], in their order) as a map, or null when it can't be used. */
+        fun packMap(i: Int): SeatMap? {
+            val text = runCatching { read(zip, mapFiles[i], SeatMaps.MAX_FILE_BYTES) }.getOrNull()
+            return (text?.let(SeatMaps::readFile) as? SeatMaps.Read.Ok)?.map
         }
 
         /** How many airlines the icons are for: one file each. */

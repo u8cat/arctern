@@ -408,23 +408,29 @@ data class SeatMap(
             val sized = d.copy(width = width, length = length)
             val seats = mutableListOf<Seat>()
             val solids = mutableListOf<List<Pair<Float, Float>>>() // the seats' solid parts, worked out once
+            val bounds = mutableListOf<FloatArray>() // and their bounding boxes, so only those that meet are compared
+            // Whether [p] (bounding box [pb]) overlaps a seat's solid part kept so far: overlap() starts with the same box test.
+            fun hits(p: List<Pair<Float, Float>>, pb: FloatArray) =
+                solids.indices.any { i -> bounds[i].let { b -> b[1] > pb[0] && pb[1] > b[0] && b[3] > pb[2] && pb[3] > b[2] } && overlap(solids[i], p) }
             for (s in d.seats) {
                 val t = s.copy(letter = s.letter.uppercaseChar(), angle = s.angle.coerceIn(-60, 60), marks = s.marks)
                 if (t.row !in 1..MAX_ROW || t.letter !in 'A'..'Z' || t.cabin !in Aircraft.CABINS) continue
                 if (t.w !in 1..MAX_SEAT || t.h !in 1..MAX_SEAT || !sized.inside(t.cells)) continue
                 if (t.label in labels) continue
                 val solid = t.cushion
-                if (solids.any { overlap(it, solid) }) continue
+                val box = boundsOf(solid)
+                if (hits(solid, box)) continue
                 labels += t.label
                 seats += t
                 solids += solid
+                bounds += box
             }
             val placed = mutableListOf<Cells>()
             val things = d.facilities.flatMap { f ->
                 val boxes = f.boxes.filter { b ->
                     val shape = if (f.kind.thin) b.line && (b.w > 0 || b.h > 0) && b.w >= 0 && b.h >= 0 else b.w > 0 && b.h > 0
                     val within = b.x >= 0 && b.y >= 0 && b.right <= width && b.bottom <= length
-                    (shape && within && (b.line || b.corners.let { c -> solids.none { overlap(it, c) } }) && placed.none { it.overlaps(b) })
+                    (shape && within && (b.line || b.corners.let { c -> !hits(c, boundsOf(c)) }) && placed.none { it.overlaps(b) })
                         .also { if (it && !b.line) placed += b }
                 }.distinct()
                 parts(boxes).map { Facility(f.kind, it) }
@@ -475,6 +481,10 @@ data class SeatMap(
          */
         const val CUSHION_SIDE = 3.125f
         const val CUSHION_BACK = 15.625f
+
+        /** [p]'s bounding box: left, right, front, back. */
+        fun boundsOf(p: List<Pair<Float, Float>>): FloatArray =
+            floatArrayOf(p.minOf { it.first }, p.maxOf { it.first }, p.minOf { it.second }, p.maxOf { it.second })
 
         /** Whether convex polygons [p] and [q] overlap by more than a hundredth of a cell (separating axes). */
         fun overlap(p: List<Pair<Float, Float>>, q: List<Pair<Float, Float>>): Boolean {

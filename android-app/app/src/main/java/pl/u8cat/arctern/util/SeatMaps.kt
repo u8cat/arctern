@@ -136,24 +136,38 @@ object SeatMaps {
     fun planPack(maps: List<SeatMap>, mine: List<SeatMap>, replace: Boolean): PackPlan {
         val added = mutableListOf<SeatMap>()
         val replaced = mutableListOf<SeatMap>()
+        val planner = PackPlanner(mine, replace)
+        for (m in maps) planner.next(m)?.let { if (it.id == 0L) added += it else replaced += it }
+        return PackPlan(added, replaced, planner.same, planner.kept, planner.skipped)
+    }
+
+    /**
+     * [planPack] one map at a time, so each can be saved as soon as it is read: [next] gives what to save for the
+     * package's next map (a new one with id 0, or one replacing the user's with its id), or null when nothing is saved
+     * for it, counted in [same], [kept] or [skipped].
+     */
+    class PackPlanner(mine: List<SeatMap>, private val replace: Boolean) {
+        private val names = mine.toMutableList() // and the package's added so far, with id 0
+        private val taken = HashSet<Long>() // the user's maps the package has, so a second one of a name doesn't count again
         var same = 0
+            private set
         var kept = 0
+            private set
         var skipped = 0
-        val names = mine.toMutableList() // and the package's added so far, with id 0
-        val taken = HashSet<Long>() // the user's maps the package has, so a second one of a name doesn't count again
-        for (m in maps) {
-            if (m.problem() != null) { skipped++; continue }
+            private set
+
+        fun next(m: SeatMap): SeatMap? {
+            if (m.problem() != null) { skipped++; return null }
             val named = m.copy(id = 0, name = m.name.ifBlank { defaultName(m.typeCode, "", m.airline, names) })
             val have = withName(named.airline, named.name, names)
-            when {
-                have == null -> { added += named; names += named }
-                have.id == 0L || !taken.add(have.id) -> skipped++
-                sameMap(have, named) -> same++
-                replace -> replaced += named.copy(id = have.id, airline = have.airline, name = have.name, typeCode = named.typeCode.ifBlank { have.typeCode })
-                else -> kept++
+            return when {
+                have == null -> named.also { names += it }
+                have.id == 0L || !taken.add(have.id) -> { skipped++; null }
+                sameMap(have, named) -> { same++; null }
+                replace -> named.copy(id = have.id, airline = have.airline, name = have.name, typeCode = named.typeCode.ifBlank { have.typeCode })
+                else -> { kept++; null }
             }
         }
-        return PackPlan(added, replaced, same, kept, skipped)
     }
 
     /** Whether [a] and [b] are the same map in all but their ids and their airlines' and names' case. */

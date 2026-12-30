@@ -1,5 +1,5 @@
 - Seat maps to real size: every seat with its own size, place and angle; galleys, lavatories and more as boxes, walls and curtains as lines
-- Add seat maps of 654 airline cabins at once from a seat map package
+- Add seat maps of 655 airline cabins at once from a seat map package
 - Seat map editor: change many seats at once, exits beside seats, each deck's own nose and tail
 - Airline names as the airlines write them, renames by date, more airlines
 - Many fixes
