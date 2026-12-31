@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import pl.u8cat.arctern.data.DashboardNotes
 import pl.u8cat.arctern.data.EditHistory
 import pl.u8cat.arctern.data.FlightRepository
 import pl.u8cat.arctern.data.ImportQueue
@@ -15,6 +16,7 @@ import pl.u8cat.arctern.util.CardSettings
 import pl.u8cat.arctern.util.ExchangeRates
 import pl.u8cat.arctern.util.OldMapCache
 import pl.u8cat.arctern.util.Online
+import pl.u8cat.arctern.util.PassportSettings
 import pl.u8cat.arctern.util.Payments
 import pl.u8cat.arctern.util.Units
 
@@ -25,6 +27,8 @@ class ArcternApp : Application() {
         Appearance.load(this)
         Online.load(this)
         CardSettings.load(this)
+        DashboardNotes.load(this)
+        PassportSettings.load(this)
         EditHistory.start(java.io.File(cacheDir, "edit-history.json")) // edits of the last 30 minutes, back after a restart
         ImportQueue.start(java.io.File(filesDir, "import-conflicts.json")) // import conflicts still to settle
         // The payment methods and payees that prices name, wherever they are shown.

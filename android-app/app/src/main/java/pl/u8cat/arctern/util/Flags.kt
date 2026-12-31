@@ -45,6 +45,12 @@ object Flags {
                 .also { codes = it }
         }
 
+    /** The flag of an airport in [country] (with IATA code [iata]) when read already, else null (reads nothing). */
+    fun cached(country: String, iata: String = ""): SVG? {
+        val code = codes?.of(country, iata)?.lowercase(Locale.ROOT) ?: return null
+        return synchronized(drawings) { drawings[code] }
+    }
+
     /** The flag of an airport in [country] (with IATA code [iata]), or null without one (reads assets: call off the main thread). */
     fun flag(context: Context, country: String, iata: String = ""): SVG? {
         val code = codes(context).of(country, iata)?.lowercase(Locale.ROOT) ?: return null

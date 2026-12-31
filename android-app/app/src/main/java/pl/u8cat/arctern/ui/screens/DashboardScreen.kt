@@ -1,93 +1,886 @@
 package pl.u8cat.arctern.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Flight
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.launch
+import pl.u8cat.arctern.data.DashboardNotes
 import pl.u8cat.arctern.data.Flight
-import pl.u8cat.arctern.data.TaxiTimes
+import pl.u8cat.arctern.data.FlightNote
+import pl.u8cat.arctern.data.FlightTimes
+import pl.u8cat.arctern.data.TrackPreview
 import pl.u8cat.arctern.ui.ArcternViewModel
+import pl.u8cat.arctern.ui.PanelCard
 import pl.u8cat.arctern.ui.ScreenTopBar
-import pl.u8cat.arctern.util.Emissions
-import pl.u8cat.arctern.util.TimeStats
+import pl.u8cat.arctern.ui.SectionHeader
+import pl.u8cat.arctern.ui.isAppInDarkTheme
+import pl.u8cat.arctern.util.AirlineNames
+import pl.u8cat.arctern.util.Format
+import pl.u8cat.arctern.util.TimeMode
+import pl.u8cat.arctern.util.Units
 
-/** The overview: totals, how far that is, delays, emissions and milestones. Flights taken only. */
+/**
+ * The Dashboard: the flight on top (one on the way, else the next to leave) with quick ways to fill in what it lacks and to
+ * stamp its times as they happen; the flight just taken, to finish its record; the other flights leaving within a week.
+ * The times the user expects ([DashboardNotes]) are kept apart from the flights.
+ */
 @Composable
 fun DashboardScreen(vm: ArcternViewModel = viewModel()) {
-    val flights by vm.pastFlights.collectAsStateWithLifecycle() // flights that have left, not cancelled
+    val flights by vm.flights.collectAsStateWithLifecycle()
     val loaded by vm.flightsLoaded.collectAsStateWithLifecycle()
     val ref by vm.refData.collectAsStateWithLifecycle()
     val issues by vm.flightIssues.collectAsStateWithLifecycle()
     val milestones by vm.milestones.collectAsStateWithLifecycle()
-    var detail by remember { mutableStateOf<Flight?>(null) }
-    var list by remember { mutableStateOf<Pair<String, List<Flight>>?>(null) } // the flights behind a count
-    val listState = rememberLazyListState()
-    // Kept while a flight or a list shows instead: the scroll, and what its panels have open.
+    val now by vm.now.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val notes = DashboardNotes.notes
+    var detailId by rememberSaveable { mutableStateOf<String?>(null) }
+    var editing by remember { mutableStateOf<Edit?>(null) }
+    var estimating by remember { mutableStateOf<String?>(null) } // a flight's id
+    val taken by vm.pastFlights.collectAsStateWithLifecycle()
+    val years = remember(taken) { passportYears(taken) }
+    // The passport open: a year, or ALL_TIME; and whether the list of them is.
+    var passport by rememberSaveable { mutableStateOf<Int?>(null) }
+    var passports by rememberSaveable { mutableStateOf(false) }
     val scroll = rememberScrollState()
-    val states = rememberSaveableStateHolder()
 
-    BackHandler(enabled = detail != null || list != null) { if (detail != null) detail = null else list = null }
-    detail?.let { f ->
-        FlightDetailScreen(
-            flight = f,
-            taxi = ref?.taxiTimes,
-            ref = ref,
-            issues = issues[f.id].orEmpty(),
-            milestones = milestones.filter { it.flight.id == f.id }.map { it.text },
-            onBack = { detail = null },
-        )
+    // Notes of flights gone from the logbook, or that arrived more than two days ago, are let go.
+    LaunchedEffect(loaded, flights, now) {
+        if (loaded) DashboardNotes.replace(context, DashboardNotes.pruned(DashboardNotes.notes, flights.associateBy { it.id }, now))
+    }
+
+    passport?.let { p ->
+        PassportScreen(vm, p.takeIf { it != ALL_TIME }, onBack = { passport = null })
         return
     }
-    list?.let { (title, flights) ->
-        RankingDetailScreen(title, flights, listState, onBack = { list = null }, onFlightClick = { detail = it })
+    if (passports) {
+        PassportsScreen(years, taken.size, onOpen = { passport = it ?: ALL_TIME }, onBack = { passports = false })
         return
     }
 
-    val taxi = ref?.taxiTimes ?: TaxiTimes()
-    val delays = remember(flights, taxi) { TimeStats.delays(flights, taxi) }
-    val emissions = remember(flights) { Emissions.total(flights) }
+    val detail = detailId?.let { id -> flights.firstOrNull { it.id == id } }
+    BackHandler(enabled = detail != null) { detailId = null }
+    if (detail != null) {
+        // The track's preview, worked out when it was attached: opening the flight needn't read the track file.
+        var trackPreview by remember(detail.id) { mutableStateOf<TrackPreview?>(null) }
+        LaunchedEffect(detail.id, detail.trackDistance) { trackPreview = vm.trackPreview(detail.id) }
+        FlightActionsHost(detail, vm) { actions ->
+            FlightDetailScreen(
+                flight = detail,
+                onBack = { detailId = null },
+                now = now,
+                taxi = ref?.taxiTimes,
+                ref = ref,
+                issues = issues[detail.id].orEmpty(),
+                milestones = milestones.filter { it.flight.id == detail.id }.map { it.text },
+                trackPreview = trackPreview,
+                onAttachTrack = actions.attach,
+                onRemoveTrack = { vm.removeTrack(detail.id) },
+                onUpdateOnline = actions.updateOnline,
+                onOpenFlight = { detailId = it.id },
+            )
+        }
+        return
+    }
 
-    states.SaveableStateProvider("dashboard") {
+    val view = remember(flights, notes, now) { DashboardNotes.view(flights, notes, now) }
+    fun stamp(f: Flight, step: Step) = vm.updateFlight(step.into(f, Math.floorDiv(System.currentTimeMillis(), MINUTE) * MINUTE))
+    val body: @Composable (FlightActions?) -> Unit = { actions ->
         Scaffold(
             topBar = { ScreenTopBar(title = "Arctern") },
             contentWindowInsets = WindowInsets(0),
         ) { pad ->
             Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(pad)
-                    .verticalScroll(scroll)
-                    .padding(16.dp),
+                Modifier.fillMaxSize().padding(pad).verticalScroll(scroll).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                if (!loaded) return@Column // a moment, while the flights are read: no zeros meanwhile
-                TotalsTiles(flights, taxi)
-
-                if (flights.isEmpty()) {
-                    FinePrint("Flights you have taken show up here once they have left. Add one in My Flights, or import a file in Settings → Backup & Restore.")
-                } else {
-                    DelayPanel(delays, onFlightClick = { detail = it }, onFlightsClick = { title, flights -> list = title to flights })
-                    EmissionsPanel(emissions, flights.size)
+                if (!loaded) return@Column // a moment, while the flights are read
+                view.top?.let { f ->
+                    TopCard(
+                        f, notes[f.id], view.topOnTheWay, now,
+                        onOpen = { detailId = f.id },
+                        onEdit = { editing = it },
+                        onStamp = { stamp(f, it) },
+                        onEstimate = { estimating = f.id },
+                    )
                 }
-
-                MilestoneList(milestones, max = 6, onFlightClick = { detail = it })
+                val landed = view.landed
+                if (landed != null && actions != null) {
+                    LandedCard(
+                        landed,
+                        onOpen = { detailId = landed.id },
+                        onEdit = { editing = it },
+                        onAttach = actions.attach,
+                        onUpdate = actions.updateOnline,
+                        onDismiss = { DashboardNotes.set(context, landed.id, (notes[landed.id] ?: FlightNote()).copy(dismissed = true)) },
+                    )
+                }
+                if (view.coming.isNotEmpty()) {
+                    SectionHeader("Also this week")
+                    view.coming.forEach { f -> ComingRow(f, notes[f.id], now) { detailId = f.id } }
+                }
+                if (view.top == null && landed == null) {
+                    PanelCard {
+                        Text("No flights coming up", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "Upcoming flights added in My Flights show here.",
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                MyPassports(years, onOpen = { passport = it ?: ALL_TIME }, onMore = { passports = true })
             }
         }
+    }
+    val landed = view.landed
+    if (landed != null) FlightActionsHost(landed, vm) { body(it) } else body(null)
+
+    editing?.let { e ->
+        val f = flights.firstOrNull { it.id == e.flightId }
+        when {
+            f == null -> {}
+            e is FieldEdit -> FieldSheet(f, e.field, onSave = { vm.updateFlight(it) }, onDismiss = { editing = null })
+            e is TimeEdit -> StepTimeSheet(f, e.step, notes[f.id], onSave = { vm.updateFlight(it) }, onDismiss = { editing = null })
+        }
+    }
+    estimating?.let { id ->
+        val f = flights.firstOrNull { it.id == id }
+        if (f != null) EstimateSheet(f, notes[id], onSave = { DashboardNotes.set(context, id, it) }, onDismiss = { estimating = null })
+    }
+}
+
+private const val MINUTE = 60_000L
+private const val DAY = 24 * 60 * MINUTE
+
+/** A detail of a flight to fill in or change from the Dashboard: one of its fields, or one of its four times. */
+private sealed interface Edit { val flightId: String }
+private data class FieldEdit(override val flightId: String, val field: Field) : Edit
+private data class TimeEdit(override val flightId: String, val step: Step) : Edit
+
+/** The details the Dashboard offers to fill in, each with how its chip reads once filled. */
+private enum class Field(val label: String, val chip: (String) -> String) {
+    TERMINAL("Terminal", { "Terminal $it" }),
+    GATE("Gate", { "Gate $it" }),
+    SEAT("Seat", { "Seat $it" }),
+    AIRCRAFT("Registration", { it }),
+    BOOKING("Booking reference", { "Booking $it" }),
+    RUNWAY("Runway", { "Runway $it" }),
+    ARRIVAL_TERMINAL("Arrival terminal", { "Arrival terminal $it" }),
+    ARRIVAL_GATE("Arrival gate", { "Arrival gate $it" }),
+    BELT("Baggage belt", { "Belt $it" }),
+    LANDING_RUNWAY("Landing runway", { "Landed on $it" });
+
+    fun value(f: Flight): String = when (this) {
+        TERMINAL -> f.depTerminal
+        GATE -> f.depGate
+        SEAT -> f.seatNumber
+        AIRCRAFT -> f.registration
+        BOOKING -> f.bookingReference
+        RUNWAY -> f.depRunway
+        ARRIVAL_TERMINAL -> f.arrTerminal
+        ARRIVAL_GATE -> f.arrGate
+        BELT -> f.baggageBelt
+        LANDING_RUNWAY -> f.arrRunway
+    }
+
+    /** [f] with [text] as this detail: seats, registrations and booking references in capitals. */
+    fun into(f: Flight, text: String): Flight {
+        val v = text.trim()
+        return when (this) {
+            TERMINAL -> f.copy(depTerminal = v)
+            GATE -> f.copy(depGate = v)
+            SEAT -> f.copy(seatNumber = v.uppercase())
+            AIRCRAFT -> f.copy(registration = v.uppercase())
+            BOOKING -> f.copy(bookingReference = v.uppercase())
+            RUNWAY -> f.copy(depRunway = v)
+            ARRIVAL_TERMINAL -> f.copy(arrTerminal = v)
+            ARRIVAL_GATE -> f.copy(arrGate = v)
+            BELT -> f.copy(baggageBelt = v)
+            LANDING_RUNWAY -> f.copy(arrRunway = v)
+        }
+    }
+}
+
+/** A flight's four times, as they happen: stamped with Now, or typed. */
+private enum class Step(val label: String, val departing: Boolean) {
+    LEFT("Left the gate", true),
+    TOOK_OFF("Took off", true),
+    LANDED("Landed", false),
+    AT_GATE("At the gate", false);
+
+    fun time(f: Flight): Long? = when (this) {
+        LEFT -> f.actualDepUtc
+        TOOK_OFF -> f.takeoffUtc
+        LANDED -> f.landingUtc
+        AT_GATE -> f.actualArrUtc
+    }
+
+    /** [f] with [t] as this time (null: none), its local clock waiting for a zone cleared. */
+    fun into(f: Flight, t: Long?): Flight = when (this) {
+        LEFT -> f.copy(actualDepUtc = t, actualDepLocal = null)
+        TOOK_OFF -> f.copy(takeoffUtc = t, takeoffLocal = null)
+        LANDED -> f.copy(landingUtc = t, landingLocal = null)
+        AT_GATE -> f.copy(actualArrUtc = t, actualArrLocal = null)
+    }
+
+    /** The UTC offset of the airport where it happens. */
+    fun offset(f: Flight): Int? = if (departing) f.depUtcOffset else f.arrUtcOffset
+
+    /** When it was expected, to place a typed time on the right day. */
+    fun expected(f: Flight, n: FlightNote?): Long =
+        if (departing) DashboardNotes.departs(f, n) else DashboardNotes.arrives(f, n) ?: DashboardNotes.departs(f, n)
+}
+
+/** The step to stamp next: the one after the last stamped. */
+private fun nextStep(f: Flight): Step? = Step.entries.getOrNull((Step.entries.lastOrNull { it.time(f) != null }?.ordinal ?: -1) + 1)
+
+/**
+ * [instant] on the clock of the airport [offsetMinutes] from UTC, "+1" for each day after [f]'s flight date; on UTC's in
+ * UTC mode or when its offset is unknown (then "09:55 UTC" in local mode).
+ */
+private fun clockAt(instant: Long, offsetMinutes: Int?, f: Flight): String {
+    val utc = Units.time == TimeMode.UTC || offsetMinutes == null
+    val offset = if (utc) 0 else offsetMinutes
+    val days = (Math.floorDiv(instant + (offset ?: 0) * MINUTE, DAY) - Math.floorDiv(f.flightDate, DAY)).toInt()
+    val m = DashboardNotes.minutesOfDay(instant, offset)
+    val text = Format.clock(FlightTimes.Clock(m / 60, m % 60, days, utc, offsetMinutes))
+    return if (utc && Units.time != TimeMode.UTC) "$text UTC" else text
+}
+
+/** "EX101 · Example Air". */
+private fun flightLine(f: Flight): String =
+    listOf(f.flightNumber, AirlineNames.short(f.airlineName.ifEmpty { f.airlineIata })).filter { it.isNotBlank() }.joinToString(" · ")
+
+private fun code(f: Flight, departing: Boolean): String =
+    if (departing) Format.code(f.departureIata, f.departureIcao) else Format.code(f.arrivalIata, f.arrivalIcao)
+
+/** [passport]'s value for the all-time passport (a year's is the year). */
+private const val ALL_TIME = 0
+
+/** The card on top: the colors of the passport's look (navy, white type). */
+private class HeroColors(val background: Color, val muted: Color, val line: Color)
+
+@Composable
+private fun heroColors(): HeroColors =
+    if (isAppInDarkTheme()) HeroColors(Color(0xFF12305A), Color(0xFFBFD6E6), Color(0xFF5F86A6))
+    else HeroColors(Color(0xFF0B3A5B), Color(0xFFBFD6E6), Color(0xFF5F86A6))
+
+/**
+ * The flight on top: how long until it leaves (or, [onTheWay], lands), when it's expected to leave (changed with
+ * [onEstimate]), its route, its details as chips to fill in, and from an hour before it leaves its four times to stamp.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TopCard(
+    f: Flight,
+    note: FlightNote?,
+    onTheWay: Boolean,
+    now: Long,
+    onOpen: () -> Unit,
+    onEdit: (Edit) -> Unit,
+    onStamp: (Step) -> Unit,
+    onEstimate: () -> Unit,
+) {
+    val c = heroColors()
+    val departs = DashboardNotes.departs(f, note)
+    val arrives = DashboardNotes.arrives(f, note)
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.background).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = "Open the flight", onClick = onOpen),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            // On white, so a dark logo shows on the navy card.
+            Box(Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(Color.White), contentAlignment = Alignment.Center) { AirlineIcon(f, size = 30.dp) }
+            Column(Modifier.weight(1f)) {
+                Text(if (onTheWay) "ON THE WAY" else "NEXT FLIGHT", color = c.muted, fontSize = 12.sp, letterSpacing = 1.5.sp)
+                Text(
+                    listOf(flightLine(f), Format.dateWithWeekday(f.flightDate)).filter { it.isNotBlank() }.joinToString(" · "),
+                    color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Color.White)
+        }
+        if (onTheWay) {
+            Column {
+                // The time left is to the gate, so not "Lands in".
+                Text(if (f.landingUtc != null) "At the gate in" else "Arrives in", color = c.muted, fontSize = 13.sp)
+                Text(
+                    arrives?.let { Format.duration(((it - now) / MINUTE).toInt().coerceAtLeast(1)) } ?: "—",
+                    color = Color.White, fontSize = 40.sp, fontWeight = FontWeight.Bold,
+                )
+            }
+            Progress(f, departs, arrives, now, c)
+        } else {
+            Text(
+                Format.countdown((departs - now) / MINUTE).removePrefix("In "),
+                color = Color.White, fontSize = 40.sp, fontWeight = FontWeight.Bold,
+            )
+            Departs(f, note, departs, c, onEstimate)
+            Route(f, departs, arrives, c)
+        }
+        val fields = when {
+            // Once landed, the landing runway; the departure's gate and runway are past.
+            onTheWay && f.landingUtc != null -> listOf(Field.SEAT, Field.LANDING_RUNWAY)
+            onTheWay -> listOf(Field.GATE, Field.SEAT, Field.RUNWAY)
+            else -> listOf(Field.TERMINAL, Field.GATE, Field.SEAT, Field.AIRCRAFT, Field.BOOKING)
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            fields.forEach { field -> HeroChip(field, field.value(f)) { onEdit(FieldEdit(f.id, field)) } }
+        }
+        if (DashboardNotes.stepsShown(f, note, now)) Steps(f, c, onStamp = onStamp, onEdit = { onEdit(TimeEdit(f.id, it)) })
+    }
+}
+
+/** "Departs 15:20 · 1 h 30 m late", with Change for the estimated departure. */
+@Composable
+private fun Departs(f: Flight, note: FlightNote?, departs: Long, c: HeroColors, onEstimate: () -> Unit) {
+    val planned = f.depUtc
+    val shift = if (note?.departs != null && planned != null) ((note.departs - planned) / MINUTE).toInt() else 0
+    val late = shift != 0
+    val tint = if (late) Color(0xFFFDE68A) else c.muted
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Icon(Icons.Outlined.Schedule, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
+        Text(
+            "Departs ${clockAt(departs, f.depUtcOffset, f)} · " + if (late) Format.delay(shift) else "as planned",
+            Modifier.weight(1f), color = tint, fontSize = 14.sp,
+        )
+        OutlinedButton(onClick = onEstimate, modifier = Modifier.heightIn(min = 36.dp)) { Text("Change", color = Color.White) }
+    }
+}
+
+/** "JFK 15:20 ---✈--- LAX 18:45", the times as expected. */
+@Composable
+private fun Route(f: Flight, departs: Long, arrives: Long?, c: HeroColors) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("${code(f, true)} ${clockAt(departs, f.depUtcOffset, f)}", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            DashedLine(c.line, Modifier.weight(1f))
+            Icon(Icons.Filled.Flight, contentDescription = null, tint = c.muted, modifier = Modifier.size(18.dp).rotate(90f))
+            DashedLine(c.line, Modifier.weight(1f))
+        }
+        Text(
+            code(f, false) + (arrives?.let { " " + clockAt(it, f.arrUtcOffset, f) } ?: ""),
+            color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+        )
+    }
+}
+
+/** How far along a flight on the way is, by time, with when it left and when it's expected at the gate. */
+@Composable
+private fun Progress(f: Flight, departs: Long, arrives: Long?, now: Long, c: HeroColors) {
+    val share = if (arrives != null && arrives > departs) ((now - departs).toFloat() / (arrives - departs)).coerceIn(0f, 1f) else 0f
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(code(f, true), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Box(Modifier.weight(1f).height(22.dp), contentAlignment = Alignment.CenterStart) {
+                Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(Color.White.copy(alpha = 0.2f)))
+                Box(Modifier.fillMaxWidth(share).height(6.dp).clip(RoundedCornerShape(3.dp)).background(Color(0xFF99F6E4)))
+            }
+            Text(code(f, false), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        }
+        val left = f.landingUtc?.let { "Landed " + clockAt(it, f.arrUtcOffset, f) }
+            ?: f.takeoffUtc?.let { "Took off " + clockAt(it, f.depUtcOffset, f) } ?: "Left " + clockAt(departs, f.depUtcOffset, f)
+        Row(Modifier.fillMaxWidth()) {
+            Text(left, Modifier.weight(1f), color = c.muted, fontSize = 12.5.sp)
+            arrives?.let { Text("Expected at the gate " + clockAt(it, f.arrUtcOffset, f), color = c.muted, fontSize = 12.5.sp) }
+        }
+    }
+}
+
+/** A detail on the card on top: its value to change, or, dashed, to add. */
+@Composable
+private fun HeroChip(field: Field, value: String, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(16.dp)
+    val base = Modifier.heightIn(min = 36.dp).clip(shape)
+    Row(
+        (if (value.isEmpty()) base.border(1.5.dp, Color.White.copy(alpha = 0.55f), shape) else base.background(Color.White.copy(alpha = 0.14f)))
+            .clickable(onClickLabel = if (value.isEmpty()) "Add ${field.label.lowercase()}" else "Change ${field.label.lowercase()}", onClick = onClick)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (value.isEmpty()) Icon(Icons.Filled.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+        Text(if (value.isEmpty()) field.label else field.chip(value), color = Color.White, fontSize = 13.sp)
+    }
+}
+
+/** Left the gate · Took off · Landed · At the gate: the time when stamped (a tap changes it), Now on the next one. */
+@Composable
+private fun Steps(f: Flight, c: HeroColors, onStamp: (Step) -> Unit, onEdit: (Step) -> Unit) {
+    val next = nextStep(f)
+    Column {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.18f)))
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Step.entries.forEach { step ->
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(step.label, color = c.muted, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val t = step.time(f)
+                    when {
+                        t != null -> Row(
+                            Modifier.heightIn(min = 36.dp).clickable(onClickLabel = "Change the time") { onEdit(step) },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                            Text(clockAt(t, step.offset(f), f), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        step == next -> Text(
+                            "Now",
+                            Modifier.clip(RoundedCornerShape(18.dp)).background(Color.White).clickable(onClickLabel = "${step.label} now") { onStamp(step) }
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            color = c.background, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                        )
+                        else -> Text(
+                            "—", Modifier.heightIn(min = 36.dp).clickable(onClickLabel = "Add the time") { onEdit(step) }.padding(top = 6.dp),
+                            color = c.muted, fontSize = 16.sp,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * The flight just taken, while its record can be finished: its four times, its gates, belt and runway as chips, a
+ * track to attach, Flightera's update ([onUpdate], when on), and ✕ to put the card away.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LandedCard(
+    f: Flight,
+    onOpen: () -> Unit,
+    onEdit: (Edit) -> Unit,
+    onAttach: () -> Unit,
+    onUpdate: (() -> Unit)?,
+    onDismiss: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    PanelCard {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = "Open the flight", onClick = onOpen),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    AirlineIcon(f, size = 32.dp)
+                    Column {
+                        Text("JUST LANDED", color = colors.onSurfaceVariant, fontSize = 12.sp, letterSpacing = 1.5.sp)
+                        Text(
+                            listOf(f.flightNumber, "${code(f, true)} → ${code(f, false)}").filter { it.isNotBlank() }.joinToString(" · "),
+                            fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, contentDescription = "Done with this flight") }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Step.entries.forEach { step ->
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(step.label, color = colors.onSurfaceVariant, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val t = step.time(f)
+                        if (t != null) {
+                            Row(
+                                Modifier.heightIn(min = 36.dp).clickable(onClickLabel = "Change the time") { onEdit(TimeEdit(f.id, step)) },
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Text(clockAt(t, step.offset(f), f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        } else {
+                            AddChip("Time", "Add the time: ${step.label.lowercase()}") { onEdit(TimeEdit(f.id, step)) }
+                        }
+                    }
+                }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(Field.ARRIVAL_TERMINAL, Field.ARRIVAL_GATE, Field.BELT, Field.LANDING_RUNWAY).forEach { field ->
+                    val v = field.value(f)
+                    if (v.isEmpty()) AddChip(field.label, "Add ${field.label.lowercase()}") { onEdit(FieldEdit(f.id, field)) }
+                    else Text(
+                        field.chip(v),
+                        Modifier.heightIn(min = 36.dp).clip(RoundedCornerShape(16.dp)).background(colors.surfaceVariant)
+                            .clickable(onClickLabel = "Change ${field.label.lowercase()}") { onEdit(FieldEdit(f.id, field)) }
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        fontSize = 13.sp,
+                    )
+                }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onAttach) { Text("Attach a track") }
+                onUpdate?.let { OutlinedButton(onClick = it) { Text("Update from Flightera") } }
+            }
+        }
+    }
+}
+
+/** A dashed "+ Gate" to add a detail. */
+@Composable
+private fun AddChip(text: String, description: String, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(16.dp)
+    Row(
+        Modifier.heightIn(min = 36.dp).clip(shape).border(1.5.dp, colors.outline, shape)
+            .clickable(onClickLabel = description, onClick = onClick).padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Icon(Icons.Filled.Add, contentDescription = null, tint = colors.primary, modifier = Modifier.size(16.dp))
+        Text(text, color = colors.primary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+/** Another flight leaving this week: its day, route, flight and times, and how long until it leaves. */
+@Composable
+private fun ComingRow(f: Flight, note: FlightNote?, now: Long, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val departs = DashboardNotes.departs(f, note)
+    val arrives = DashboardNotes.arrives(f, note)
+    PanelCard(onClick = onClick) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.width(48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(Format.weekdayShort(f.flightDate), color = colors.onSurfaceVariant, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp)
+                Text(Format.dayOfMonth(f.flightDate), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            }
+            Column(Modifier.weight(1f)) {
+                Text("${code(f, true)} → ${code(f, false)}", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    listOfNotNull(
+                        f.flightNumber.takeIf { it.isNotBlank() },
+                        clockAt(departs, f.depUtcOffset, f) + (arrives?.let { " – " + clockAt(it, f.arrUtcOffset, f) } ?: ""),
+                    ).joinToString(" · "),
+                    color = colors.onSurfaceVariant, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text(
+                Format.countdown((departs - now) / MINUTE),
+                Modifier.clip(RoundedCornerShape(50)).background(colors.secondaryContainer).padding(horizontal = 10.dp, vertical = 4.dp),
+                color = colors.onSecondaryContainer, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium, maxLines = 1,
+            )
+        }
+    }
+}
+
+/**
+ * A sheet for one quick change on the Dashboard: [title], [subtitle], then [content], whose buttons call `close`; the sheet
+ * slides away, then [onDismiss]. Open all the way: one Back closes it.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun QuickSheet(title: String, subtitle: String, onDismiss: () -> Unit, content: @Composable ColumnScope.(close: () -> Unit) -> Unit) {
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    val close: () -> Unit = { scope.launch { state.hide() }.invokeOnCompletion { onDismiss() } }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state) {
+        Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column {
+                Text(title, style = MaterialTheme.typography.titleLarge)
+                if (subtitle.isNotEmpty()) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            content(close)
+        }
+    }
+}
+
+/** A sheet's buttons: [extra] at the start (Clear, Back to planned), then Cancel and the main one. */
+@Composable
+private fun SheetButtons(confirm: String, onConfirm: () -> Unit, enabled: Boolean = true, onCancel: (() -> Unit)? = null, extra: (@Composable () -> Unit)? = null) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        extra?.invoke()
+        Spacer(Modifier.weight(1f))
+        onCancel?.let { TextButton(onClick = it) { Text("Cancel") } }
+        Button(onClick = onConfirm, enabled = enabled) { Text(confirm) }
+    }
+}
+
+/**
+ * A time typed on the Dashboard as minutes after midnight: "17:22", "1722", "17.22" ([parseClock]), or on a 12-hour clock
+ * "5:22 PM", "5:22pm", "5 p.m."; null when it isn't one.
+ */
+internal fun parseTypedClock(text: String): Int? {
+    val t = text.replace('\u00A0', ' ').trim()
+    val half = Regex("""^(.*?)\s*([AaPp])\.?\s*[Mm]\.?$""").find(t) ?: return parseClock(t)
+    val (clock, ap) = half.destructured
+    val hm = Regex("""^(\d{1,2})(?:\s*[:.h]?\s*(\d{2}))?$""").find(clock.trim()) ?: return null
+    val h = hm.groupValues[1].toInt()
+    val min = hm.groupValues[2].ifEmpty { "0" }.toInt()
+    if (h !in 1..12 || min !in 0..59) return null
+    return (h % 12 + if (ap.equals("p", ignoreCase = true)) 12 else 0) * 60 + min
+}
+
+/** A typed time's text to start from: [instant] on the clock [offsetMinutes] from UTC, as the user writes times. */
+private fun clockField(instant: Long, offsetMinutes: Int?): String =
+    DashboardNotes.minutesOfDay(instant, offsetMinutes).let { Format.time(it / 60, it % 60).replace('\u00A0', ' ') }
+
+/** The clock times are typed on: the airport's, UTC's in UTC mode or when its offset is unknown. */
+private fun typingOffset(offsetMinutes: Int?): Int? = if (Units.time == TimeMode.UTC) 0 else offsetMinutes
+
+/** "local time at LHR", or "UTC" (in UTC mode, or when the airport's time zone isn't known). */
+private fun clockNote(f: Flight, departing: Boolean): String {
+    val offset = if (departing) f.depUtcOffset else f.arrUtcOffset
+    return when {
+        Units.time == TimeMode.UTC -> "UTC"
+        offset == null -> "UTC: ${code(f, departing)}'s time zone isn't known"
+        else -> "local time at ${code(f, departing)}"
+    }
+}
+
+/** A field for a time typed as the user writes times ("17:22", "1722", "5:22 PM"), focused with its text selected. */
+@Composable
+private fun TimeField(label: String, value: TextFieldValue, onValue: (TextFieldValue) -> Unit, modifier: Modifier, onDone: () -> Unit, focus: FocusRequester? = null) {
+    OutlinedTextField(
+        value = value, onValueChange = onValue, singleLine = true, label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        isError = value.text.isNotBlank() && parseTypedClock(value.text) == null,
+        textStyle = MaterialTheme.typography.headlineSmall,
+        // Digits are enough on a 24-hour clock ("1722"); a 12-hour one needs AM or PM.
+        keyboardOptions = KeyboardOptions(keyboardType = if (Format.uses24Hour()) KeyboardType.Number else KeyboardType.Text, imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { onDone() }),
+        modifier = modifier.then(if (focus != null) Modifier.focusRequester(focus) else Modifier),
+    )
+}
+
+/** One detail of [f] to type in or change, saved with [onSave] (Save, or Done on the keyboard). */
+@Composable
+private fun FieldSheet(f: Flight, field: Field, onSave: (Flight) -> Unit, onDismiss: () -> Unit) {
+    // Its value selected, so typing replaces it.
+    var text by rememberSaveable(stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(field.value(f).let { TextFieldValue(it, TextRange(0, it.length)) })
+    }
+    val focus = remember { FocusRequester() }
+    val subtitle = listOf(flightLine(f), "${code(f, true)} → ${code(f, false)}").filter { it.isNotBlank() }.joinToString(" · ")
+    QuickSheet(field.label, subtitle, onDismiss) { close ->
+        val save = { onSave(field.into(f, text.text)); close() }
+        OutlinedTextField(
+            value = text, onValueChange = { text = it }, singleLine = true, label = { Text(field.label) },
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { save() }),
+            modifier = Modifier.fillMaxWidth().focusRequester(focus),
+        )
+        LaunchedEffect(Unit) { focus.requestFocus() }
+        SheetButtons("Save", save, onCancel = close)
+    }
+}
+
+/**
+ * One of [f]'s four times, typed on its airport's clock and taken on the day nearest when it was expected (the day before
+ * or after can be picked), with the time before it for a check; Clear removes it.
+ */
+@Composable
+private fun StepTimeSheet(f: Flight, step: Step, note: FlightNote?, onSave: (Flight) -> Unit, onDismiss: () -> Unit) {
+    val offset = typingOffset(step.offset(f))
+    val near = remember { step.time(f) ?: step.expected(f, note) }
+    var text by rememberSaveable(stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(clockField(near, offset).let { TextFieldValue(it, TextRange(0, it.length)) })
+    }
+    var shift by rememberSaveable { mutableIntStateOf(0) } // days from the nearest
+    val minutes = parseTypedClock(text.text)
+    val base = minutes?.let { DashboardNotes.nearest(it, offset, near) }
+    val at = base?.plus(shift * DAY)
+    val focus = remember { FocusRequester() }
+    val place = if (step.departing) f.departureCity.ifBlank { code(f, true) } else f.arrivalCity.ifBlank { code(f, false) }
+    val title = when (step) {
+        Step.LEFT -> "Left the gate in $place"
+        Step.TOOK_OFF -> "Took off from $place"
+        Step.LANDED -> "Landed in $place"
+        Step.AT_GATE -> "At the gate in $place"
+    }
+    QuickSheet(title, listOf(f.flightNumber, clockNote(f, step.departing)).filter { it.isNotBlank() }.joinToString(" · "), onDismiss) { close ->
+        val save = { if (at != null) { onSave(step.into(f, at)); close() } }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            TimeField("Time", text, { text = it }, Modifier.weight(1f), onDone = save, focus = focus)
+            DayField(base ?: near, offset, shift, { shift = it }, Modifier.weight(1.4f))
+        }
+        LaunchedEffect(Unit) { focus.requestFocus() }
+        // The last time before it and how long between, to see a typo at once: "Landed 17:09 · 13 m taxiing".
+        val before = Step.entries.take(step.ordinal).lastOrNull { it.time(f) != null }?.let { b -> b to b.time(f)!! }
+        val context = when {
+            before != null -> {
+                val (b, t) = before
+                val gap = at?.let { (it - t) / MINUTE }?.takeIf { it >= 0 }
+                val doing = when {
+                    b.ordinal != step.ordinal - 1 -> "later"
+                    step == Step.LANDED -> "in the air"
+                    else -> "taxiing"
+                }
+                "${b.label} ${clockAt(t, b.offset(f), f)}" + (gap?.let { " · ${Format.duration(it.toInt())} $doing" } ?: "")
+            }
+            step == Step.LEFT -> f.depUtc?.let { "Planned ${clockAt(it, f.depUtcOffset, f)}" }
+            else -> DashboardNotes.arrives(f, note)?.let { "Expected at the gate ${clockAt(it, f.arrUtcOffset, f)}" }
+        }
+        context?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        SheetButtons(
+            "Save", save, enabled = at != null, onCancel = close,
+            extra = if (step.time(f) == null) null else { { TextButton(onClick = { onSave(step.into(f, null)); close() }) { Text("Clear") } } },
+        )
+    }
+}
+
+/** The day of a typed time: the one nearest when it was expected ([base]), or the day before or after it. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DayField(base: Long, offsetMinutes: Int?, shift: Int, onShift: (Int) -> Unit, modifier: Modifier) {
+    var open by remember { mutableStateOf(false) }
+    fun day(s: Int) = Format.dateShort(Math.floorDiv(base + s * DAY + (offsetMinutes ?: 0) * MINUTE, DAY) * DAY)
+    ExposedDropdownMenuBox(open, { open = it }, modifier) {
+        OutlinedTextField(
+            value = day(shift), onValueChange = {}, readOnly = true, singleLine = true, label = { Text("Date") },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(open) },
+            modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth(),
+        )
+        ExposedDropdownMenu(open, { open = false }) {
+            (-1..1).forEach { s -> DropdownMenuItem(text = { Text(day(s)) }, onClick = { onShift(s); open = false }) }
+        }
+    }
+}
+
+/**
+ * The times the user expects for [f], kept on the Dashboard only ([DashboardNotes]): its departure (before it leaves),
+ * which moves the arrival by as much, and its arrival. Quick steps move the departure; Back to planned forgets both.
+ */
+@Composable
+private fun EstimateSheet(f: Flight, initial: FlightNote?, onSave: (FlightNote) -> Unit, onDismiss: () -> Unit) {
+    var note by remember { mutableStateOf(initial ?: FlightNote()) }
+    val left = f.actualDepUtc != null || f.takeoffUtc != null
+    val depOffset = typingOffset(f.depUtcOffset)
+    val arrOffset = typingOffset(f.arrUtcOffset)
+    fun depText() = clockField(DashboardNotes.departs(f, note), depOffset)
+    fun arrText() = DashboardNotes.arrives(f, note)?.let { clockField(it, arrOffset) }.orEmpty()
+    var dep by remember { mutableStateOf(depText().let { TextFieldValue(it, TextRange(0, it.length)) }) }
+    var arr by remember { mutableStateOf(TextFieldValue(arrText())) }
+    // A time typed is taken nearest the one before typing began: the digits typed on the way don't move it.
+    var depNear by remember { mutableLongStateOf(DashboardNotes.departs(f, note)) }
+    var arrNear by remember { mutableLongStateOf(DashboardNotes.arrives(f, note) ?: DashboardNotes.departs(f, note)) }
+    val focus = remember { FocusRequester() }
+    val planned = listOfNotNull(f.depUtc?.let { clockAt(it, f.depUtcOffset, f) }, f.arrUtc?.let { clockAt(it, f.arrUtcOffset, f) }).joinToString(" → ")
+    val times = if (Units.time == TimeMode.UTC) "UTC" else "local times"
+    QuickSheet(
+        "Estimated times",
+        listOf(f.flightNumber, if (planned.isEmpty()) "" else "planned $planned, $times").filter { it.isNotBlank() }.joinToString(" · "),
+        onDismiss,
+    ) { close ->
+        val done = { onSave(note); close() }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (!left) {
+                TimeField("Departs, ${code(f, true)}", dep, { v ->
+                    dep = v
+                    parseTypedClock(v.text)?.let { m ->
+                        note = DashboardNotes.withDeparture(f, note, DashboardNotes.nearest(m, depOffset, depNear))
+                        arr = TextFieldValue(arrText())
+                        arrNear = DashboardNotes.arrives(f, note) ?: DashboardNotes.departs(f, note)
+                    }
+                }, Modifier.weight(1f), onDone = done, focus = focus)
+            }
+            TimeField("Arrives, ${code(f, false)}", arr, { v ->
+                arr = v
+                parseTypedClock(v.text)?.let { m -> note = DashboardNotes.withArrival(note, DashboardNotes.nearest(m, arrOffset, arrNear)) }
+            }, Modifier.weight(1f), onDone = done, focus = if (left) focus else null)
+        }
+        LaunchedEffect(Unit) { focus.requestFocus() }
+        if (!left) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(15 to "+15 m", 30 to "+30 m", 60 to "+1 h", 120 to "+2 h").forEach { (m, label) ->
+                    OutlinedButton(
+                        onClick = {
+                            note = DashboardNotes.withDeparture(f, note, DashboardNotes.departs(f, note) + m * MINUTE)
+                            dep = TextFieldValue(depText())
+                            arr = TextFieldValue(arrText())
+                            depNear = DashboardNotes.departs(f, note)
+                            arrNear = DashboardNotes.arrives(f, note) ?: depNear
+                        },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 0.dp),
+                    ) { Text(label, maxLines = 1) }
+                }
+            }
+        }
+        Text(
+            (if (left) "" else "A later departure moves the arrival by as much; the arrival can be set too. ") +
+                "For the Dashboard only: the flight keeps its planned times.",
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        SheetButtons(
+            "Done", done,
+            extra = { TextButton(onClick = { onSave(note.copy(departs = null, arrives = null)); close() }) { Text("Back to planned") } },
+        )
     }
 }

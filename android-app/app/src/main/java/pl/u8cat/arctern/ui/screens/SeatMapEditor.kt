@@ -870,7 +870,7 @@ private fun PickedSeatsPanel(
         Column(Modifier.weight(1f)) {
             if (one != null) {
                 Text(map.describe(one.row, one.letter) ?: one.label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                own?.let { Text("Your seat on " + it.flight.flightNumber.ifBlank { Format.date(it.flight.flightDate) }, fontSize = 13.sp, color = colors.onSurfaceVariant) }
+                own?.let { Text("My seat on " + it.flight.flightNumber.ifBlank { Format.date(it.flight.flightDate) }, fontSize = 13.sp, color = colors.onSurfaceVariant) }
             } else {
                 val rows = seats.map { it.row }.distinct().sorted()
                 Text(count(seats.size, "seat"), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
@@ -1214,7 +1214,7 @@ private fun WingPanel(map: SeatMap, deck: Int, type: String, step: Int, onMap: (
     fun shape(s: SeatMap.WingShape) = onMap(map.copy(wingShape = s.normalized()))
     Text(
         when {
-            map.wingShape != null -> "Its edges as you set them."
+            map.wingShape != null -> "Its edges as set here."
             SeatMaps.shapeOf(type) != null -> "Its edges as ${withArticle(type.uppercase(Locale.ROOT))}'s."
             else -> "Its edges as most airliners': swept back, the trailing edge square to the fuselage."
         },

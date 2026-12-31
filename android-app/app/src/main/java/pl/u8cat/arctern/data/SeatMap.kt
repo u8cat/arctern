@@ -677,8 +677,8 @@ data class SeatMap(
         val CABIN_NAMES = mapOf('F' to "First", 'C' to "Business", 'W' to "Premium Economy", 'Y' to "Economy")
         val DECK_NAMES = mapOf(MAIN to "Main deck", UPPER to "Upper deck")
 
-        /** [deck]'s name, with how many of the user's seats it has when any: "Main deck · 1 of yours". */
-        fun deckLabel(deck: Int, yours: Int): String = DECK_NAMES.getValue(deck) + if (yours > 0) " · $yours of yours" else ""
+        /** [deck]'s name, with how many of the user's seats it has when any: "Main deck · 1 of mine". */
+        fun deckLabel(deck: Int, yours: Int): String = DECK_NAMES.getValue(deck) + if (yours > 0) " · $yours of mine" else ""
 
         fun seat(row: Int, letter: Char) = "$row$letter"
 
@@ -931,9 +931,9 @@ interface SeatMapDao {
     @Query("UPDATE aircraft SET seatMapId = :mapId WHERE id IN (:aircraft)")
     suspend fun link(aircraft: List<Long>, mapId: Long?)
 
-    /** Sets the seats of every aircraft using the map [mapId] ([Aircraft.seats]). */
-    @Query("UPDATE aircraft SET seats = :seats WHERE seatMapId = :mapId")
-    suspend fun setSeats(mapId: Long, seats: String)
+    /** Gives [aircraft] that have no seats ([Aircraft.seats] empty) the [seats]; those that have some keep them. */
+    @Query("UPDATE aircraft SET seats = :seats WHERE id IN (:aircraft) AND seats = ''")
+    suspend fun fillSeats(aircraft: List<Long>, seats: String)
 
     /** Deletes map [id] with its parts; the aircraft using it keep their seat counts. */
     @Query("DELETE FROM seat_maps WHERE id = :id")

@@ -10,6 +10,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import pl.u8cat.arctern.data.Aircraft
 import pl.u8cat.arctern.data.AppDatabase
+import pl.u8cat.arctern.data.DashboardNotes
 import pl.u8cat.arctern.data.EditHistory
 import pl.u8cat.arctern.data.Enricher
 import pl.u8cat.arctern.data.Flight
@@ -27,6 +28,7 @@ import pl.u8cat.arctern.ui.screens.MapPrefs
 import pl.u8cat.arctern.util.AircraftLookup
 import pl.u8cat.arctern.util.AirlineIcons
 import pl.u8cat.arctern.util.Backup
+import pl.u8cat.arctern.util.PassportSettings
 import pl.u8cat.arctern.util.CardSettings
 import pl.u8cat.arctern.util.Connections
 import pl.u8cat.arctern.util.Csv
@@ -731,8 +733,13 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         }
         val icons = AirlineIcons.files(app).map { (key, file) -> Backup.Icon(key, file.name) { file.readBytes() } }
         val seatMaps = repo.allSeatMaps()
+        val notes = DashboardNotes.notes // read here: Compose state
+        val photo = PassportSettings.photoFile(app).takeIf { it.exists() }
         withContext(Dispatchers.IO) {
-            Backup.write(out, flights, tracks, info.versionName.orEmpty(), icons = icons, settings = settings(), book = book, aircraft = aircraft, seatMaps = seatMaps)
+            Backup.write(
+                out, flights, tracks, info.versionName.orEmpty(), icons = icons, settings = settings(), book = book, aircraft = aircraft,
+                seatMaps = seatMaps, dashboard = notes, passportPhoto = photo?.let { f -> { f.readBytes() } },
+            )
         }
     }
 
@@ -743,6 +750,7 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         .put("card", CardSettings.toJson())
         .put("online", Online.toJson())
         .put("map", MapPrefs.toJson(getApplication()))
+        .put("passport", PassportSettings.toJson())
 
     /** Puts back the settings a backup holds (see [settings]); a group it lacks stays as it is. */
     private fun restoreSettings(o: JSONObject) {
@@ -752,6 +760,7 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         o.optJSONObject("card")?.let { CardSettings.fromJson(it); CardSettings.save(app) }
         o.optJSONObject("online")?.let { Online.restore(app, it) }
         o.optJSONObject("map")?.let { MapPrefs.restore(app, it) }
+        o.optJSONObject("passport")?.let { PassportSettings.fromJson(it); PassportSettings.save(app) }
     }
 
     /**
@@ -801,9 +810,15 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
                 stored
             }
             resolvePendingTimes(ref) // codes, names and times brought up to date now, not at the next start
+            DashboardNotes.replace(getApplication(), archive.dashboard) // the flights' ids are kept
             restoreStep { copy(flightsDone = true) }
             archive.settings?.let {
                 restoreSettings(it) // on the main thread: they are Compose state
+                // The passport's photo goes with its settings: the backup's, or none.
+                if (it.has("passport")) {
+                    val photo = withContext(Dispatchers.IO) { archive.passportPhoto() }
+                    PassportSettings.setPhoto(getApplication(), photo)
+                }
                 restoreStep { copy(settingsDone = true) }
             }
             var restored = 0
@@ -822,6 +837,18 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         val (report, plan) = importNow(adopted, replace = false, ref, archive.connectionsKnown)
         val (mapsAdded, mapsHad) = repo.addAircraft(archive.aircraft, archive.seatMaps) { a -> withContext(Dispatchers.IO) { archive.photo(a) } }
         val conflicted = plan.conflicts.map { it.imported.id }.toSet()
+        // The Dashboard's notes follow their flights, onto a matching one only when it has none; a flight in conflict's go.
+        val notes = DashboardNotes.notes.toMutableMap()
+        archive.dashboard.forEach { (old, n) ->
+            val id = newIds[old] ?: return@forEach
+            val to = when (id) {
+                in conflicted -> null
+                in plan.matched -> plan.matched.getValue(id)
+                else -> id
+            }
+            if (to != null && to !in notes) notes[to] = n
+        }
+        DashboardNotes.replace(getApplication(), notes)
         restoreStep { copy(flightsDone = true) }
         var restored = 0
         for (t in archive.tracks) {

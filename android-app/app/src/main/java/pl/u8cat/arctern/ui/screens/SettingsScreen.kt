@@ -14,6 +14,8 @@ import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Backup
+import androidx.compose.material.icons.outlined.Book
+import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Straighten
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -46,6 +48,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -76,6 +79,7 @@ import pl.u8cat.arctern.util.Codeshare
 import pl.u8cat.arctern.util.ExchangeRates
 import pl.u8cat.arctern.util.NumberStyle
 import pl.u8cat.arctern.util.Online
+import pl.u8cat.arctern.util.PassportSettings
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Switch
 import androidx.compose.ui.Modifier
@@ -83,7 +87,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -190,14 +193,66 @@ private enum class SettingsPage(val title: String, val icon: ImageVector) {
     CARD("Flight card", Icons.AutoMirrored.Outlined.AirplaneTicket),
     PAYMENTS("Payments", Icons.Outlined.Payments),
     SEAT_MAPS("Seat maps", Icons.Outlined.AirlineSeatReclineNormal),
+    PASSPORT("Flight passport", Icons.Outlined.Book),
     ONLINE("Online services", Icons.Outlined.Cloud),
     BACKUP("Backup & Restore", Icons.Outlined.Backup),
     ABOUT("About", Icons.Outlined.Info),
 }
 
+/** What has to be typed to delete all [n] flights: "Delete 1 flight!", "Delete 128 flights!". */
+internal fun deletePhrase(n: Int) = "Delete $n flight${if (n == 1) "" else "s"}!"
+
+/**
+ * Settings → Backup & Restore → Danger zone: deleting all [total] flights (past and upcoming) takes typing
+ * [deletePhrase] for them, so it can't happen by a slip. [onBackup] saves a full backup first.
+ */
+@Composable
+private fun DangerZoneScreen(total: Int, onBack: () -> Unit, onBackup: () -> Unit, onDelete: () -> Unit) {
+    BackHandler(onBack = onBack)
+    val colors = MaterialTheme.colorScheme
+    val phrase = deletePhrase(total)
+    var typed by rememberSaveable { mutableStateOf("") }
+    Scaffold(
+        topBar = {
+            ScreenTopBar(
+                title = "Danger zone",
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
+            )
+        },
+        contentWindowInsets = WindowInsets(0),
+    ) { pad ->
+        Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(16.dp)) {
+            PanelCard {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Delete all flights", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = colors.error)
+                    if (total == 0) {
+                        Text("There are no flights to delete.", style = MaterialTheme.typography.bodyMedium)
+                    } else {
+                        Text(
+                            "This deletes all ${count(total, "flight")}, past and upcoming, with their payments and attached tracks. " +
+                                "It can't be undone. Aircraft details, seat maps and settings stay.",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        OutlinedButton(onClick = onBackup, modifier = Modifier.fillMaxWidth()) { Text("Save a full backup first") }
+                        Text("To delete them, type “$phrase”", style = MaterialTheme.typography.bodyMedium)
+                        OutlinedTextField(
+                            value = typed, onValueChange = { typed = it }, singleLine = true, placeholder = { Text(phrase) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Button(
+                            onClick = onDelete, enabled = typed.trim() == phrase, modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(containerColor = colors.error, contentColor = colors.onError),
+                        ) { Text("Delete ${count(total, "flight")}") }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /** A group at Settings' top level: its icon and name, and on the right what it is set to now. */
 @Composable
-private fun GroupLine(icon: ImageVector, title: String, summary: String, onClick: () -> Unit) {
+private fun GroupLine(icon: ImageVector, title: String, summary: String, danger: Boolean = false, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Row(
         Modifier
@@ -208,8 +263,8 @@ private fun GroupLine(icon: ImageVector, title: String, summary: String, onClick
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Icon(icon, contentDescription = null, tint = colors.primary, modifier = Modifier.size(22.dp))
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+        Icon(icon, contentDescription = null, tint = if (danger) colors.error else colors.primary, modifier = Modifier.size(22.dp))
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = if (danger) colors.error else colors.onSurface, maxLines = 1)
         if (summary.isNotEmpty()) {
             Text(
                 summary, Modifier.widthIn(max = 180.dp), style = MaterialTheme.typography.bodyMedium,
@@ -234,7 +289,8 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
     val conflicts by vm.importConflicts.collectAsStateWithLifecycle()
     val restoreProgress by vm.restoreProgress.collectAsStateWithLifecycle()
     var resolvingConflict by rememberSaveable { mutableStateOf(false) }
-    var confirmClear by remember { mutableStateOf(false) }
+    // Settings → Backup & Restore → Danger zone, a page of its own.
+    var dangerZone by rememberSaveable { mutableStateOf(false) }
     var pendingImport by remember { mutableStateOf<PendingImport?>(null) }
     var pendingBackup by remember { mutableStateOf<PendingBackup?>(null) }
     var importReport by remember { mutableStateOf<ImportCheck.Report?>(null) }
@@ -286,15 +342,7 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
         }
     }
 
-    fun share(file: File, mime: String) {
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-        val send = Intent(Intent.ACTION_SEND).apply {
-            type = mime
-            putExtra(Intent.EXTRA_STREAM, uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        context.startActivity(Intent.createChooser(send, "Export Arctern data"))
-    }
+    fun share(file: File, mime: String) = shareFile(context, file, mime, "Export Arctern data")
 
     fun exportsDir() = File(context.getExternalFilesDir(null), "exports").apply { mkdirs() }
 
@@ -390,6 +438,20 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
     }
 
     // Legal information: a screen of its own, with a page for each licence.
+    if (dangerZone) {
+        DangerZoneScreen(
+            total = flights.size,
+            onBack = { dangerZone = false },
+            onBackup = { saveBackup.launch("arctern-backup-${LocalDate.now()}.zip") },
+            onDelete = {
+                val n = flights.size
+                vm.clearAll()
+                dangerZone = false
+                message = "Deleted ${count(n, "flight")}"
+            },
+        )
+        return
+    }
     var legal by rememberSaveable { mutableStateOf(false) }
     if (legal) {
         LegalScreen(onBack = { legal = false })
@@ -465,6 +527,7 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                                         0 -> "None"
                                         else -> "$n map${if (n == 1) "" else "s"}"
                                     }
+                                    SettingsPage.PASSPORT -> if (PassportSettings.personal) "Name shown" else ""
                                     SettingsPage.ONLINE -> if (Online.allOff) "Off" else "${Online.Service.entries.count(Online::isOn)} on"
                                     SettingsPage.BACKUP -> if (flightsLoaded) "${flights.size} flight${if (flights.size == 1) "" else "s"}" else "" // not read yet
                                     SettingsPage.ABOUT -> "v$versionName"
@@ -589,6 +652,8 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                     PaymentSettings(vm, paymentBook, remember(used) { currencySuggestions(used) })
                 }
 
+                SettingsPage.PASSPORT -> PassportSettingsPage()
+
                 SettingsPage.SEAT_MAPS -> SeatMapList(
                     seatMaps, aircraft, flights, ref,
                     query = seatMapQuery, onQuery = { seatMapQuery = it },
@@ -647,8 +712,8 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Export", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                             Text(
-                                "Back up or move your logbook: save a file on this phone, or send it with the share button beside. " +
-                                    "CSV and JSON hold your flights; the ZIP backup holds everything, attached tracks and settings included, and restores it exactly.",
+                                "Back up or move the logbook: save a file on this phone, or send it with the share button beside. " +
+                                    "CSV and JSON hold the flights; the ZIP backup holds everything, attached tracks and settings included, and restores it exactly.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -679,33 +744,28 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                         }
                     }
 
-                    PanelCard {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Sample data", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                            Text(
-                                "Don't have any flights yet? Load a bundled set of sample flights to explore Arctern, then delete them whenever you like.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Button(
-                                onClick = { confirmSample = true },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text("Load sample flights")
+                    // Only while there are no flights: loading them replaces the logbook.
+                    if (flightsLoaded && flights.isEmpty()) {
+                        PanelCard {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Sample data", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    "Don't have any flights yet? Load a bundled set of sample flights to explore Arctern, then delete them any time.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Button(
+                                    onClick = { confirmSample = true },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text("Load sample flights")
+                                }
                             }
                         }
                     }
 
-                    PanelCard {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Danger zone", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error)
-                            OutlinedButton(
-                                onClick = { confirmClear = true },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text("Delete all flights", color = MaterialTheme.colorScheme.error)
-                            }
-                        }
+                    PanelCard(contentPadding = PaddingValues(0.dp)) {
+                        GroupLine(Icons.Outlined.DeleteForever, "Danger zone", "Delete all flights", danger = true) { dangerZone = true }
                     }
 
                 }
@@ -762,7 +822,7 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                 Text(
                     "This resets format and unit settings to the default values " +
                         "based on the device's language and region. " +
-                        "Your flights won't change.",
+                        "Flights won't change.",
                 )
             },
             confirmButton = {
@@ -772,23 +832,6 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                 }) { Text("Reset") }
             },
             dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Cancel") } },
-        )
-    }
-
-    if (confirmClear) {
-        AlertDialog(
-            onDismissRequest = { confirmClear = false },
-            title = { Text("Delete all flights?") },
-            text = { Text("This cannot be undone. Consider exporting your data first.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    vm.clearAll()
-                    confirmClear = false
-                }) { Text("Delete") }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmClear = false }) { Text("Cancel") }
-            },
         )
     }
 
@@ -807,7 +850,7 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
             title = { Text("Import ${pending.count} flight${if (pending.count == 1) "" else "s"}?") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Add them to your current logbook, or replace everything with the contents of this file?")
+                    Text("Add them to the current logbook, or replace everything with the contents of this file?")
                     Text("Times in this file are", style = MaterialTheme.typography.labelLarge)
                     Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         for (mode in TimeMode.entries) {
@@ -826,7 +869,7 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                         }
                     }
                     Text(
-                        "Arctern's own exports are in UTC. For other files, check one flight you know.",
+                        "Arctern's own exports are in UTC. For other files, check a flight with known times.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -877,15 +920,15 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                     buildString {
                         append(
                             when {
-                                pack.added > 0 && pack.replaced > 0 -> "Added ${count(pack.added, "seat map")} and replaced ${pack.replaced} of yours with the package's."
+                                pack.added > 0 && pack.replaced > 0 -> "Added ${count(pack.added, "seat map")} and replaced ${pack.replaced} with the package's."
                                 pack.added > 0 -> "Added ${count(pack.added, "seat map")}."
-                                pack.replaced > 0 -> "Replaced ${pack.replaced} of your seat maps with the package's."
+                                pack.replaced > 0 -> "Replaced ${count(pack.replaced, "seat map")} with the package's."
                                 else -> "No seat maps were added."
                             },
                         )
                         fun were(n: Int) = if (n == 1) "was" else "were"
-                        val same = "${pack.same} of yours ${were(pack.same)} the same already"
-                        val kept = "${pack.kept} of yours with the same name${if (pack.kept == 1) "" else "s"} stayed as ${if (pack.kept == 1) "it is" else "they are"}"
+                        val same = "${pack.same} ${were(pack.same)} already here"
+                        val kept = "${pack.kept} existing ${if (pack.kept == 1) "one" else "ones"} with the same name${if (pack.kept == 1) "" else "s"} stayed as ${if (pack.kept == 1) "it is" else "they are"}"
                         when {
                             pack.same > 0 && pack.kept > 0 -> append(" $same, and $kept.")
                             pack.same > 0 -> append(" $same.")
@@ -894,8 +937,8 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                         if (pack.skipped > 0) append(" ${count(pack.skipped, "seat map")} in the package couldn't be used.")
                     }
                 } else if (backup.iconsOnly) {
-                    if (replace) "Your airline icons are now the pack's: ${airlines(report.icons)}."
-                    else "Added icons for ${airlines(report.icons)}. Airlines that had an icon of yours kept it."
+                    if (replace) "The airline icons are now the pack's: ${airlines(report.icons)}."
+                    else "Added icons for ${airlines(report.icons)}. Airlines with an icon added earlier kept it."
                 } else {
                     ImportCheck.summary(report, replace, backup = true, settings = replace && backup.settings)
                 }
@@ -907,13 +950,13 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
             text = {
                 Text(
                     if (backup.seatMapsOnly) {
-                        "It holds ${count(backup.seatMaps, "seat map")}. Add those whose airline and name none of yours has, " +
-                            "or also replace yours that have the same airline and name with the package's? Aircraft using " +
-                            "a replaced map use the package's. Your flights stay as they are."
+                        "It holds ${count(backup.seatMaps, "seat map")}. Add those whose airline and name no saved map has, " +
+                            "or also replace saved ones that have the same airline and name with the package's? Aircraft using " +
+                            "a replaced map use the package's. Flights stay as they are."
                     } else if (backup.iconsOnly) {
                         "It holds icons for ${backup.icons} airline${if (backup.icons == 1) "" else "s"}. Add them for " +
-                            "airlines that have no icon of yours yet, or replace all your airline icons with them? " +
-                            "Your flights stay as they are."
+                            "airlines that have no icon added yet, or replace all added airline icons with them? " +
+                            "Flights stay as they are."
                     } else {
                         // "Replace all" replaces what the backup holds: flights, seat maps from backups that have them (from
                         // 0.1.4 on, even none), and settings and airline icons only if it has them.
@@ -924,15 +967,15 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                         val replaced = listOfNotNull("flights", "seat maps".takeIf { backup.book }, "settings".takeIf { backup.settings }, "airline icons".takeIf { icons })
                         val adding = listOfNotNull(
                             "matching flights are merged",
-                            "a track goes onto your flight only if it has none".takeIf { backup.tracks > 0 },
-                            "a seat map you have already isn't added again".takeIf { backup.seatMaps > 0 },
-                            "an icon goes only to an airline without one of yours".takeIf { icons },
+                            "a track goes onto a flight only if it has none".takeIf { backup.tracks > 0 },
+                            "a seat map already here isn't added again".takeIf { backup.seatMaps > 0 },
+                            "an icon goes only to an airline without an added one".takeIf { icons },
                         )
-                        "It holds $holds. Replace your ${list(replaced)} with it, or add them to yours? " +
-                            (if (icons) "" else "Your airline icons stay as they are. ") +
+                        "It holds $holds. Replace the current ${list(replaced)} with it, or add to them? " +
+                            (if (icons) "" else "Airline icons stay as they are. ") +
                             // Clauses, so a comma before the last of three or more keeps it apart from the one before.
                             "When adding, ${if (adding.size > 2) adding.dropLast(1).joinToString(", ") + ", and " + adding.last() else list(adding)}" +
-                            (if (backup.settings) "; your settings stay as they are." else ".")
+                            (if (backup.settings) "; settings stay as they are." else ".")
                     },
                 )
             },

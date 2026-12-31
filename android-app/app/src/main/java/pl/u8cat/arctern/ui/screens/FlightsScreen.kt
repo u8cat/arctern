@@ -57,27 +57,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import pl.u8cat.arctern.util.FlightMerge
-import pl.u8cat.arctern.util.OpenStreetMap
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.AlertDialog
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import pl.u8cat.arctern.util.Tracks
 import pl.u8cat.arctern.data.FlightTimes
 import pl.u8cat.arctern.data.TrackPreview
-import android.provider.OpenableColumns
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.platform.LocalContext
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.activity.compose.rememberLauncherForActivityResult
 import pl.u8cat.arctern.R
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.Dp
@@ -113,8 +104,6 @@ import pl.u8cat.arctern.util.CardSettings
 import pl.u8cat.arctern.util.Connections
 import pl.u8cat.arctern.util.Groups
 import pl.u8cat.arctern.util.Format
-import androidx.compose.material3.CircularProgressIndicator
-import pl.u8cat.arctern.util.Online
 
 private val sortOptions = listOf(
     "date" to "Date",
@@ -170,7 +159,6 @@ fun FlightsScreen(
     val loaded by vm.flightsLoaded.collectAsStateWithLifecycle()
     val ref by vm.refData.collectAsStateWithLifecycle()
     val issues by vm.flightIssues.collectAsStateWithLifecycle()
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var showForm by remember { mutableStateOf(openForm) } // opened at once when the welcome screen asks for it
     LaunchedEffect(Unit) { if (openForm) onFormOpened() }
@@ -340,161 +328,38 @@ fun FlightsScreen(
         // The track's preview, worked out when it was attached: opening the flight needn't read the track file.
         var trackPreview by remember(flight.id) { mutableStateOf<TrackPreview?>(null) }
         LaunchedEffect(flight.id, flight.trackDistance) { trackPreview = vm.trackPreview(flight.id) }
-        var trackResult by remember(flight.id) { mutableStateOf<ArcternViewModel.TrackResult?>(null) }
-        var trackReview by remember(flight.id) { mutableStateOf<FlightMerge.Conflict?>(null) }
-        var trackTooLarge by remember(flight.id) { mutableStateOf(false) }
-        fun attach(name: String, text: String) {
-            scope.launch {
-                val result = vm.attachTrack(flight.id, name, text, online = OpenStreetMap.allowed)
-                trackReview = result.review // values that differ from the user's: decide them first
-                trackResult = result
+        // Attaching a track and Flightera's update, with what they report ([FlightActionsHost]).
+        FlightActionsHost(flight, vm) { actions ->
+            // Its own state for each flight in the pile: one opened from the aircraft page goes over it.
+            detailStates.SaveableStateProvider(below.size) {
+                FlightDetailScreen(
+                    flight = flight,
+                    trip = trips.firstOrNull { trip -> trip.any { it.id == flight.id } } ?: listOf(flight),
+                    now = now,
+                    taxi = ref?.taxiTimes,
+                    ref = ref,
+                    issues = issues[flight.id].orEmpty(),
+                    milestones = milestones.filter { it.flight.id == flight.id }.map { it.text },
+                    trackPreview = trackPreview,
+                    onAttachTrack = actions.attach,
+                    onRemoveTrack = { vm.removeTrack(flight.id) },
+                    onUpdateOnline = actions.updateOnline,
+                    onOpenFlight = { detail = it },
+                    onAircraftFlight = ::openDetail,
+                    onBack = ::closeDetail,
+                    onEdit = {
+                        editing = flight
+                        showForm = true
+                    },
+                    onDelete = {
+                        vm.deleteFlight(flight.id)
+                        // Back past it, wherever it was opened.
+                        do {
+                            closeDetail()
+                        } while (detail?.id == flight.id)
+                    },
+                )
             }
-        }
-        // Flightera's update: asking, then what it filled in, and its values that differ, to choose field by field.
-        var updating by remember(flight.id) { mutableStateOf(false) }
-        var onlineResult by remember(flight.id) { mutableStateOf<ArcternViewModel.OnlineUpdate?>(null) }
-        fun updateOnline() {
-            updating = true
-            scope.launch {
-                val result = vm.updateFromFlightera(flight.id)
-                updating = false
-                trackReview = result.review // values that differ from the user's: decide them first
-                onlineResult = result
-            }
-        }
-        // The track or Flightera disagrees with values already in the flight: compare and choose, field by field.
-        BackHandler(enabled = trackReview != null) { trackReview = null }
-        trackReview?.let { review ->
-            ConflictScreen(
-                conflict = review,
-                otherLabel = if (onlineResult != null) "From Flightera" else "From track",
-                onSave = { keys ->
-                    vm.resolveConflict(review, keys)
-                    trackReview = null
-                },
-                onCancel = { trackReview = null },
-            )
-            return
-        }
-        val trackPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-            if (uri == null) return@rememberLauncherForActivityResult
-            scope.launch {
-                val (name, text) = withContext(Dispatchers.IO) {
-                    val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-                        ?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: uri.lastPathSegment ?: "track"
-                    val stream = context.contentResolver.openInputStream(uri)
-                    // null: over Tracks.MAX_FILE_BYTES; "" when the file can't be opened (then no track is found in it)
-                    name to (stream?.use { Tracks.readFile(it) } ?: if (stream == null) "" else null)
-                }
-                if (text == null) trackTooLarge = true else attach(name, text)
-            }
-        }
-        if (trackTooLarge) {
-            AlertDialog(
-                onDismissRequest = { trackTooLarge = false },
-                title = { Text("File too large") },
-                text = { Text("Track files of up to ${Tracks.MAX_FILE_BYTES shr 20} MB can be attached. A flight's GPX or KML track is much smaller.") },
-                confirmButton = { TextButton(onClick = { trackTooLarge = false }) { Text("OK") } },
-            )
-        }
-        trackResult?.let { r ->
-            AlertDialog(
-                onDismissRequest = { trackResult = null },
-                title = { Text(if (r.points == 0) "No track found" else "Track attached") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (r.points == 0) {
-                            Text("The file has no GPX or KML track points.")
-                        } else {
-                            Text("${r.points} points. Its length in the air is now the flight's distance.")
-                            if (r.filled.isNotEmpty()) {
-                                Text("Filled in from the track", style = MaterialTheme.typography.labelLarge)
-                                r.filled.forEach { (label, value) -> Text("$label: $value", style = MaterialTheme.typography.bodySmall) }
-                            }
-                            if (r.review != null) {
-                                Text(
-                                    "Values that differed from yours: " + r.review.fields.joinToString { it.label.lowercase() } + ".",
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
-                            }
-                            r.notes.forEach {
-                                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    }
-                },
-                confirmButton = { TextButton(onClick = { trackResult = null }) { Text("OK") } },
-            )
-        }
-        if (updating) {
-            AlertDialog(
-                onDismissRequest = {},
-                text = {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp)
-                        Text("Asking Flightera…")
-                    }
-                },
-                confirmButton = {},
-            )
-        }
-        onlineResult?.let { r ->
-            AlertDialog(
-                onDismissRequest = { onlineResult = null },
-                title = {
-                    Text(when {
-                        r.failed != null -> "Couldn't update"
-                        r.filled.isEmpty() && r.review == null -> "Nothing new from Flightera"
-                        else -> "Updated from Flightera"
-                    })
-                },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        r.failed?.let { Text(it) }
-                        if (r.filled.isNotEmpty()) Text("Filled in: " + r.filled.joinToString { it.lowercase() } + ".")
-                        if (r.review != null) {
-                            Text(
-                                "Values that differed from yours: " + r.review.fields.joinToString { it.label.lowercase() } + ".",
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                        r.notes.forEach {
-                            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                },
-                confirmButton = { TextButton(onClick = { onlineResult = null }) { Text("OK") } },
-            )
-        }
-        // Its own state for each flight in the pile: one opened from the aircraft page goes over it.
-        detailStates.SaveableStateProvider(below.size) {
-            FlightDetailScreen(
-                flight = flight,
-                trip = trips.firstOrNull { trip -> trip.any { it.id == flight.id } } ?: listOf(flight),
-                now = now,
-                taxi = ref?.taxiTimes,
-                ref = ref,
-                issues = issues[flight.id].orEmpty(),
-                milestones = milestones.filter { it.flight.id == flight.id }.map { it.text },
-                trackPreview = trackPreview,
-                onAttachTrack = { trackPicker.launch("*/*") },
-                onRemoveTrack = { vm.removeTrack(flight.id) },
-                onUpdateOnline = if (Online.isOn(Online.Service.FLIGHTERA)) ::updateOnline else null,
-                onOpenFlight = { detail = it },
-                onAircraftFlight = ::openDetail,
-                onBack = ::closeDetail,
-                onEdit = {
-                    editing = flight
-                    showForm = true
-                },
-                onDelete = {
-                    vm.deleteFlight(flight.id)
-                    // Back past it, wherever it was opened.
-                    do {
-                        closeDetail()
-                    } while (detail?.id == flight.id)
-                },
-            )
         }
         return
     }
@@ -577,7 +442,7 @@ fun FlightsScreen(
                     Icon(Icons.Default.FlightTakeoff, contentDescription = null, modifier = Modifier.height(40.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(8.dp))
                     Text("No flights yet", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text("Tap + to add your first flight", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Tap + to add the first flight", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         } else {
@@ -676,7 +541,7 @@ fun FlightsScreen(
                         Text(
                             when {
                                 query.isNotBlank() -> "No matches for \"${query.trim()}\""
-                                view == ATTENTION -> "Nothing needs your attention"
+                                view == ATTENTION -> "Nothing needs attention"
                                 else -> "No flights here"
                             },
                             style = MaterialTheme.typography.bodyMedium,

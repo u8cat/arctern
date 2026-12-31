@@ -1,0 +1,5 @@
+- Flight passports for all time and each year, each in its own design: your flights page by page, from countries to emissions; share any page as a picture, light or dark
+- New Dashboard: your next flight or the one you're on, quick entry of gates, seats and times as they happen, estimated times, and the flight you just took
+- See a seat map before you use it; your aircraft's seats stay as you set them
+- Countdowns in hours and minutes on the last day
+- Deleting all flights has its own page

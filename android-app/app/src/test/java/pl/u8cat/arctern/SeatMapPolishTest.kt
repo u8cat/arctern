@@ -87,8 +87,8 @@ class SeatMapPolishTest {
     @Test
     fun aDecksChip_countsTheUsersSeatsOnIt() {
         assertEquals("Main deck", SeatMap.deckLabel(MAIN, 0))
-        assertEquals("Main deck · 1 of yours", SeatMap.deckLabel(MAIN, 1))
-        assertEquals("Upper deck · 3 of yours", SeatMap.deckLabel(UPPER, 3))
+        assertEquals("Main deck · 1 of mine", SeatMap.deckLabel(MAIN, 1))
+        assertEquals("Upper deck · 3 of mine", SeatMap.deckLabel(UPPER, 3))
     }
 
     @Test

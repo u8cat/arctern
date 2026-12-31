@@ -179,7 +179,7 @@ fun WelcomeScreen(vm: ArcternViewModel = viewModel(), onDone: (StartWith, String
                     StartWith.DASHBOARD,
                     // What there is none of left out: "Restored 71 flights, 3 tracks and 47 seat maps."
                     "Restored ${ImportCheck.contents(report.imported, report.tracks, report.seatMaps, settings = false, iconAirlines = 0)}." +
-                        if (backup.settings) " Your settings are the backup's." else "",
+                        if (backup.settings) " The settings are the backup's." else "",
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -222,7 +222,7 @@ fun WelcomeScreen(vm: ArcternViewModel = viewModel(), onDone: (StartWith, String
                 picked is Picked.Archive -> {
                     withContext(Dispatchers.IO) { picked.pending.file.delete() }
                     val what = if (picked.pending.seatMapsOnly) "a seat map package" else "an airline icon pack"
-                    error = "This is $what, not a backup. You can add it later in Settings → Backup & Restore."
+                    error = "This is $what, not a backup. It can be added later in Settings → Backup & Restore."
                 }
                 picked is Picked.Failed -> error = "${picked.reason} Nothing was changed."
                 else -> error = "This file isn't an Arctern backup, so nothing was changed. " +
@@ -308,11 +308,11 @@ private fun Tour(
                         hero,
                         title = "Every detail of every flight",
                         text = "Times, gates, seats, aircraft and price. Airports, airlines and distances fill " +
-                            "themselves in. Attach a GPX or KML recording for the real times and the route you flew.",
+                            "themselves in. Attach a GPX or KML recording for the real times and the route flown.",
                     ) { FlightHero() }
                     STATS -> TourContent(
                         hero,
-                        title = "Watch your travels add up",
+                        title = "Watch the travels add up",
                         text = "Delays, time in the air, emissions, records and milestones. Every route on a 3D globe or a 2D map.",
                     ) { StatsHero() }
                     ONLINE -> OnlineContent(services, onToggle)
@@ -335,7 +335,7 @@ private fun ChoicePage(error: String?, onNew: () -> Unit, onBackup: () -> Unit) 
             Column(Modifier.padding(start = 24.dp, end = 24.dp, top = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Welcome to Arctern", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                 Text(
-                    "A private logbook of the flights you take.",
+                    "A private flight logbook.",
                     style = MaterialTheme.typography.bodyLarge,
                     color = colors.onSurfaceVariant,
                 )
@@ -367,7 +367,7 @@ private fun ChoicePage(error: String?, onNew: () -> Unit, onBackup: () -> Unit) 
                 )
             }
             Text(
-                "Coming from Flightradar24 or a spreadsheet? Choose “I'm new”: you can import your CSV export at the end of the tour.",
+                "Coming from Flightradar24 or a spreadsheet? Choose “I'm new”: a CSV export can be imported at the end of the tour.",
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,
                 modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 14.dp, bottom = 24.dp),
@@ -750,8 +750,8 @@ private fun OnlineContent(services: Set<Online.Service>, onToggle: (Online.Servi
             modifier = Modifier.size(16.dp),
         )
         Text(
-            if (services.isEmpty()) "All off: Arctern is fully offline. You can change this in Settings."
-            else "${count(services.size, "service")} on. You can change this in Settings.",
+            if (services.isEmpty()) "All off: Arctern is fully offline. Change this any time in Settings."
+            else "${count(services.size, "service")} on. Change this any time in Settings.",
             style = MaterialTheme.typography.bodySmall,
             color = colors.onSurfaceVariant,
         )
@@ -770,10 +770,10 @@ private fun ReadyContent(onStart: (StartWith) -> Unit, onSamples: () -> Unit) {
             ) {
                 Icon(Icons.Default.Check, contentDescription = null, tint = statusColors.onEarlyContainer, modifier = Modifier.size(20.dp))
             }
-            Text("You're all set", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text("All set", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         }
         Text(
-            "Formats and units come from your phone's language and region. Change them any time in Settings.",
+            "Formats and units come from the phone's language and region. Change them any time in Settings.",
             style = MaterialTheme.typography.bodyLarge,
             color = colors.onSurfaceVariant,
         )
@@ -792,15 +792,15 @@ private fun ReadyContent(onStart: (StartWith) -> Unit, onSamples: () -> Unit) {
         modifier = Modifier.padding(start = 24.dp, top = 18.dp, bottom = 8.dp),
     )
     PanelCard(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), contentPadding = PaddingValues(0.dp)) {
-        StartRow(Icons.Default.Add, colors.primary, "Add your first flight", "Its date, flight number and airports") {
+        StartRow(Icons.Default.Add, colors.primary, "Add the first flight", "Its date, flight number and airports") {
             onStart(StartWith.ADD_FLIGHT)
         }
         HorizontalDivider(Modifier.padding(start = 62.dp), color = colors.outlineVariant)
-        StartRow(Icons.Outlined.UploadFile, colors.tertiary, "Import from Flightradar24 or CSV", "All your past flights in one go") {
+        StartRow(Icons.Outlined.UploadFile, colors.tertiary, "Import from Flightradar24 or CSV", "All past flights in one go") {
             onStart(StartWith.IMPORT)
         }
         HorizontalDivider(Modifier.padding(start = 62.dp), color = colors.outlineVariant)
-        StartRow(Icons.Outlined.AutoAwesome, colors.secondary, "Explore with sample flights", "Delete them whenever you like", onSamples)
+        StartRow(Icons.Outlined.AutoAwesome, colors.secondary, "Explore with sample flights", "Delete them any time", onSamples)
     }
 }
 

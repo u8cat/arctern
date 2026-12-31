@@ -1,0 +1,16 @@
+{
+ "allTime": "pole-to-pole",
+ "years": {
+  "2024": "meridian",
+  "2025": "lagoon",
+  "2026": "dune",
+  "2027": "fjord"
+ },
+ "generic": {
+  "design": "contour",
+  "yearZero": 2024,
+  "hues": 8,
+  "hueEvery": 3,
+  "layoutEvery": 4
+ }
+}

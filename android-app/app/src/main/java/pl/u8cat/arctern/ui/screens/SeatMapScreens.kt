@@ -1,9 +1,12 @@
 package pl.u8cat.arctern.ui.screens
 
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.LabeledIntent
 import android.graphics.Bitmap
-import android.net.Uri
+import android.os.Build
+import android.service.chooser.ChooserAction
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -30,6 +33,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -51,9 +55,8 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FileOpen
 import androidx.compose.material.icons.outlined.FlightTakeoff
 import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material.icons.outlined.SaveAs
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -69,8 +72,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -108,10 +109,11 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import pl.u8cat.arctern.R
+import pl.u8cat.arctern.SaveCopyActivity
 import pl.u8cat.arctern.data.Aircraft
 import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.ReferenceData
@@ -123,7 +125,6 @@ import pl.u8cat.arctern.util.Format
 import pl.u8cat.arctern.util.SeatMaps
 import pl.u8cat.arctern.util.SeatPlan
 import java.io.File
-import java.io.OutputStream
 import java.util.Locale
 
 /** A seat the user sat in on an aircraft: on [flight], [row] and [letter]. */
@@ -205,6 +206,55 @@ internal fun FittedSeatPlan(
     }
 }
 
+/**
+ * [map] drawn whole from above, nose at the top (each deck, the main one first), to look at before it's chosen:
+ * [title] with its seats above, [note] (what choosing it does) below. [onConfirm] chooses it, under [confirm].
+ */
+@Composable
+internal fun SeatMapPreviewDialog(
+    map: SeatMap,
+    title: String,
+    typeCode: String,
+    note: String?,
+    confirm: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val text = rememberTextMeasurer()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    if (map.total > 0) "${count(map.total, "seat")} · ${map.seatsText}" else "No seats yet",
+                    style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
+                )
+                Column(
+                    Modifier.fillMaxWidth().heightIn(max = 380.dp).clip(RoundedCornerShape(16.dp)).background(seatPalette().background)
+                        .verticalScroll(rememberScrollState()).padding(vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    for (deck in map.decks) {
+                        val deckName = SeatMap.DECK_NAMES.getValue(deck)
+                        if (map.decks.size > 1) {
+                            Text(deckName, style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant, modifier = Modifier.padding(horizontal = 12.dp))
+                        }
+                        FittedSeatPlan(
+                            map to deck, { w -> SeatPlan(map, w, deck = deck, typeCode = typeCode) }, text,
+                            "Seat map $title" + (if (map.decks.size > 1) ", " + deckName.lowercase(Locale.ROOT) else "") + ", drawn from above, nose at the top",
+                        )
+                    }
+                }
+                note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant) }
+            }
+        },
+        confirmButton = { TextButton(onClick = onConfirm) { Text(confirm) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Back") } },
+    )
+}
+
 /** On the aircraft page: its seat map small, with what it holds, to open; or what a seat map is, to make one. */
 @Composable
 internal fun SeatMapCard(a: Aircraft, map: SeatMap?, mine: List<MySeat>, onOpen: () -> Unit, onStart: () -> Unit) {
@@ -214,7 +264,7 @@ internal fun SeatMapCard(a: Aircraft, map: SeatMap?, mine: List<MySeat>, onOpen:
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Seat map", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Text(
-                    "Draw ${a.registration}'s cabin: its rows and seats, exits, galleys, lavatories and the wing, with the seats you sat in.",
+                    "Draw ${a.registration}'s cabin: its rows and seats, exits, galleys, lavatories and the wing, with the seats from its flights.",
                     style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
                 )
                 Button(onClick = onStart, modifier = Modifier.fillMaxWidth()) {
@@ -239,7 +289,7 @@ internal fun SeatMapCard(a: Aircraft, map: SeatMap?, mine: List<MySeat>, onOpen:
         Spacer(Modifier.height(8.dp))
         val seats = "${count(map.total, "seat")} · ${map.seatsText}"
         Text(
-            if (yours.isEmpty()) seats else "$seats · ${yours.size} of yours", style = MaterialTheme.typography.bodyMedium,
+            if (yours.isEmpty()) seats else "$seats · ${yours.size} of mine", style = MaterialTheme.typography.bodyMedium,
             color = colors.onSurfaceVariant,
         )
     }
@@ -293,7 +343,7 @@ internal fun SeatMapList(
         .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { (m, planes) -> SeatMaps.title(m, planes.firstOrNull(), flights, ref) })
     Text(
         if (listed.isEmpty()) "No seat maps yet. Draw one of an airline's aircraft type, or open a seat map file someone shared."
-        else "Every seat map you drew or opened. Your aircraft use them from their pages. Backups keep them all.",
+        else "Every seat map drawn or opened here. Aircraft use them from their pages. Backups keep them all.",
         style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
     )
     Button(onClick = { adding = true }, modifier = Modifier.fillMaxWidth()) {
@@ -338,7 +388,7 @@ internal fun SeatMapList(
         } else {
             val used = listed.filter { it.second.isNotEmpty() }
             if (used.isNotEmpty()) {
-                ListLabel("Your aircraft's")
+                ListLabel("My aircraft")
                 for ((map, planes) in used) PanelCard(onClick = { onOpen(map) }) { SeatMapEntry(map, planes, flights, ref) }
             }
             ListLabel("By airline")
@@ -392,8 +442,8 @@ internal fun SeatMapList(
     had?.let { mine ->
         AlertDialog(
             onDismissRequest = { had = null },
-            title = { Text("You have it already") },
-            text = { Text("The seat map in the file is the same as your ${mine.label}.") },
+            title = { Text("Already saved") },
+            text = { Text("The seat map in the file is the same as the saved ${mine.label}.") },
             confirmButton = { TextButton(onClick = { had = null; onOpen(mine) }) { Text("Show it") } },
             dismissButton = { TextButton(onClick = { had = null }) { Text("OK") } },
         )
@@ -434,7 +484,7 @@ private fun SeatMapEntry(map: SeatMap, planes: List<Aircraft>, flights: List<Fli
     }
     Spacer(Modifier.height(8.dp))
     val seats = "${count(map.total, "seat")} · ${map.seatsText}"
-    Text(if (yours.isEmpty()) seats else "$seats · ${yours.size} of yours", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+    Text(if (yours.isEmpty()) seats else "$seats · ${yours.size} of mine", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
 }
 
 /**
@@ -457,15 +507,15 @@ private fun NameClashDialog(
     val clashes = name.isNotBlank() && taken(name)
     AlertDialog(
         onDismissRequest = onKeep,
-        title = { Text(if (renaming) "Rename the file's seat map" else "You have $label already") },
+        title = { Text(if (renaming) "Rename the file's seat map" else "$label exists already") },
         text = {
             if (!renaming) {
                 Column {
-                    Text("The seat map in the file has the same name as one of yours.", style = MaterialTheme.typography.bodyMedium)
+                    Text("The seat map in the file has the same name as a saved one.", style = MaterialTheme.typography.bodyMedium)
                     Spacer(Modifier.height(8.dp))
-                    StartItem(Icons.Outlined.Block, "Keep yours", "The file's seat map isn't added", onKeep)
+                    StartItem(Icons.Outlined.Block, "Keep mine", "The file's seat map isn't added", onKeep)
                     StartItem(
-                        Icons.Outlined.SwapHoriz, "Replace yours",
+                        Icons.Outlined.SwapHoriz, "Replace mine",
                         if (users.isEmpty()) "With the file's seat map" else "With the file's seat map, for " + users.joinToString { it.registration } + " too",
                         onReplace,
                     )
@@ -665,40 +715,12 @@ internal fun SeatMapViewScreen(
     val palette = seatPalette()
     val text = rememberTextMeasurer()
     var sharing by remember { mutableStateOf(false) }
-    var saving by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
+    var usingFor by remember { mutableStateOf(false) }
     val yours = mine.filter { map.hasSeat(it.row, it.letter) }
-    // Saving to a file on the phone: Android asks where (Downloads, a folder, a cloud drive) and under what name; here
-    // (the sheet is gone by then) the file or picture is written, and a message says so.
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val snackbar = remember { SnackbarHostState() }
-    var savedMarked by remember { mutableStateOf(false) }
-    fun saveTo(uri: Uri?, what: String, write: (OutputStream) -> Unit) {
-        if (uri == null) return
-        scope.launch {
-            val message = try {
-                withContext(Dispatchers.IO) { (context.contentResolver.openOutputStream(uri) ?: error("the file can't be opened")).use(write) }
-                "Saved the $what."
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                "Couldn't save the $what: ${e.message}"
-            }
-            snackbar.showSnackbar(message)
-        }
-    }
-    val saveFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        saveTo(uri, "seat map file") { it.write(SeatMaps.fileText(map, a).toByteArray(Charsets.UTF_8)) }
-    }
-    val savePicture = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { uri ->
-        if (uri != null) {
-            val image = pictureOf(map, map.typeCode.ifBlank { a?.typeCode.orEmpty() }, title, palette, text, if (savedMarked) yours.map { it.id }.toSet() else emptySet())
-            saveTo(uri, "picture") { image.asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
-        }
-    }
     val deck = deckShown(map, shownDeck.intValue, yours)
     // The seat tapped, to read about it in the bar below.
     var picked by remember(map.id, deck) { mutableStateOf<String?>(null) }
@@ -720,12 +742,14 @@ internal fun SeatMapViewScreen(
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
                 actions = {
                     IconButton(onClick = { sharing = true }) { Icon(Icons.Outlined.Share, contentDescription = "Share the seat map") }
-                    IconButton(onClick = { saving = true }) { Icon(Icons.Outlined.SaveAs, contentDescription = "Save the seat map") }
                     // The deck shown kept, for the editor to open on and this view to show again after it.
                     IconButton(onClick = { shownDeck.intValue = deck; onEdit() }) { Icon(Icons.Outlined.Edit, contentDescription = "Edit the seat map") }
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "More") }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            if (otherAircraft(a, map, all, typeOf, airlineOf).isNotEmpty()) {
+                                DropdownMenuItem(text = { Text("Use for another aircraft") }, onClick = { menu = false; usingFor = true })
+                            }
                             DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; renaming = true })
                             DropdownMenuItem(text = { Text(if (a != null) "Remove the seat map" else "Delete the seat map") }, onClick = { menu = false; removing = true })
                         }
@@ -736,7 +760,6 @@ internal fun SeatMapViewScreen(
         bottomBar = {
             picked?.let { id -> PickedSeatBar(map, id, palette, yours.filter { it.id == id }, onFlight, onClose = { picked = null }) }
         },
-        snackbarHost = { SnackbarHost(snackbar) },
         contentWindowInsets = WindowInsets(0),
     ) { pad ->
         Column(
@@ -749,13 +772,13 @@ internal fun SeatMapViewScreen(
                     val paint = palette.cabins[cabin] ?: palette.cabins.getValue('Y')
                     Pill("${SeatMap.CABIN_NAMES[cabin]} $n", paint.fill, paint.ink)
                 }
-                if (yours.isNotEmpty()) Pill("Yours ${yours.map { it.id }.toSet().size}", palette.mine.fill, palette.mine.ink)
+                if (yours.isNotEmpty()) Pill("Mine ${yours.map { it.id }.toSet().size}", palette.mine.fill, palette.mine.ink)
             }
             when {
                 a != null && shared.isNotEmpty() -> "Also the seat map of " + shared.joinToString { it.registration } + ": changes show on every one."
                 a != null -> null
                 shared.isNotEmpty() -> "The seat map of " + shared.joinToString { it.registration } + "."
-                else -> "None of your aircraft uses it yet: pick it on an aircraft's page."
+                else -> "No aircraft uses it yet: pick it on an aircraft's page."
             }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant) }
             // Another deck starts at its top, as the map opens.
             if (map.decks.size > 1) DeckChoice(map, deck, yours.map { it.id }.toSet()) {
@@ -767,7 +790,7 @@ internal fun SeatMapViewScreen(
                 FittedSeatPlan(
                     map to deck, { w -> SeatPlan(map, w, deck = deck, typeCode = type) }, text,
                     "Seat map of $of" + (if (map.decks.size > 1) ", " + SeatMap.DECK_NAMES.getValue(deck).lowercase(Locale.ROOT) else "") +
-                        " drawn as the aircraft from above, nose at the top" + if (ids.isEmpty()) "" else ", your seats marked",
+                        " drawn as the aircraft from above, nose at the top" + if (ids.isEmpty()) "" else ", my seats marked",
                     marks = SeatPlanMarks(mine = ids, seat = picked),
                     // A tap on a seat picks it to read about (again, or beside the seats: none).
                     onTap = { plan, x, y -> picked = plan.seatAt(x, y)?.id?.takeIf { it != picked } },
@@ -776,15 +799,15 @@ internal fun SeatMapViewScreen(
             Legend(palette, map.facilities.map { it.kind }.toSet(), map.hasExits)
             PanelCard(contentPadding = PaddingValues(start = 8.dp, top = 16.dp, end = 8.dp, bottom = 8.dp)) {
                 Text(
-                    "Your seats on it", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                    "My seats on it", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(start = 8.dp, bottom = 4.dp),
                 )
                 if (mine.isEmpty()) {
                     Text(
                         when {
-                            a != null -> "None of your flights on ${a.registration} has a seat number."
-                            shared.isEmpty() -> "None of your aircraft uses it."
-                            else -> "None of your flights on them has a seat number."
+                            a != null -> "No flight on ${a.registration} has a seat number."
+                            shared.isEmpty() -> "No aircraft uses it."
+                            else -> "No flight on them has a seat number."
                         },
                         color = colors.onSurfaceVariant, modifier = Modifier.padding(8.dp),
                     )
@@ -793,17 +816,8 @@ internal fun SeatMapViewScreen(
             }
         }
     }
-    if (sharing) SeatMapShareSheet(a, map, title, yours.map { it.id }.toSet(), all, text, onUse = onUse, onDismiss = { sharing = false }, typeOf = typeOf, airlineOf = airlineOf)
-    if (saving) {
-        SeatMapShareSheet(
-            a, map, title, yours.map { it.id }.toSet(), all, text, onUse = onUse, onDismiss = { saving = false }, typeOf = typeOf, airlineOf = airlineOf,
-            onSave = { picture, marked ->
-                savedMarked = marked
-                val name = SeatMaps.fileName(map, a)
-                if (picture) savePicture.launch(name.removeSuffix(".json") + ".png") else saveFile.launch(name)
-            },
-        )
-    }
+    if (sharing) SeatMapShareSheet(a, map, title, yours.map { it.id }.toSet(), text, onDismiss = { sharing = false })
+    if (usingFor) UseForAircraftSheet(a, map, title, all, onUse, onDismiss = { usingFor = false }, typeOf, airlineOf)
     if (renaming) {
         SeatMapNameDialog(
             "Rename the seat map", map.airline, map.name, "Rename",
@@ -861,7 +875,7 @@ private fun PickedSeatBar(map: SeatMap, id: String, p: SeatPalette, mine: List<M
             val route = "${Format.code(f.departureIata, f.departureIcao)} → ${Format.code(f.arrivalIata, f.arrivalIcao)}"
             val open = onFlight?.let { Modifier.clickable(onClickLabel = "Open the flight") { it(f) } } ?: Modifier
             Text(
-                "Your seat on " + listOf(Format.date(f.flightDate), route, f.flightNumber).filter { it.isNotBlank() }.joinToString(" · "),
+                "My seat on " + listOf(Format.date(f.flightDate), route, f.flightNumber).filter { it.isNotBlank() }.joinToString(" · "),
                 fontSize = 13.sp, color = if (onFlight != null) colors.primary else colors.onSurfaceVariant,
                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).then(open).padding(vertical = 6.dp),
             )
@@ -903,7 +917,7 @@ private fun Legend(p: SeatPalette, kinds: Set<SeatMap.Kind>, exits: Boolean) {
         }
     }
     FlowRow(Modifier.padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item("Your seat") { Box(Modifier.size(16.dp).clip(RoundedCornerShape(5.dp, 5.dp, 3.dp, 3.dp)).background(p.mine.fill)) }
+        item("My seat") { Box(Modifier.size(16.dp).clip(RoundedCornerShape(5.dp, 5.dp, 3.dp, 3.dp)).background(p.mine.fill)) }
         for (kind in SeatMap.Kind.entries.filter { it in kinds }) item(kind.label) { KindSwatch(kind, p) }
         if (exits) item("Exit") {
             Box(Modifier.height(16.dp).clip(RoundedCornerShape(4.dp)).background(p.exit).padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
@@ -959,17 +973,27 @@ private fun MySeatRow(s: MySeat, map: SeatMap, p: SeatPalette, onFlight: ((Fligh
 }
 
 /** Offers [file] to other apps. */
-private fun shareFile(context: Context, file: File, mime: String, title: String) {
+internal fun shareFile(context: Context, file: File, mime: String, title: String) {
     val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
     val send = Intent(Intent.ACTION_SEND).apply {
         type = mime
         putExtra(Intent.EXTRA_STREAM, uri)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
-    context.startActivity(Intent.createChooser(send, title))
+    // "Save to device" with the apps: a button of the share sheet from Android 14, else the first of its list.
+    val chooser = Intent.createChooser(send, title)
+    val save = SaveCopyActivity.intent(context, file, mime)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        val pending = PendingIntent.getActivity(context, 0, save, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val icon = android.graphics.drawable.Icon.createWithResource(context, R.drawable.ic_save_to_device)
+        chooser.putExtra(Intent.EXTRA_CHOOSER_CUSTOM_ACTIONS, arrayOf(ChooserAction.Builder(icon, "Save to device", pending).build()))
+    } else {
+        chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, arrayOf(LabeledIntent(save, context.packageName, "Save to device", R.drawable.ic_save_to_device)))
+    }
+    context.startActivity(chooser)
 }
 
-private fun exportsDir(context: Context) = File(context.getExternalFilesDir(null), "exports").apply { mkdirs() }
+internal fun exportsDir(context: Context) = File(context.getExternalFilesDir(null), "exports").apply { mkdirs() }
 
 /**
  * [map] (of type [type]) as a picture under [title] ([seatMapPicture]): each deck 390 dp wide, wider for a cabin that
@@ -982,10 +1006,8 @@ private fun pictureOf(map: SeatMap, type: String, title: String, p: SeatPalette,
     )
 
 /**
- * Sending [map]: as a seat map file (opened in Arctern on any phone), as a picture (the user's seats, [mine], marked or
- * not), or for another of the user's aircraft of its type to use ([onUse]; too, when [a] or another aircraft uses it:
- * later changes show on both). With [onSave], saving it instead: the file or the picture (and whether the seats are
- * marked) goes to [onSave].
+ * Sending [map]: as a seat map file (opened in Arctern on any phone) or as a picture (the user's seats, [mine], marked or
+ * not), to an app or, from the share sheet, saved to the device.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -994,13 +1016,8 @@ private fun SeatMapShareSheet(
     map: SeatMap,
     title: String,
     mine: Set<String>,
-    all: List<Aircraft>,
     text: TextMeasurer,
-    onUse: (List<Long>) -> Unit,
     onDismiss: () -> Unit,
-    onSave: ((picture: Boolean, marked: Boolean) -> Unit)? = null,
-    typeOf: (Aircraft) -> String = { it.typeCode },
-    airlineOf: (Aircraft) -> String = { it.airline },
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1009,10 +1026,6 @@ private fun SeatMapShareSheet(
     var marked by remember { mutableStateOf(mine.isNotEmpty()) }
     val kinds = map.facilities.map { it.kind }.toSet()
     val type = map.typeCode.ifBlank { a?.typeCode.orEmpty() }
-    val airline = map.airline.ifBlank { a?.let(airlineOf).orEmpty() }
-    // Aircraft of its type and airline, as their details or else their flights give them.
-    val others = all.filter { it.id != a?.id && it.seatMapId != map.id && type.isNotBlank() && typeOf(it).equals(type, ignoreCase = true) }
-        .sortedWith(compareBy({ !airlineOf(it).equals(airline, ignoreCase = true) }, { it.registration }))
     // Open all the way, no half-open step: one Back closes it (a half-open step would take a Back of its own).
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet) {
@@ -1038,10 +1051,7 @@ private fun SeatMapShareSheet(
                 Text("${count(map.total, "seat")} · ${map.seatsText}$what", fontSize = 13.sp, color = colors.onSurfaceVariant)
             }
             SheetItem(Icons.AutoMirrored.Outlined.InsertDriveFile, "Seat map file", "Opens in Arctern on any phone, ready to use") {
-                if (onSave != null) {
-                    onSave(false, marked)
-                    onDismiss()
-                } else scope.launch {
+                scope.launch {
                     val file = withContext(Dispatchers.IO) {
                         File(exportsDir(context), SeatMaps.fileName(map, a)).apply { writeText(SeatMaps.fileText(map, a)) }
                     }
@@ -1049,11 +1059,8 @@ private fun SeatMapShareSheet(
                     onDismiss()
                 }
             }
-            SheetItem(Icons.Outlined.Image, "Picture", if (marked) "The drawing, with your seats marked" else "The drawing") {
-                if (onSave != null) {
-                    onSave(true, marked)
-                    onDismiss()
-                } else scope.launch {
+            SheetItem(Icons.Outlined.Image, "Picture", if (marked) "The drawing, with my seats marked" else "The drawing") {
+                scope.launch {
                     val image = pictureOf(map, type, title, palette, text, if (marked) mine else emptySet())
                     val file = withContext(Dispatchers.IO) {
                         File(exportsDir(context), SeatMaps.fileName(map, a).removeSuffix(".json") + ".png").apply {
@@ -1070,24 +1077,65 @@ private fun SeatMapShareSheet(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Checkbox(checked = marked, onCheckedChange = { marked = it })
-                    Text("Mark your seats", fontSize = 14.sp)
+                    Text("Mark my seats", fontSize = 14.sp)
                 }
             }
-            if (onSave == null && others.isNotEmpty()) {
-                HorizontalDivider(Modifier.padding(horizontal = 24.dp, vertical = 6.dp), color = colors.outlineVariant)
-                // Shared with another aircraft only when one uses it already.
-                val used = a != null || all.any { it.seatMapId == map.id }
-                for (o in others.take(5)) {
-                    val note = when {
-                        !used -> if (o.seatMapId != null) "Instead of the one it uses" else ""
-                        o.seatMapId != null -> "Instead of the one it uses; later changes show on both"
-                        else -> "Later changes show on both"
-                    }
-                    val kind = listOf(airlineOf(o), typeOf(o).ifBlank { o.model }).filter { it.isNotBlank() }.joinToString(" ")
-                    SheetItem(Icons.Outlined.FlightTakeoff, "Use it for ${o.registration}${if (used) " too" else ""}", listOf(kind, note).filter { it.isNotEmpty() }.joinToString(" · ")) {
-                        onUse(listOf(o.id))
-                        onDismiss()
-                    }
+        }
+    }
+}
+
+/**
+ * The user's other aircraft of [map]'s type, its airline's first, as their details or else their flights give them: the
+ * map's type and airline, else those of [a] (or, from Settings, of an aircraft using it).
+ */
+private fun otherAircraft(a: Aircraft?, map: SeatMap, all: List<Aircraft>, typeOf: (Aircraft) -> String, airlineOf: (Aircraft) -> String): List<Aircraft> {
+    val user = a ?: all.firstOrNull { it.seatMapId == map.id }
+    val type = map.typeCode.ifBlank { user?.let(typeOf).orEmpty() }
+    val airline = map.airline.ifBlank { user?.let(airlineOf).orEmpty() }
+    // The same airline under a longer name too: "Emirates" and "Emirates Airline".
+    fun same(name: String) = airline.isNotBlank() && (name.equals(airline, ignoreCase = true) ||
+        name.startsWith("$airline ", ignoreCase = true) || airline.startsWith("$name ", ignoreCase = true))
+    return all.filter { it.id != a?.id && it.seatMapId != map.id && type.isNotBlank() && typeOf(it).equals(type, ignoreCase = true) }
+        .sortedWith(compareBy({ !same(airlineOf(it)) }, { it.registration }))
+}
+
+/**
+ * [map] for another of the user's aircraft of its type to use ([onUse]): too, when [a] or another aircraft uses it, so
+ * that later changes show on both; the one picked stops using its own map, which stays.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun UseForAircraftSheet(
+    a: Aircraft?,
+    map: SeatMap,
+    title: String,
+    all: List<Aircraft>,
+    onUse: (List<Long>) -> Unit,
+    onDismiss: () -> Unit,
+    typeOf: (Aircraft) -> String,
+    airlineOf: (Aircraft) -> String,
+) {
+    val others = otherAircraft(a, map, all, typeOf, airlineOf)
+    // Shared with another aircraft only when one uses it already.
+    val used = a != null || all.any { it.seatMapId == map.id }
+    // Open all the way, no half-open step: one Back closes it.
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+            Column(Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp)) {
+                Text("Use for another aircraft", style = MaterialTheme.typography.titleLarge)
+                Text(map.name.ifBlank { title }, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            for (o in others) {
+                val note = when {
+                    !used -> if (o.seatMapId != null) "Instead of the one it uses" else ""
+                    o.seatMapId != null -> "Instead of the one it uses; later changes show on both"
+                    else -> "Later changes show on both"
+                }
+                val kind = listOf(airlineOf(o), typeOf(o).ifBlank { o.model }).filter { it.isNotBlank() }.joinToString(" ")
+                SheetItem(Icons.Outlined.FlightTakeoff, "Use it for ${o.registration}${if (used) " too" else ""}", listOf(kind, note).filter { it.isNotEmpty() }.joinToString(" · ")) {
+                    onUse(listOf(o.id))
+                    onDismiss()
                 }
             }
         }
@@ -1095,7 +1143,7 @@ private fun SeatMapShareSheet(
 }
 
 @Composable
-private fun SheetItem(icon: ImageVector, title: String, detail: String, onClick: () -> Unit) {
+internal fun SheetItem(icon: ImageVector, title: String, detail: String, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 24.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -1130,6 +1178,8 @@ internal fun SeatMapStartScreen(
     var problem by remember { mutableStateOf<String?>(null) }
     // The map picked, being named before it opens in the editor.
     var naming by remember { mutableStateOf<SeatMap?>(null) }
+    // Another map picked to use, shown first to confirm.
+    var previewing by remember { mutableStateOf<SeatMap?>(null) }
     fun draft(m: SeatMap) = onDraft(m.copy(typeCode = m.typeCode.ifBlank { a.typeCode }))
     fun pick(m: SeatMap) {
         if (preset == null) naming = m
@@ -1182,7 +1232,7 @@ internal fun SeatMapStartScreen(
                 }
             }
             Text(
-                if (a.registration.isNotBlank() && a.seats.isBlank()) "Add its seats in the aircraft's details (like C30 Y150) to also start from a cabin with those seats." else "Exits over the wing, and galleys between cabins, you add in the editor.",
+                if (a.registration.isNotBlank() && a.seats.isBlank()) "Add its seats in the aircraft's details (like C30 Y150) to also start from a cabin with those seats." else "Exits over the wing, and galleys between cabins, are added in the editor.",
                 style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp),
             )
             Text("Or", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp, top = 8.dp))
@@ -1192,7 +1242,7 @@ internal fun SeatMapStartScreen(
                     val name = nameOf(m)
                     if (onUse != null) {
                         val note = if (planes.isEmpty()) "changes show wherever it's used" else "shared with ${planes.joinToString { it.registration }}: changes show on all"
-                        StartItem(Icons.Outlined.FlightTakeoff, name, "${count(m.total, "seat")} · $note") { onUse(m.id) }
+                        StartItem(Icons.Outlined.FlightTakeoff, name, "${count(m.total, "seat")} · $note") { previewing = m }
                     } else {
                         StartItem(Icons.Outlined.ContentCopy, name, "${count(m.total, "seat")} · a copy of it to change") { pick(m) }
                     }
@@ -1214,6 +1264,13 @@ internal fun SeatMapStartScreen(
         )
     }
     problem?.let { CantOpenDialog(it) { problem = null } }
+    previewing?.let { m ->
+        SeatMapPreviewDialog(
+            m, nameOf(m), typeOf(m).ifBlank { a.typeCode }, SeatMaps.seatsNote(a.seats, m), "Use this map",
+            onConfirm = { previewing = null; onUse?.invoke(m.id) },
+            onDismiss = { previewing = null },
+        )
+    }
 }
 
 /**

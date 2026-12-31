@@ -526,9 +526,9 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                if (!loaded) return@Column // a moment, while the flights are read: no "Flights you have taken…" meanwhile
+                if (!loaded) return@Column // a moment, while the flights are read: no "Flights show up here…" meanwhile
                 if (taken.isEmpty()) {
-                    Text("Flights you have taken show up here once they have left.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Flights show up here once they have left.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     return@Column
                 }
                 // Most-flown highlights (tap to drill in)

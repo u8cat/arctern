@@ -2,7 +2,7 @@
 
 How Arctern works inside: storage, statistics, data checks, file formats and network use. For maintainers; the README is for users.
 
-It describes version 0.1.6 (version code 106, database version 6). Source paths are relative to `android-app/app/src/main/java/pl/u8cat/arctern/` unless they start with `android-app/` or a top-level folder.
+It describes version 0.1.7 (version code 107, database version 6). Source paths are relative to `android-app/app/src/main/java/pl/u8cat/arctern/` unless they start with `android-app/` or a top-level folder.
 
 > **Keeping it current.** This document is the specification: where the code disagrees with it, the code has a bug. Update the matching section in the same commit as the change.
 
@@ -31,7 +31,7 @@ It describes version 0.1.6 (version code 106, database version 6). Source paths 
 | `id` (String) | Primary key; imported and restored ids kept. |
 | `flightDate` (Long) | Local date of the scheduled departure, as trackers give it; a fixed [anchor](#flight-times). |
 | `flightNumber`; `airlineIata`, `airlineIcao`, `airlineName` | Marketing flight number ("XQ123"); ticketing airline. |
-| `operatingAirlineCode`, `operatingAirlineName`, `operatingFlightNumber` | Codeshare operator (IATA or ICAO code) and its flight number (from the form upper-cased, no spaces). |
+| `operatingAirlineCode`, `operatingAirlineName`, `operatingFlightNumber` | Codeshare operator (IATA or ICAO code) and its flight number (from the form: the operating airline's code, then the digits typed, as for `flightNumber`). |
 | `departureIata/Icao`, `arrivalIata/Icao` | A typed code goes to `…Iata`. Lookups use `iata.ifEmpty { icao }`. |
 | `departure…`, `arrival…` `Name`, `City`, `Country` | As on the flight date; country as named in `airports.json`. |
 | `divertedTo` | Code of the airport landed at (trimmed, upper-cased). |
@@ -93,7 +93,7 @@ Saving normalizes a map, which needs a seat:
 - doors inside the walls; doors on one wall that meet or overlap merge;
 - wing, taper and nose inside the deck, else dropped (the nose cell at least the second); widths and wing angles within bounds.
 
-Saving a map sets each using aircraft's `seats` to its counts, blocked seats excluded; taking a map from an aircraft, or deleting it, keeps the aircraft's `seats`. Unused maps stay.
+An aircraft given a map (picked, or saved new from its page) gets the map's counts as its `seats`, blocked seats excluded, only when it has none (`SeatMaps.seatsWith`, `SeatMapDao.fillSeats`): a map picked by mistake never overwrites the user's. Nothing else changes an aircraft's `seats`: saving a changed map, a seat map package replacing one, taking a map from an aircraft, or deleting it. Unused maps stay.
 
 ### `tracks` table
 
@@ -126,9 +126,10 @@ Private SharedPreferences, loaded at app start; each group also serializes to JS
 - `card_prefs` (`util/CardSettings.kt`): `price`, `confirmation` (false): show them on cards; `codeshare` `TICKET` (default) or `OPERATING`.
 - `online_prefs` (`util/Online.kt`): `tiles`, `osm`, `rates`, `photos`, `adsbdb`, `flightera` (false); `chosen`; `flighteraKey` (the user's Flightera API key, trimmed, removed when blank).
 - `map_prefs`: `view` `globe` (default) or `map`; `marker_color` `0xFF22D3EE`.
+- `passport_prefs` (`util/PassportSettings.kt`): `personal` (false): the data page shows the user's details; `surname`, `givenNames` (each ≤ 40 characters); `shown`: the details shown with them, comma-separated keys `photo`, `name`, `home`, `mostFlown`, `since`, `issued` (default all; unknown keys dropped).
 - `exchange_rates`: `fetchedAt` (millis of the last download). `data-updates`: `connectionsPending`, `tracksInTheAir`, `osmdroidRemoved`.
 
-**Other files:** `cacheDir/edit-history.json` ([Persistence](#persistence)); `filesDir/import-conflicts.json` ([conflict queue](#import-merging-and-conflicts)); `filesDir/frankfurter-monthly.csv` ([rates](#spending)); `filesDir/airline-icons/` ([User icons](#user-icons)); `cacheDir/import-backup.zip` (a backup being restored); exports in `getExternalFilesDir(null)/exports/`.
+**Other files:** `cacheDir/edit-history.json` ([Persistence](#persistence)); `filesDir/dashboard.json` (the [Dashboard's notes](#dashboard)); `filesDir/passport-photo.jpg` (the [passport's](#flight-passport) photo, made as an aircraft photo is); `filesDir/import-conflicts.json` ([conflict queue](#import-merging-and-conflicts)); `filesDir/frankfurter-monthly.csv` ([rates](#spending)); `filesDir/airline-icons/` ([User icons](#user-icons)); `cacheDir/import-backup.zip` (a backup being restored); exports in `getExternalFilesDir(null)/exports/`.
 
 ## Reference data
 
@@ -192,7 +193,7 @@ Each view model loads the reference data, then runs `resolvePendingTimes` (`refr
 
 **The flight date is an anchor.** `flightDate` (from the user or the source) is never rewritten from times; each time has its own day (in the form, −2…+2 days from it). Lists, sorting (My Flights' trips by date: then by effective departure) and date statistics use `flightDate`.
 
-**Editing in the form.** On save, an airline, airport, aircraft or operating airline field with unchanged text keeps what it stood for (codes, names, an airport's city, country and UTC offset, the distance while both airports are unchanged, the flight number's airline code); only changed fields are read anew. A time with unchanged clock, date, airport and flight date keeps exactly what it held (UTC or waiting); a changed one is read from its clock in the form's mode and the airport's zone on its date. A local clock skipped by a forward clock change is read as the same moment an hour later. Each side's offset shown above its times is the one at its first time (the planned first) on that time's date, else at noon on the flight date.
+**Editing in the form.** On save, an airline, airport, aircraft or operating airline field with unchanged text keeps what it stood for (codes, names, an airport's city, country and UTC offset, the distance while both airports are unchanged, the flight number's airline code, the operating flight number's); only changed fields are read anew. A time with unchanged clock, date, airport and flight date keeps exactly what it held (UTC or waiting); a changed one is read from its clock in the form's mode and the airport's zone on its date. A local clock skipped by a forward clock change is read as the same moment an hour later. Each side's offset shown above its times is the one at its first time (the planned first) on that time's date, else at noon on the flight date.
 
 ### `resolve`
 
@@ -218,6 +219,150 @@ Each view model loads the reference data, then runs `resolvePendingTimes` (`refr
 - Scheduled times are estimated ("~") when `scheduledEstimated` is set. `departureEstimated(f) = scheduledEstimated && actualDepUtc == null`, `arrivalEstimated(f)` likewise with `actualArrUtc`: a waiting actual time doesn't make its side exact.
 - A duration is estimated ("~") unless it is `minutesBetween` of two known UTC times, neither side estimated.
 - A trip card's time has "~" when its first departure or last arrival is estimated.
+
+## Dashboard
+
+`data/DashboardNotes.kt` (rules pure, tested in `DashboardNotesTest`). A flight's **note** (`FlightNote`) holds what the user tells the Dashboard and never goes into the flight: the departure and arrival they expect (`departs`, `arrives`: instants) and whether its "Just landed" card was put away (`dismissed`). Kept in `filesDir/dashboard.json` (`{"version": 1, "flights": [{flightId, departs, arrives, dismissed}]}`, each only when set; written as `.part`, then renamed; deleted when empty) and in [backups](#layout) as their own part.
+
+- **Departure** (`departs`): the actual one off the gate, else take-off, else the note's, else `FlightTimes.leavesAt`.
+- **Arrival** (`arrives`): at the gate, else the note's, else the planned one later by as much as the flight left the gate late, else the departure plus `durationMinutes`; never before the landing. Null when nothing tells.
+- **On the way**: not cancelled, not at the gate, its departure past and its arrival not (without an arrival: for `FlightTimes.UNDER_WAY_MS` after leaving). A recorded gate or takeoff time counts as past, and a recorded gate-in time as arrived, even while the Dashboard's clock (updated once a minute) is still behind it.
+- **On top**: the flight on the way leaving first, else the next to leave, however far away. **Also this week**: the others leaving within `WEEK_MS` (7 days), by departure.
+- **Just landed**: arrived (by `arrives`, not on the way) within `KEEP_MS` (48 h), card not put away; the latest such flight shows.
+- **The four times** (left the gate, took off, landed, at the gate; `actualDepUtc`, `takeoffUtc`, `landingUtc`, `actualArrUtc`) offer Now from `STEPS_BEFORE_MS` (1 h) before the departure until the arrival: on the step after the last one stamped, the time as the minute now (seconds dropped), the step's local clock waiting for a zone cleared. A time typed (`17:22`, `1722`, `17.22`, or on a 12-hour clock `5:22 PM`, `5 pm`; `parseTypedClock`), on its airport's clock (UTC's in UTC mode or when its offset is unknown), is the instant nearest the one expected (the stamp's own, else the departure or arrival), `DashboardNotes.nearest`; the day before or after can be picked instead. In the estimates, each time is taken nearest the one before typing began, so the digits typed on the way don't move it.
+- **Estimates**: a new expected departure moves the expected arrival by as much (from the note's, else the planned ones); the arrival can be set alone; Back to planned clears both. Before a flight leaves, they decide when it counts as on the way and when Now shows.
+- **Expiry**: a note goes once its flight arrived more than `KEEP_MS` ago (without an arrival, `UNDER_WAY_MS` + `KEEP_MS` after it left), or the flight is gone; checked whenever the Dashboard's flights or minute change.
+- **Countdowns** (here and on My Flights' cards, `Format.countdown`): hours and minutes under a day (`3 h 47 m`, `23 h 59 m`), whole days from then (`1 day`, `12 days`), rounded down.
+- **Passports**: the all-time [passport](#flight-passport), then those of the latest three years with flights that count (by flight date, `passportYears`), then More passports when there are more years, listing all (all time first, then years newest first).
+
+## Flight passport
+
+`util/Passport.kt` (pure; `Passport.Book.of`), drawn by `ui/screens/PassportScreen.kt`. Built from the flights that [count](#which-flights-count) for statistics, in departure order; recomputed when the flights, aircraft or reference data change. The all-time passport is of all of them, a year's of those with a flight date in that year (`Book.of(…, year)`); totals, time in the air, delays, emissions, records and milestones are the [Statistics](#statistics) ones over the passport's flights.
+
+**A year's passport** judges what came first by all flights up to the end of its year: a country is new when no earlier flight reached it; an airline's first year is that of its first flight of all; milestones are those of all flights up to then (the 100th flight, a first country) reached in the year; flights are numbered among all. Flying since is the first flight of all. Its CO₂ and flights go by month (all 12) instead of by year; it has no busiest year. Its milestones start with its first flight ("First of 2025, the 80th", when it has more than one) and end with its last ("Last of 2025", or "Latest" while the year lasts).
+
+- **Home**: the departure airport most flown from (code as `Stats.AirportNames`). **Most flown route**: the pair of airports flown most, either way, shown from home when home is one end.
+- **Countries**: by the flights' country names, each from the first flight there; continents by `ReferenceData.continentOf`, out of `countriesPerContinent` (countries with an airport in the bundled data). The all-time passport names the first country abroad (the second reached); a year's the countries new that year (up to 3 by name, else how many).
+- **Airports**: departures and arrivals counted, most first (ties by code). The farthest north, south, east and west are among the airports placed on the map. **Farthest from home**: the visited airport with the longest geodesic distance from home.
+- **Airlines**: by the name the cards show (`CardSettings.airline`), with the years of the first and last flight. Newest: the one first flown latest.
+- **Aircraft**: types by the bundled name, else the flight's; makers by the name's first word. **Same aircraft most often**: the registration flown most, when more than once. **Oldest and newest**: the aircraft's age on the day flown, from its details' build date (a year, a month or a day, read as its first day); flights before the build date are left out.
+- **Seats**: the seat number most taken (trimmed, upper case), window, middle and aisle as on Stats, and cabins.
+- **Punctuality**: airlines with at least `MIN_PUNCTUAL` (3) measured delays, by their share on time.
+- **Emissions**: CO₂ by year and by cabin (a flight without one as "Not given"; cabins with none left out); the flight with the most.
+- **Calendar**: each flight date as month × 100 + day over the passport's years (29 February only in a leap year's passport); busiest month, busiest day (2 flights or more; ties to the latest), longest gap between consecutive flight dates.
+- **Milestones**: the round numbers of flights, the distances, each new country and cabin, and the latest flight.
+
+**The map**: Web Mercator from 76° N to 56° S, the land from the `earth` layer of the bundled map's zoom-0 tile (`util/PassportMap.kt`: PMTiles v3, root directory gzipped, the tile gzipped when the header says so; read once per process), each route once either way as a great circle of 48 parts split where it crosses 180°, colored by how often it was flown as on the Map tab. Airports without coordinates (or at 0, 0) on the flight's date are left off.
+
+**Machine-readable lines** (`Passport.mrz`), 44 characters each, padded with `<`: `P<ARC` and, when the name is shown, `SURNAME<<GIVEN<NAMES` (accents dropped, other runs of characters one `<`); then `0065FLT<0221375KM<0272H<16CTY<21APT<15AL`: flights, kilometers (rounded, whatever the unit setting), hours in the air, countries, airports, airlines, zero-padded.
+
+**Details** (Settings → Flight passport, [`passport_prefs`](#settings-and-stored-state)): only with `personal` on, each only when in `shown`; the photo only when there is one, the date of issue is today. The photo is chosen as an aircraft photo is and kept as `filesDir/passport-photo.jpg`.
+
+**Pictures**: a page shared or saved is drawn whole (not just the part on screen) as `arctern-passport-<page>.png` (`cover`, `data-page`, `countries`, …; a year's `arctern-passport-2025-<page>.png`): shared from `exports/` with Android's share sheet, which offers Save to device. It is in the theme's look unless the dark or light one is picked for it; that one is drawn off screen, the page on screen staying as it is.
+
+### Passport designs
+
+`util/PassportDesigns.kt` (pure: reading, checking, a year's colors and terrain), drawn by `ui/screens/PassportLook.kt`. A design is a file the app reads and draws at run time, so a design is changed by editing its file, not code. Each is read once per process; a year whose design can't be read gets the all-time design.
+
+**Which design** (`assets/passport/designs.json`):
+
+```json
+{
+  "allTime": "pole-to-pole",
+  "years": { "2024": "meridian", "2025": "lagoon", "2026": "dune", "2027": "fjord" },
+  "generic": { "design": "contour", "yearZero": 2024, "hues": 8, "hueEvery": 3, "layoutEvery": 4 }
+}
+```
+
+The all-time passport uses `allTime`; a year in `years` its own design; every other year the `generic` design made that year's by two dials of k = year − `yearZero`:
+- **Color**: hue index h = floorMod(k × `hueEvery`, `hues`); every color of the design (color tokens, fills, strokes, gradient stops, symbols, rings, cover type) has its hue turned by h × 360 / `hues` degrees (8 hues, 45° apart; neighboring years 135° apart).
+- **Layout**: layout index l = floorMod(k × `layoutEvery`, L), L = `spots` × `turns` of the design's `terrain`: the terrain goes to spot l mod `spots` and is turned by (⌊l / `spots`⌋ mod `turns`) × 360 / `turns` degrees.
+
+Each later year gets a design of its own; the generic one is for the years before them. With `hueEvery` coprime to `hues`, `layoutEvery` coprime to L and `hues` coprime to L, a color and layout come again only after `hues` × L years (8 × 15 = 120): no two years from 1914 (the first scheduled airline) to 2023 look the same, each pair differing by at least 45° of hue, in the terrain's spot, or by at least 360 / `turns` degrees in its angle (checked by `PassportYearsTest`).
+
+**Turning a hue** (`PassportDesigns.turn`), in OKLCH so lightness and chroma stay and contrast holds:
+1. `#RRGGBB(AA)` → sRGB 0–1 → linear (c ≤ 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055)^2.4) → OKLab (Björn Ottosson's matrices) → L, C = √(a² + b²), h = atan2(b, a).
+2. h += degrees × π / 180; back to linear sRGB with the same L and C.
+3. When a channel falls outside [−0.0001, 1.0001], C is lowered by bisection (24 steps between 0 and C) to the most that fits; the channels are then clamped to [0, 1].
+4. Back to sRGB, each channel rounded to 0–255; alpha kept. Neutral colors (C near 0) stay as they are: a part that should keep its color across years must be grey, black or white. A turn of 0° (or a whole turn) leaves the design as it is.
+
+**A design file** (`assets/passport/<id>.json`):
+
+```json
+{
+  "format": "arctern-passport-design", "version": 1,
+  "id": "pole-to-pole", "name": "Pole to pole",
+  "symbols": { "tern": { "size": [240, 120], "shapes": [] } },
+  "terrain": { "spots": 5, "turns": 3 },
+  "light": {},
+  "dark": {}
+}
+```
+
+`format` and `version` must be these; `id` is the file's name. `symbols` (optional) are drawings both looks reuse with `use`, each `size` units wide and tall. `terrain` (the generic design only) gives how many spots and turns its terrain has. A file is refused (IllegalArgumentException) when it is not of this format or version, a look lacks a color token, `parts` are not 5 or `shades` not 4, a color is not CSS hex, a shape or paint is of no known kind, a `use` names a missing symbol, a shape other than a path is marked as terrain, or a part with terrain lacks `terrain` at the top or has another number of spots.
+
+**A look** (`light`, `dark`):
+
+```json
+{
+  "colors": {
+    "page": "#F2F7FA", "pageEdge": "#C9DCE6", "title": "#0B3A5B", "bandText": "#0B3A5B", "text": "#0B2F45", "label": "#4A6B80",
+    "accent": "#0B3A5B", "highlight": "#C8102E", "track": "#D6E4EC", "bar": "#0B3A5B", "line": "#B7CFDC", "land": "#D3E2EA",
+    "dot": "#0B3A5B", "mrzBackground": "#E3EEF4", "mrzText": "#0B2F45", "photo": "#DCE9F0",
+    "board": "#0B2F45", "boardText": "#FDE68A", "flap": "#0B3A5B", "flapText": "#FFFFFF", "flapEdge": "#00000000",
+    "cover": "#E4EFF5", "coverText": "#0B3A5B",
+    "parts": ["#0B3A5B", "#4E8DB3", "#9FC3D8", "#C8102E", "#E8A0AA"],
+    "shades": ["#E1ECF2", "#9FC3D8", "#4E8DB3", "#0B3A5B"]
+  },
+  "cover": { "shapes": [], "texts": [], "terrain": { "at": [100, 146], "spots": [[100, 146], [70, 138], [130, 138], [84, 156], [118, 154]] } },
+  "band": { "shapes": [] },
+  "head": { "shapes": [] },
+  "paper": { "shapes": [], "repeat": true }
+}
+```
+
+Color tokens (`PassportDesigns.TOKENS`), all required:
+- `page` a page's background, `pageEdge` its 1 dp border; `title` the band's "FLIGHT PASSPORT" (with the year) and an inner page's title; `bandText` the band's "Arctern".
+- `text` body text; `label` small-caps labels, subtitles and secondary text; `accent` big numbers and headline values; `highlight` the one standout (the worst delay share, the busiest bar, the first and last milestone).
+- `track` a bar's empty part, `bar` its filled part (also year and month bars, milestone dots), `line` rules and the milestone line.
+- `land` the data page map's land, `dot` the airports on it (routes keep the Map tab's colors by how often flown).
+- `mrzBackground`, `mrzText` the machine-readable strip; `photo` behind the photo.
+- `board`, `boardText` the worst-delay departure board; `flap`, `flapText`, `flapEdge` the split-flap digits of the time lost (a transparent `flapEdge` draws no edge).
+- `cover` the cover's background, `coverText` its type unless a text says otherwise.
+- `parts`: 5 colors, in order, for parts of a whole (makers, cabins, emissions by cabin); `shades`: 4 for the calendar, from no flight to the most.
+
+**Parts**, each in its own units, all lengths in them (stroke widths, dashes, radii):
+- `cover`: 200 × 284 units, scaled to the cover's width (a cover is 200 : 284, like a passport), clipped to its rounded shape. Its `texts` are lines of type.
+- `band`: the data page's top, 358 × 64 units, x to the page's width (sx) and y to the band's 64 dp (sy). Paths and rects are drawn under that scale, strokes and dashes included (as SVG with `preserveAspectRatio="none"`); a circle's center is scaled by (sx, sy), its radius and stroke by sx; a `use` symbol's top left by (sx, sy), its width by sx, its proportions kept. Clipped to the band. The app writes "FLIGHT PASSPORT" (and the year) in `title` and "Arctern" in `bandText` at its left, centered down it.
+- `head`: the top of every inner page (pages 2 to 11), 358 × 56 units, scaled as the band is (y to 56 dp) and clipped to itself; the app writes the page's title (capitals, in `title`) and subtitle (in `label`) at its left, centered down it. A rule under it is a shape.
+- `paper`: every page's background, 358 × 700 units laid from the page's top at its width (one scale), clipped to the page: a longer page shows more of it, never a stretched one. Its `rings` are drawn first, then its other shapes in order; with `"repeat": true` the other shapes are drawn again every 700 units down to the page's foot (rings go on by themselves).
+- `terrain` (generic design): where the part's terrain was drawn (`at`) and the `spots` it can go to, as many as the top-level `terrain.spots`. Its paths marked `"terrain": true` are drawn translate(spot) · rotate(angle) · translate(−`at`) in the part's units (inside the band's and head's (sx, sy) scale), turning clockwise.
+
+**Shapes**, drawn in order:
+
+```json
+{ "path": "M0 0 C 10 0, 20 10, 20 20", "fill": "#0B3A5B", "stroke": "#C8102E", "strokeWidth": 1.2, "dash": [3, 4], "cap": "round", "opacity": 0.7, "terrain": true }
+{ "circle": [100, 40, 3], "fill": "#E0E7FF", "opacity": 0.7 }
+{ "rect": [0, 278, 200, 6], "radius": 0, "fill": "#C8102E" }
+{ "use": "tern", "at": [22, 168], "width": 70, "flip": true, "opacity": 1 }
+{ "rings": [304.3, 210], "step": 9, "stroke": "#0E5E8C14", "strokeWidth": 1 }
+```
+
+- `path`: SVG path data (M L H V C S Q T A Z, absolute or relative). `circle`: center and radius. `rect`: left, top, width, height, with corners of `radius` (default 0).
+- Paths, circles and rects take a `fill` and a `stroke` (either may be left out; with neither nothing shows), `strokeWidth` (default 1), `dash` (on and off lengths; default solid), `cap` (`butt` by default, `round`, `square`) and `opacity` (default 1, multiplying the paint's alpha).
+- `use`: a symbol, its top left at `at`, `width` wide (its height by the symbol's proportions); `flip` mirrors it left to right within its box; `opacity` multiplies its shapes'.
+- `rings` (paper): the web of CSS `repeating-radial-gradient(ellipse at cx cy, …)`: ellipses round the center every `step` units, each in the proportions of the 358 × 700 page's farthest sides from the center (`farthest-corner`), out to this page's farthest corner, `strokeWidth` wide in `stroke`.
+- A paint is a CSS hex color (`#RRGGBB`, or `#RRGGBBAA` with alpha), or a gradient in the part's units: `{"linear": [x1, y1, x2, y2], "stops": [[0, "#0F1B33"], [1, "#22345A"]]}` or `{"radial": [cx, cy, r], "stops": [[0, "#FFFFFF40"], [1, "#FFFFFF00"]]}`.
+
+**Cover texts**:
+
+```json
+{ "text": "{year}", "x": 100, "y": 222, "size": 20, "font": "serif", "weight": 600, "spacing": 4, "align": "center", "color": "#FDE68A" }
+```
+
+- `text`: the words; a text with `{year}` is that year (and left off the all-time passport).
+- `x`, `y`: the anchor and the text's baseline (as SVG `text`); `align` `start`, `center` (default) or `end` of the text at `x` (SVG `text-anchor`).
+- `size` (font size) and `spacing` (letter spacing, default 0) in units, so the type keeps its place at any size and whatever the phone's font scale; `font` `serif` (default), `sans` or `mono`; `weight` 400 (default) to 700; `color` defaults to the look's `coverText`.
 
 ## Statistics
 
@@ -448,7 +593,7 @@ With `adsbdb` or `flightera` on, the editor can look the registration up: found 
 
 A seat map ([tables](#seat-map-tables)) stands on its own (`ui/screens/SeatMapScreens.kt`, `SeatMapEditor.kt`). Its title (`SeatMaps.title`) is its label when it has a name, else its airline and type, else those of the first aircraft using it (by registration) as a new map would take them, never the registration. Its type (`SeatMaps.typeOf`) is its `typeCode`, else that of the first aircraft using it with one; a map without one opened from Settings is shown, edited and saved with that one.
 
-Settings lists the maps alphabetically by title, with a search first when there are more than 12 (`LIST_ALL`). A query (trimmed, case aside) finds the maps with each of its words in their title, airline, name, type code, that type's model in `planes.json` (`Lufthansa A350` finds A359s) or the registration of an aircraft using them, and shows the 30 most relevant (alphabetically among equals). Without a query, the maps the user's aircraft use come first, then all by airline (alphabetically, case aside; none last). When a map is added there, an airline picked from the app's gives its name and a type picked from `planes.json` its ICAO code; the type is upper-cased and the name defaults to a new map's for that airline and type. A seat map file opened there adds its map as it is, named as in the file (else as a new map); if a map of that airline has that name (case aside, `SeatMaps.withName`), nothing is added when the two are the same but for their names' case (`SeatMaps.sameMap`), or but for the file's type when the user's map has none and an aircraft using it has that type, as sharing it writes it (`SeatMaps.sameAsShared`); else the user keeps theirs, replaces it with the file's (keeping its id, airline and name, so its aircraft use the file's), or renames the file's, offered the name plus the first number from 2 that no map of the airline has (`SeatMaps.freeName`). A map needs a name no other map of its airline has. The aircraft editor's map choice lists every map, those of the aircraft's type first (as typed there, else its flights'), then of its airline, then by title; picking one sets the aircraft's seats per cabin to the map's counts and changes no map.
+Settings lists the maps alphabetically by title, with a search first when there are more than 12 (`LIST_ALL`). A query (trimmed, case aside) finds the maps with each of its words in their title, airline, name, type code, that type's model in `planes.json` (`Lufthansa A350` finds A359s) or the registration of an aircraft using them, and shows the 30 most relevant (alphabetically among equals). Without a query, the maps the user's aircraft use come first, then all by airline (alphabetically, case aside; none last). When a map is added there, an airline picked from the app's gives its name and a type picked from `planes.json` its ICAO code; the type is upper-cased and the name defaults to a new map's for that airline and type. A seat map file opened there adds its map as it is, named as in the file (else as a new map); if a map of that airline has that name (case aside, `SeatMaps.withName`), nothing is added when the two are the same but for their names' case (`SeatMaps.sameMap`), or but for the file's type when the user's map has none and an aircraft using it has that type, as sharing it writes it (`SeatMaps.sameAsShared`); else the user keeps theirs, replaces it with the file's (keeping its id, airline and name, so its aircraft use the file's), or renames the file's, offered the name plus the first number from 2 that no map of the airline has (`SeatMaps.freeName`). A map needs a name no other map of its airline has. The aircraft editor's map choice lists every map, those of the aircraft's type first (as typed there, else its flights'), then of its airline, then by title; picking one shows the map drawn whole to confirm (`SeatMapPreviewDialog`, with `SeatMaps.seatsNote` on its seats), then fills the aircraft's seats per cabin with the map's counts only when they are empty, and changes no map. Using another map of the airline from a new map's start screen is confirmed the same way.
 
 A search's relevance for a map (`SeatMaps.relevance`), case and runs of spaces aside, is 0.6 × its words' mean score + 0.4 × the whole search's score in the title. A word scores at its best place: 1 in the title, airline, name or the registration of an aircraft using the map, 0.8 in the type code, 0.6 in the type's model; times 1 as a whole word (no letter or digit beside it), 0.75 at a word's start, 0.5 inside one. The whole search scores 1 as the title, 0.75 when the title starts with it (ending where a word does), 0.5 as whole words elsewhere in the title, else 0.25 when the title starts with its first word, else 0.
 
@@ -489,7 +634,7 @@ Usual letters by ICAO type code prefix (`SeatMaps.usual`): 3-3 narrow bodies by 
 - Nose and tail (per deck): where the walls reach full width, or where the narrowing starts, steps by a cell, the width at the front or back by a percent, from what is drawn: the type's, else the nose from 3 m back and the tail from four fifths of the way back, to 80%. Straight walls set a full width when the type has its own nose or narrowing there, else take the map's own away; going back to the type's takes the map's own away.
 - Undo and redo keep 200 changes; a new change ends what could be redone. The editor draws a map by its type, else the aircraft's.
 
-**Sharing.** A seat map file, `<label> seat map.json` (without a name, `<airline> <type> seat map.json`, the map's, else its aircraft's), is `{"format": "arctern-seat-map", "version": 2, "airline", "model", "typeCode", "seatMap": {…}}`: `airline` and `typeCode` the map's, else its aircraft's; `model` its aircraft's, empty from Settings; `seatMap` as in [backups](#manifest-fields), without the registration or the user's seats. Version 1 is read as an [old map](#seat-maps). Reading one refuses a ZIP (a seat map package or a backup), more than 1 MiB, another format, a newer version or a map breaking the rules above; a map without an airline or type takes the file's. A picture is a PNG at 3 pixels per dp, each deck 390 dp wide (wider for a wide cabin). Both go out through the exports folder, or are saved under the same name. A map can be shared with one of the user's other aircraft of its type (its own, else its aircraft's), its airline first (an aircraft's airline and type as a new map takes them, from its flights when its details have none), five at most; the one picked stops using its own map, which stays.
+**Sharing.** A seat map file, `<label> seat map.json` (without a name, `<airline> <type> seat map.json`, the map's, else its aircraft's), is `{"format": "arctern-seat-map", "version": 2, "airline", "model", "typeCode", "seatMap": {…}}`: `airline` and `typeCode` the map's, else its aircraft's; `model` its aircraft's, empty from Settings; `seatMap` as in [backups](#manifest-fields), without the registration or the user's seats. Version 1 is read as an [old map](#seat-maps). Reading one refuses a ZIP (a seat map package or a backup), more than 1 MiB, another format, a newer version or a map breaking the rules above; a map without an airline or type takes the file's. A picture is a PNG at 3 pixels per dp, each deck 390 dp wide (wider for a wide cabin). Both go out through the exports folder and Android's share sheet, which offers Save to device ([exports](#json-export)). From its ⋮ menu, a map can be used for one of the user's other aircraft of its type (its own, else its aircraft's), its airline first (an aircraft's airline and type as a new map takes them, from its flights when its details have none); the one picked stops using its own map, which stays.
 ## Import merging and conflicts
 
 `importNow` (CSV imports, backup Add) enriches the parsed flights, sorts them into merged, conflicting and added (`FlightMerge.plan`; Replace adds all), applies the [connection rule](#where-the-rule-is-applied), saves and reports.
@@ -590,13 +735,13 @@ A Replace import replaces every flight and deletes all tracks.
 
 ### JSON export
 
-`Csv.toJson`: an array of flight objects; it **cannot be imported**. Keys: `id`, `flightDate`, `flightNumber`, `airlineIata`, `airlineName`, `departureIata`, `arrivalIata`, `aircraftType`, `seatNumber`, `cabinClass`, `seatType`, `flightReason`, `notes`, `distance`, `depTimeUtc`, `arrTimeUtc`, `depTimeLocal`, `arrTimeLocal`, `actualDepTimeUtc`, `actualArrTimeUtc`, `takeoffTimeUtc`, `landingTimeUtc`, terminals, gates, runways, `baggageBelt`, `bookingReference`, `divertedTo`, `operatingAirline`, `operatingFlightNumber`, `price` and `priceCurrency` (the [total](#totals), or null and empty), `paymentBreakdown`, `purchaseDate` (the earliest payment date), `cancelled`, `scheduledTimesEstimated`, `connectionFlight`. UTC times are ISO instants or null; `…Local` holds waiting scheduled times as `yyyy-MM-dd HH:mm`; RFC 8259 escaping. File names: `arctern-export-<date>.csv`/`.json`, `arctern-backup-<date>.zip`. A save that fails, or is stopped before it ends, removes the file it began (`DocumentsContract.deleteDocument`, else `ContentResolver.delete`; where neither is allowed the message says the unfinished file is still there) and says "Couldn't save the <what>: …"; running out of memory while writing is caught only there and in Share full backup ("there wasn't enough memory. Close Arctern and try again"). Share full backup deletes its unfinished file from the exports folder.
+`Csv.toJson`: an array of flight objects; it **cannot be imported**. Keys: `id`, `flightDate`, `flightNumber`, `airlineIata`, `airlineName`, `departureIata`, `arrivalIata`, `aircraftType`, `seatNumber`, `cabinClass`, `seatType`, `flightReason`, `notes`, `distance`, `depTimeUtc`, `arrTimeUtc`, `depTimeLocal`, `arrTimeLocal`, `actualDepTimeUtc`, `actualArrTimeUtc`, `takeoffTimeUtc`, `landingTimeUtc`, terminals, gates, runways, `baggageBelt`, `bookingReference`, `divertedTo`, `operatingAirline`, `operatingFlightNumber`, `price` and `priceCurrency` (the [total](#totals), or null and empty), `paymentBreakdown`, `purchaseDate` (the earliest payment date), `cancelled`, `scheduledTimesEstimated`, `connectionFlight`. UTC times are ISO instants or null; `…Local` holds waiting scheduled times as `yyyy-MM-dd HH:mm`; RFC 8259 escaping. File names: `arctern-export-<date>.csv`/`.json`, `arctern-backup-<date>.zip`. A save that fails, or is stopped before it ends, removes the file it began (`DocumentsContract.deleteDocument`, else `ContentResolver.delete`; where neither is allowed the message says the unfinished file is still there) and says "Couldn't save the <what>: …"; running out of memory while writing is caught only there and in Share full backup ("there wasn't enough memory. Close Arctern and try again"). Share full backup deletes its unfinished file from the exports folder. Every share sheet Arctern opens (`shareFile`) offers **Save to device**: from Android 14 a button of the sheet (`EXTRA_CHOOSER_CUSTOM_ACTIONS`), before that the first entry of its list (`EXTRA_INITIAL_INTENTS`). It opens `SaveCopyActivity` (not exported, no screen of its own), which takes a file of the exports folder by name only, asks where to keep it under that name and copies it there.
 
 ## Full backup (ZIP)
 
 ### Layout
 
-`util/Backup.kt`: a deflated ZIP with `arctern.json` (manifest), `flights.csv` (for spreadsheets, never read back), `tracks/<n>-<name>`, `airline-icons/<KEY>.<png|json|svg>` and `aircraft-photos/<aircraftId>.jpg`. The manifest is compact JSON (no spaces or line breaks; an indented one, as earlier versions wrote, is read alike), written a part at a time (each flight, aircraft and seat map made into JSON as it is written) and read the same way (each top-level array's elements kept as text and made into objects one at a time as they are used), never as one text or one JSON object. A write that fails stops with the ZIP unfinished (no central directory), so what was written never opens as a backup.
+`util/Backup.kt`: a deflated ZIP with `arctern.json` (manifest), `flights.csv` (for spreadsheets, never read back), `dashboard.json` (the [Dashboard's notes](#dashboard) on the backup's flights, as in `filesDir`; only when there are some; one that can't be read is left out), `passport-photo.jpg` (the [passport's](#flight-passport) photo, when there is one; read up to `MAX_PHOTO_BYTES`), `tracks/<n>-<name>`, `airline-icons/<KEY>.<png|json|svg>` and `aircraft-photos/<aircraftId>.jpg`. The manifest is compact JSON (no spaces or line breaks; an indented one, as earlier versions wrote, is read alike), written a part at a time (each flight, aircraft and seat map made into JSON as it is written) and read the same way (each top-level array's elements kept as text and made into objects one at a time as they are used), never as one text or one JSON object. A write that fails stops with the ZIP unfinished (no central directory), so what was written never opens as a backup.
 
 ### Manifest fields
 
@@ -609,7 +754,7 @@ A Replace import replaces every flight and deletes all tracks.
   - Old, with `features: [{before, kind: "exit" | "galley" | "lavatory"}]` instead of `places` (all on the main deck): a one-line place per `before`, with lavatories over the outer blocks of the row's section and a galley over the blocks between, or across when there are none (two blocks: a lavatory over the first, a galley over the second; one: the lavatory's line, then the galley's), and exit doors in both walls of the first line (exits alone: an empty line).
 - `tracks`: `[{flightId, name, file}]` for flights in the backup: the original file, or a regenerated GPX 1.1 without altitudes or times. Entry names: the base name, `:*?"<>|` and control characters as `_`, at most 100 characters, else `track.gpx`.
 - `airlineIcons`: `[{airline, file}]`.
-- `settings`: groups `appearance`, `units`, `card`, `online` with the [preference keys](#settings-and-stored-state) (`online` without `chosen`; `flighteraKey` only when set), and `map` with `view` and `markerColor` (`#RRGGBB`). Missing or unknown values and a blank key keep the current setting; `style` and `lineColor` are ignored.
+- `settings`: groups `appearance`, `units`, `card`, `online` with the [preference keys](#settings-and-stored-state) (`online` without `chosen`; `flighteraKey` only when set), `passport` (`{personal, surname, givenNames, shown: [key, …]}`), and `map` with `view` and `markerColor` (`#RRGGBB`). Missing or unknown values and a blank key keep the current setting; `style` and `lineColor` are ignored.
 
 ### Opening and validation
 
@@ -619,9 +764,9 @@ A file starting `PK\x03\x04` is a ZIP. Decompressed size caps: `MAX_ENTRY_BYTES 
 
 Icons come first; then, for a backup, the edit history is cleared.
 
-**Replace all** (also the welcome screen's restore): the backup's icons, if any, replace all the user's. One transaction stores the flights with their ids ([connection rule](#where-the-rule-is-applied)) and the backup's payment methods, payees, aircraft and seat maps, replacing the user's, ids kept (a map without a type takes that of the first aircraft using it with one); then the aircraft photos; only then are aircraft with nothing but a registration deleted. A backup without `paymentMethods` or `aircraft` keys has none of these: the user's are kept, its prices matched to them as on Add. All existing tracks and photos are deleted; `resolvePendingTimes` runs; settings are applied; each track with at least 2 points is saved and re-measured.
+**Replace all** (also the welcome screen's restore): the backup's icons, if any, replace all the user's. One transaction stores the flights with their ids ([connection rule](#where-the-rule-is-applied)) and the backup's payment methods, payees, aircraft and seat maps, replacing the user's, ids kept (a map without a type takes that of the first aircraft using it with one); then the aircraft photos; only then are aircraft with nothing but a registration deleted. A backup without `paymentMethods` or `aircraft` keys has none of these: the user's are kept, its prices matched to them as on Add. All existing tracks and photos are deleted; `resolvePendingTimes` runs; the Dashboard's notes become the backup's; settings are applied (with a `passport` group, the passport's photo becomes the backup's, or none); each track with at least 2 points is saved and re-measured.
 
-**Add:** icons only for airlines without one; flights through [`importNow`](#import-merging-and-conflicts), their payments first matched to the user's methods and payees (`FlightRepository.adopt`). Each aircraft fills in what the user's with its registration lacks (one is made if there is none), its photo and seat map only where the user's has none (a map shared in the backup stays shared). A backup map is added unless the user has it (equal but for its id); its aircraft then use the user's. Settings are not applied.
+**Add:** icons only for airlines without one; flights through [`importNow`](#import-merging-and-conflicts), their payments first matched to the user's methods and payees (`FlightRepository.adopt`). A flight's Dashboard note follows it: onto the flight it matched only when that has none, none for a flight in conflict. Each aircraft fills in what the user's with its registration lacks (one is made if there is none), its photo and seat map only where the user's has none (a map shared in the backup stays shared). A backup map is added unless the user has it (equal but for its id); its aircraft then use the user's. Settings are not applied.
 
 ### Icon packs
 
@@ -631,7 +776,7 @@ Same ZIP and manifest, `format: "arctern-airline-icons"`; only icons are read; k
 
 Same ZIP and manifest, `format: "arctern-seat-maps"`; `seatMaps: [{file}]` names its entries (each once; missing ones left out), each a [seat map file](#seat-maps), read as one shared from the app. Nothing else is read; flights, icons, settings and the edit history stay. Modes: Add, Replace matching.
 
-Each map, in the package's order, named as in its file (unnamed: as a new map would be), is added unless one of the user's maps has its airline and name (ignoring case and surrounding spaces, `SeatMaps.withName`). Then (`SeatMaps.planPack`): if the two are the same but for their names' case, the user's stays as it is; else Replace matching replaces it with the package's, keeping its id, airline, name, and its type when the package's has none, and sets the seats per cabin of the aircraft using it to the new counts; else it is kept. Left out and counted: an unreadable or non-seat-map file, a map without a seat, a second map of a name the package already added or matched. Maps are read, compared and saved one at a time, all in one transaction.
+Each map, in the package's order, named as in its file (unnamed: as a new map would be), is added unless one of the user's maps has its airline and name (ignoring case and surrounding spaces, `SeatMaps.withName`). Then (`SeatMaps.planPack`): if the two are the same but for their names' case, the user's stays as it is; else Replace matching replaces it with the package's, keeping its id, airline, name, and its type when the package's has none (the aircraft using it keep their seats per cabin); else it is kept. Left out and counted: an unreadable or non-seat-map file, a map without a seat, a second map of a name the package already added or matched. Maps are read, compared and saved one at a time, all in one transaction.
 
 ## Airline icons
 

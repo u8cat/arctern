@@ -51,7 +51,6 @@ import pl.u8cat.arctern.ui.rememberBeat
 import pl.u8cat.arctern.ui.PanelCard
 import pl.u8cat.arctern.ui.SectionHeader
 import pl.u8cat.arctern.util.CardSettings
-import pl.u8cat.arctern.util.Emissions
 import pl.u8cat.arctern.util.Format
 import pl.u8cat.arctern.util.Milestones
 import pl.u8cat.arctern.util.Stats
@@ -274,7 +273,7 @@ internal fun DelayPanel(
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SectionHeader("Delays")
             if (delays.count == 0) {
-                FinePrint("Add the actual arrival or landing time to your flights to see their delays.")
+                FinePrint("Delays show once flights have an actual arrival or landing time.")
                 return@Column
             }
             InfoRow("Average delay", Format.duration(delays.averageLateMinutes.roundToInt()).let { if (it == "—") "0${Format.UNIT_SPACE}m" else it })
@@ -303,46 +302,3 @@ internal fun DelayPanel(
         }
     }
 }
-
-/** The passenger's share of the flights' greenhouse gases. */
-@Composable
-internal fun EmissionsPanel(amount: Emissions.Amount, flights: Int) {
-    PanelCard {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            SectionHeader("Emissions")
-            if (amount.flights == 0) {
-                FinePrint("No flight with a distance yet.")
-                return@Column
-            }
-            InfoRow("Carbon dioxide (CO₂)", Format.mass(amount.co2))
-            // The gases' own masses (methane's is rough: two digits); the climate impact adds them all up as CO₂e.
-            InfoRow("Methane (CH₄)", Format.mass(amount.ch4Mass, significant = 2))
-            InfoRow("Nitrous oxide (N₂O)", Format.mass(amount.n2oMass, significant = 3))
-            InfoRow("Climate impact", Format.mass(amount.withNonCo2) + " CO₂e",
-                note = "CO₂e: the CO₂ that would warm the climate as much. Includes the warming effect of contrails " +
-                    "and other emissions at altitude")
-            FinePrint(
-                "Your share as a passenger, by distance and class, estimated with the UK government's emission factors" +
-                    (if (amount.flights < flights) "; " + (flights - amount.flights).let { n -> if (n == 1) "1 flight without a distance is left out" else "$n flights without a distance are left out" } else "") + "."
-            )
-        }
-    }
-}
-
-/** Milestones, newest first. */
-@Composable
-internal fun MilestoneList(items: List<Milestones.Milestone>, max: Int, onFlightClick: (Flight) -> Unit) {
-    if (items.isEmpty()) return
-    var showAll by rememberSaveable { mutableStateOf(false) }
-    val newest = items.asReversed()
-    val visible = if (showAll) newest else newest.take(max)
-    PanelCard {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            SectionHeader("Milestones") {
-                if (items.size > max) TextButton(onClick = { showAll = !showAll }) { Text(if (showAll) "Show less" else "See all (${items.size})") }
-            }
-            for (m in visible) InfoRow(m.text, Format.date(m.flight.flightDate), note = flightLabel(m.flight), onClick = { onFlightClick(m.flight) })
-        }
-    }
-}
-

@@ -102,6 +102,22 @@ object SeatMaps {
         return best
     }
 
+    /**
+     * An aircraft's seats ([Aircraft.seats], [current] as typed) once it uses [map]: the map's counts only when it has
+     * none, else its own, so a map picked by mistake doesn't overwrite seats the user has.
+     */
+    fun seatsWith(current: String, map: SeatMap): String = if (current.isBlank()) map.seatsText else current
+
+    /** What choosing [map] does to an aircraft's seats ([current]); null when they are the map's already. */
+    fun seatsNote(current: String, map: SeatMap): String? {
+        val mine = Aircraft.parseSeats(current)
+        return when {
+            current.isBlank() -> if (map.total > 0) "Its seats become ${map.seatsText}." else null
+            mine == map.seatsText -> null
+            else -> "Its seats stay ${mine ?: current.trim()}; the map has ${map.seatsText.ifEmpty { "none" }}."
+        }
+    }
+
     /** [map]'s type: its own ([SeatMap.typeCode]), else that of the first of [users] (aircraft using it) with one ([typeCode]). */
     fun typeOf(map: SeatMap, users: List<Aircraft>, flights: List<Flight>, ref: ReferenceData?): String =
         map.typeCode.ifBlank { users.firstNotNullOfOrNull { a -> typeCode(a, flights, ref).takeIf { it.isNotBlank() } }.orEmpty() }

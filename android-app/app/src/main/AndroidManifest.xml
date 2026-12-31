@@ -27,6 +27,13 @@
             </intent-filter>
         </activity>
 
+        <!-- "Save to device" in Arctern's share sheets: asks where, copies an export there. -->
+        <activity
+            android:name=".SaveCopyActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

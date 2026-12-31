@@ -329,7 +329,7 @@ internal fun AirlineIconSheet(f: Flight, onDismiss: () -> Unit) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(f.airlineName.ifEmpty { key }, fontSize = 18.sp, fontWeight = FontWeight.Medium)
                     val which = when {
-                        hasOwn -> "your icon"
+                        hasOwn -> "my icon"
                         AirlineIcons.bundled(f) != null -> "built-in icon"
                         else -> "no icon of its own yet"
                     }
@@ -351,7 +351,7 @@ internal fun AirlineIconSheet(f: Flight, onDismiss: () -> Unit) {
                 Text("Arctern can't read that file as an image.", style = MaterialTheme.typography.bodySmall, color = colors.error)
             }
             Text(
-                "Your icon is shown for every flight with this airline. It stays on this device and goes into your backups.",
+                "The chosen icon is shown for every flight with this airline. It stays on this device and goes into your backups.",
                 modifier = Modifier.padding(top = 4.dp),
                 fontSize = 12.sp,
                 color = colors.onSurfaceVariant,

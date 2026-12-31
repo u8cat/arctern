@@ -1,7 +1,9 @@
 package pl.u8cat.arctern.util
 
 import pl.u8cat.arctern.data.Aircraft
+import pl.u8cat.arctern.data.DashboardNotes
 import pl.u8cat.arctern.data.Flight
+import pl.u8cat.arctern.data.FlightNote
 import pl.u8cat.arctern.data.Payee
 import pl.u8cat.arctern.data.Payment
 import pl.u8cat.arctern.data.PaymentBook
@@ -51,6 +53,7 @@ object Backup {
     const val VERSION = 1
     const val MANIFEST = "arctern.json"
     const val CSV = "flights.csv"
+    const val PASSPORT_PHOTO = "passport-photo.jpg"
 
     /** Largest file read from a backup, against damaged or hostile archives (a 15 h GPX track is ~10 MB). */
     const val MAX_ENTRY_BYTES = 256L shl 20
@@ -99,8 +102,11 @@ object Backup {
         book: PaymentBook = PaymentBook(),
         aircraft: List<AircraftEntry> = emptyList(),
         seatMaps: List<SeatMap> = emptyList(),
+        dashboard: Map<String, FlightNote> = emptyMap(),
+        passportPhoto: (() -> ByteArray)? = null,
     ) {
         val ids = flights.map { it.id }.toSet()
+        val notes = dashboard.filterKeys { it in ids }
         val kept = tracks.filter { it.flightId in ids }
         val paths = kept.mapIndexed { i, t -> "tracks/${i + 1}-${safeName(t.fileName)}" }
         val photoPaths = aircraft.map { a -> if (a.photo != null) "aircraft-photos/${a.aircraft.id}.jpg" else "" }
@@ -131,6 +137,13 @@ object Backup {
             entry(MANIFEST) { writeManifest(it, manifest) }
             entry(CSV) { it.write(Csv.serialize(flights, book)) }
             kept.forEachIndexed { i, t -> t.text().let { track -> entry(paths[i]) { it.write(track) } } }
+            // The Dashboard's notes: a part of their own, never mixed into the flights.
+            if (notes.isNotEmpty()) entry(DashboardNotes.FILE) { it.write(DashboardNotes.toJson(notes).toString()) }
+            passportPhoto?.let { photo ->
+                zip.putNextEntry(ZipEntry(PASSPORT_PHOTO))
+                zip.write(photo())
+                zip.closeEntry()
+            }
             icons.forEach {
                 zip.putNextEntry(ZipEntry(iconPath(it.key, it.file)))
                 zip.write(it.png())
@@ -205,7 +218,13 @@ object Backup {
         /** A seat map package: seat maps only, read with [packMaps]. */
         val seatMapsOnly: Boolean = false,
         private val mapFiles: List<ZipEntry> = emptyList(),
+        /** The Dashboard's notes on the backup's flights (backups from 0.1.7 on). */
+        val dashboard: Map<String, FlightNote> = emptyMap(),
+        private val passportPhotoEntry: ZipEntry? = null,
     ) : Closeable {
+        /** The photo of the passport's data page, or null (none, or too large to be one). */
+        fun passportPhoto(): ByteArray? = passportPhotoEntry?.let { runCatching { readBytes(zip, it, MAX_PHOTO_BYTES) }.getOrNull() }
+
         /** An aircraft's photo from the backup, or null (none, or too large to be one). */
         fun photo(a: Aircraft): ByteArray? = photos[a.id]?.let { runCatching { readBytes(zip, it, MAX_PHOTO_BYTES) }.getOrNull() }
 
@@ -317,9 +336,15 @@ object Backup {
             val seatMaps = manifest.objects("seatMaps").mapNotNull { o ->
                 o.optLong("id").takeIf { it > 0 }?.let { id -> SeatMaps.fromJson(o, id, SeatMaps.usersType(aircraft.filter { it.seatMapId == id }, linked, ref)) }
             }.toList()
+            // The Dashboard's notes, a part of their own; one that can't be read is left out.
+            val dashboard = zip.getEntry(DashboardNotes.FILE)?.takeIf { !it.isDirectory }?.let { e ->
+                runCatching { DashboardNotes.fromJson(JSONObject(read(zip, e, MAX_ICON_BYTES))).filterKeys { it in ids } }.getOrNull()
+            }.orEmpty()
             return Archive(
                 zip, paid, tracks, connectionsKnown, icons, iconsOnly, settings, book, aircraft, photos, seatMaps,
                 hasBook = manifest.has("paymentMethods") || manifest.has("aircraft"),
+                dashboard = dashboard,
+                passportPhotoEntry = zip.getEntry(PASSPORT_PHOTO)?.takeIf { !it.isDirectory },
             )
         } catch (e: Exception) {
             zip.close()

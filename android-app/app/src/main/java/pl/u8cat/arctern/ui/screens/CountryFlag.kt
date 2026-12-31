@@ -26,7 +26,7 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun CountryFlag(country: String, iata: String, modifier: Modifier = Modifier, height: Dp = 14.dp) {
     val context = LocalContext.current
-    val flag by produceState<SVG?>(null, country, iata) {
+    val flag by produceState(Flags.cached(country, iata), country, iata) {
         value = withContext(Dispatchers.IO) { Flags.flag(context, country, iata) }
     }
     val edge = MaterialTheme.colorScheme.outline

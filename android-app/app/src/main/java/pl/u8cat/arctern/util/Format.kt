@@ -27,6 +27,19 @@ object Format {
     fun date(millis: Long, style: DateStyle = Units.dates): String =
         dateFormatter(style, weekday = false).format(Instant.ofEpochMilli(millis).atOffset(ZoneOffset.UTC))
 
+    /** A date's weekday, short and in capitals, and its day of the month, for a date block: "FRI", "14". */
+    fun weekdayShort(millis: Long): String =
+        DateTimeFormatter.ofPattern("EEE", Locale.getDefault()).format(Instant.ofEpochMilli(millis).atOffset(ZoneOffset.UTC)).uppercase(Locale.getDefault())
+
+    fun dayOfMonth(millis: Long): String = Instant.ofEpochMilli(millis).atOffset(ZoneOffset.UTC).dayOfMonth.toString()
+
+    /** A date with its weekday but not its year, in the order of the user's dates: "Wed, Dec 31" or "Wed 31 Dec". */
+    fun dateShort(millis: Long): String {
+        val monthFirst = Units.dates == DateStyle.MONTH_DAY_YEAR || Units.dates == DateStyle.MONTH_SLASH
+        return DateTimeFormatter.ofPattern(if (monthFirst) "EEE, MMM d" else "EEE d MMM", Locale.getDefault())
+            .format(Instant.ofEpochMilli(millis).atOffset(ZoneOffset.UTC))
+    }
+
     /** A date with its weekday: "Fri, Mar 14, 2025", "Fri 14 Mar 2025"… */
     fun dateWithWeekday(millis: Long): String =
         dateFormatter(Units.dates, weekday = true).format(Instant.ofEpochMilli(millis).atOffset(ZoneOffset.UTC))
@@ -90,6 +103,16 @@ object Format {
         val hours = "%,d".format(numberLocale, h)
         // "8 h 51 m": hours and minutes kept together on one line too.
         return if (h == 0) "$m${UNIT_SPACE}m" else if (m == 0) "$hours${UNIT_SPACE}h" else "$hours${UNIT_SPACE}h\u00A0$m${UNIT_SPACE}m"
+    }
+
+    /**
+     * How long until a flight leaves, [minutes] from now:
+       hours and minutes within 1 day ("In 12 h 47 m"),
+       whole days otherwise ("In 12 days"), each rounded down.
+     */
+    fun countdown(minutes: Long): String = when {
+        minutes < 24 * 60 -> "In " + duration(minutes.coerceAtLeast(1).toInt())
+        else -> (minutes / (24 * 60)).let { days -> "In $days day" + if (days == 1L) "" else "s" }
     }
 
     /** Whether times are shown on a 24-hour clock ([Units.clock]). */

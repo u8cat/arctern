@@ -373,7 +373,7 @@ private fun flightTiles(taken: List<Flight>): List<Tile> {
     if (taken.isEmpty()) return emptyList()
     val count = "${taken.size} flight${if (taken.size == 1) "" else "s"}"
     return listOf(
-        Tile(Icons.Outlined.Leaderboard, "Your flights", count, "${Format.distance(taken.sumOf { it.distance })} on it"),
+        Tile(Icons.Outlined.Leaderboard, "My flights", count, "${Format.distance(taken.sumOf { it.distance })} on it"),
         Tile(Icons.Outlined.History, "Last flown", Format.date(taken.last().flightDate),
             if (taken.size > 1) "First " + Format.date(taken.first().flightDate) else ""),
     )
@@ -404,7 +404,7 @@ private fun FlightsCard(flights: List<Flight>, onFlight: ((Flight) -> Unit)?) {
     val colors = MaterialTheme.colorScheme
     PanelCard(contentPadding = PaddingValues(start = 8.dp, top = 16.dp, end = 8.dp, bottom = 8.dp)) {
         Text(
-            "Your flights on it", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+            "My flights on it", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(start = 8.dp, bottom = 4.dp),
         )
         if (flights.isEmpty()) Text("None yet.", color = colors.onSurfaceVariant, modifier = Modifier.padding(8.dp))
@@ -451,6 +451,8 @@ private fun AircraftEditScreen(a: Aircraft, vm: ArcternViewModel, onClose: () ->
     var credit by remember(a.id) { mutableStateOf(a.photoCredit) }
     var seatMapId by remember(a.id) { mutableStateOf(a.seatMapId) }
     var choosingMap by remember(a.id) { mutableStateOf(false) }
+    // A map picked from the list, shown first to confirm.
+    var previewing by remember(a.id) { mutableStateOf<SeatMap?>(null) }
     // A photo picked here, or the one there was taken away; both kept only with Save.
     var newPhoto by remember(a.id) { mutableStateOf<ByteArray?>(null) }
     var photoRemoved by remember(a.id) { mutableStateOf(false) }
@@ -541,7 +543,7 @@ private fun AircraftEditScreen(a: Aircraft, vm: ArcternViewModel, onClose: () ->
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     differing.forEach { v ->
                         Text("${v.label}: ${v.found}", style = MaterialTheme.typography.bodyMedium)
-                        Text("Yours: ${v.current}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Mine: ${v.current}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             },
@@ -574,7 +576,7 @@ private fun AircraftEditScreen(a: Aircraft, vm: ArcternViewModel, onClose: () ->
                     items(sorted, key = { it.id }) { m ->
                         Row(
                             Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
-                                .clickable { seatMapId = m.id; seats = m.seatsText; choosingMap = false }.padding(vertical = 8.dp, horizontal = 4.dp),
+                                .clickable { previewing = m }.padding(vertical = 8.dp, horizontal = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             RadioButton(selected = m.id == seatMapId, onClick = null)
@@ -588,6 +590,14 @@ private fun AircraftEditScreen(a: Aircraft, vm: ArcternViewModel, onClose: () ->
                 }
             },
             confirmButton = { TextButton(onClick = { choosingMap = false }) { Text("Cancel") } },
+        )
+    }
+    previewing?.let { m ->
+        SeatMapPreviewDialog(
+            m, titleOf(m), SeatMaps.typeOf(m, all.filter { it.seatMapId == m.id }, flights, ref).ifBlank { typeCode.trim().uppercase() },
+            SeatMaps.seatsNote(seats, m), "Use this map",
+            onConfirm = { seatMapId = m.id; seats = SeatMaps.seatsWith(seats, m); previewing = null; choosingMap = false },
+            onDismiss = { previewing = null },
         )
     }
     Scaffold(
@@ -791,7 +801,7 @@ internal fun age(built: String, today: LocalDate = LocalDate.now(ZoneOffset.UTC)
 }
 
 /** A picked image, turned upright, at most [PHOTO_MAX_PX] on its longer side, as JPEG; null if it can't be read. */
-private fun preparePhoto(context: Context, uri: Uri): ByteArray? {
+internal fun preparePhoto(context: Context, uri: Uri): ByteArray? {
     val bitmap: Bitmap = if (Build.VERSION.SDK_INT >= 28) {
         // ImageDecoder applies the camera's EXIF orientation.
         ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->

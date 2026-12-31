@@ -400,7 +400,8 @@ fun FlightFormScreen(
     var divertedTo by remember { mutableStateOf(editing?.divertedTo ?: "") }
     val operatingShown = remember(editing) { editing?.let { it.operatingAirlineCode.ifEmpty { it.operatingAirlineName } } ?: "" }
     var operatingAirline by remember { mutableStateOf(operatingShown) }
-    var operatingNumber by remember { mutableStateOf(editing?.operatingFlightNumber ?: "") }
+    // Its digits only, as the flight number's: the operating airline's code goes before them (see `operatingDesignator`).
+    var operatingDigits by remember { mutableStateOf(editing?.operatingFlightNumber?.let { flightDigitsOf(it) } ?: "") }
 
     val airportOpts = remember(ref) { ref?.let { airportSuggestions(it) } ?: emptyList() }
     // The airlines of the flight's date: ended ones too, under the name they had then.
@@ -413,6 +414,14 @@ fun FlightFormScreen(
     }
     val designator = if (editing != null && airline == airlineShown) keptDesignator
     else Csv.extractCode(airline, 2).takeIf { it.length in 2..3 } ?: keptDesignator
+    // The same for the operating flight number: the operating airline picked (or typed as a code), else the code its
+    // number had, else the operating airline's code.
+    val keptOperatingDesignator = remember(editing) {
+        editing?.let { Enricher.designator(it.operatingFlightNumber) ?: it.operatingAirlineCode }.orEmpty()
+    }
+    val operatingDesignator = if (editing != null && operatingAirline == operatingShown) keptOperatingDesignator
+    else Csv.extractCode(operatingAirline, 2).takeIf { it.length in 2..3 } ?: keptOperatingDesignator
+    val operatingNumber = if (operatingDigits.isEmpty()) "" else operatingDesignator + operatingDigits
     // The price's currency as a code: picked from the list, or typed ("eur"); blank when what is typed isn't one.
     fun currencyCode(): String = priceCurrency.trim().uppercase(Locale.ROOT).takeIf { it.matches(Regex("[A-Z]{3}")) }.orEmpty()
     val planeOpts = remember(ref) { ref?.let { typeSuggestions(planeSuggestions(it)) } ?: emptyList() }
@@ -513,7 +522,7 @@ fun FlightFormScreen(
             divertedTo = Csv.extractCode(divertedTo).ifEmpty { divertedTo.trim().uppercase(Locale.ROOT) },
             operatingAirlineCode = operatingCode,
             operatingAirlineName = if (operatingCode.isEmpty()) operatingAirline.trim() else "",
-            operatingFlightNumber = operatingNumber.uppercase(Locale.ROOT).filterNot { it.isWhitespace() },
+            operatingFlightNumber = operatingNumber,
             confirmed = confirmed,
             trackDistance = editing?.trackDistance, // the track stays attached
             scheduledEstimated = estimated,
@@ -613,7 +622,7 @@ fun FlightFormScreen(
         flightDate, flightDigits, airline, dep, arr, aircraft, registration, seat, cabinClass, seatType, flightReason, notes,
         dataSource, confirmed, times.toList(), shownDates, depTerminal, depGate, depRunway, arrTerminal, arrGate, arrRunway,
         baggageBelt, booking, advanced, drafts, price, priceCurrency, priceDate, cancelled, estimated, divertedTo,
-        operatingAirline, operatingNumber,
+        operatingAirline, operatingDigits,
     )
     var formAtStart by remember { mutableStateOf<List<Any?>?>(null) }
     LaunchedEffect(datesChecked) { if (datesChecked && formAtStart == null) formAtStart = formNow }
@@ -896,9 +905,18 @@ fun FlightFormScreen(
                 "status" in open, { toggle("status") },
             ) {
                 AutoCompleteField("Operating airline (codeshare)", operatingAirline, { operatingAirline = it }, airlineOpts)
-                SmallField("Operating flight number", operatingNumber, { operatingNumber = it }, Modifier.fillMaxWidth())
+                // Digits only; the operating airline's code stands before them, as on the flight number.
+                OutlinedTextField(
+                    value = operatingDigits,
+                    onValueChange = { operatingDigits = it.filter(Char::isDigit).take(4) },
+                    label = { Text("Operating flight number") },
+                    prefix = if (operatingDesignator.isEmpty()) null else { { Text(operatingDesignator) } },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 CheckRow("Cancelled", cancelled, { cancelled = it },
-                    info = "Cancelled flights stay in your list but are left out of statistics and the map.")
+                    info = "Cancelled flights stay in the list but are left out of statistics and the map.")
                 AutoCompleteField("Diverted to", divertedTo, { divertedTo = it }, airportOpts)
             }
             FoldedSection(

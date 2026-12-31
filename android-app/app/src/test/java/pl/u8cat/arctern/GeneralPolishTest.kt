@@ -123,12 +123,12 @@ class GeneralPolishTest {
             ImportCheck.summary(report(71, tracks = 1, icons = 2), replace = true, backup = true, settings = true),
         )
         assertEquals(
-            "Imported 4 flights: 2 new, 1 merged with entries you had, 1 to decide; 3 tracks attached.",
+            "Imported 4 flights: 2 new, 1 merged with existing entries, 1 to decide; 3 tracks attached.",
             ImportCheck.summary(report(4, merged = 1, conflicts = 1, tracks = 3), replace = false, backup = true),
         )
         // All merged: no "0 new".
         assertEquals(
-            "Imported 5 flights: 5 merged with entries you had. 1 flight is marked as possibly wrong in My Flights.",
+            "Imported 5 flights: 5 merged with existing entries. 1 flight is marked as possibly wrong in My Flights.",
             ImportCheck.summary(report(5, merged = 5, marked = 1), replace = false, backup = true),
         )
         assertEquals("Restored the backup, which has no flights.", ImportCheck.summary(report(0), replace = true, backup = true))
@@ -153,7 +153,7 @@ class GeneralPolishTest {
     @Test
     fun addingABackup_saysWhichSeatMapsWereAdded_andWhichTheUserHad() {
         assertEquals(
-            "Imported 4 flights: 3 new, 1 merged with entries you had; 2 tracks attached. Added 5 seat maps; 2 of yours were the same already.",
+            "Imported 4 flights: 3 new, 1 merged with existing entries; 2 tracks attached. Added 5 seat maps; 2 were already here.",
             ImportCheck.summary(report(4, merged = 1, tracks = 2, seatMaps = 5, seatMapsHad = 2), replace = false, backup = true),
         )
         assertEquals(
@@ -161,7 +161,7 @@ class GeneralPolishTest {
             ImportCheck.summary(report(1, icons = 1, seatMaps = 1), replace = false, backup = true),
         )
         assertEquals(
-            "Imported 3 flights: 3 merged with entries you had. No seat maps were added; 1 of yours was the same already.",
+            "Imported 3 flights: 3 merged with existing entries. No seat maps were added; 1 was already here.",
             ImportCheck.summary(report(3, merged = 3, seatMapsHad = 1), replace = false, backup = true),
         )
         assertEquals("The backup has no flights to add. Added 2 seat maps.", ImportCheck.summary(report(0, seatMaps = 2), replace = false, backup = true))

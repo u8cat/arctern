@@ -258,7 +258,7 @@ private fun IssuesCard(flight: Flight, issues: List<Connections.Issue>) {
             }
             if (flight.confirmed && issues.any { it.level == Connections.Level.WARNING }) {
                 Text(
-                    "You confirmed this flight's data is accurate, so My Flights doesn't show its ⚠️.",
+                    "This flight's data is confirmed as accurate, so My Flights doesn't show its ⚠️.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -636,7 +636,7 @@ private fun NumbersCard(f: Flight, milestones: List<String>, taxi: TaxiTimes?, d
             add((if (FlightTimes.durationEstimated(f)) "~" else "") + Format.duration(it) to "Gate to gate")
         }
         FlightTimes.span(f.takeoffUtc, f.landingUtc)?.takeIf { it > 0 }?.let { add(Format.duration(it) to "In the air") }
-        Emissions.of(f)?.let { add("~" + Format.mass(it.co2) to "CO₂ for your seat") } // an estimate, always
+        Emissions.of(f)?.let { add("~" + Format.mass(it.co2) to "CO₂ for my seat") } // an estimate, always
     }
     if (numbers.isEmpty() && milestones.isEmpty()) return
     PanelCard {

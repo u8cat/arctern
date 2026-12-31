@@ -63,8 +63,6 @@ import pl.u8cat.arctern.util.Groups
 import pl.u8cat.arctern.util.TimeMode
 import pl.u8cat.arctern.util.TimeStats
 import pl.u8cat.arctern.util.Units
-import java.time.LocalDate
-import java.time.ZoneId
 
 /*
  * My Flights' cards, drawn like boarding passes. A card is a trip: one flight, or connected flights (Groups), each
@@ -124,17 +122,8 @@ internal fun pillFor(f: Flight, now: Long, taxi: TaxiTimes?): Pill? {
     }
 }
 
-/** "In 3 h 20 m" within half a day, then "Today", "Tomorrow", "In 12 days" by the flight date. */
-private fun countdown(f: Flight, now: Long): String {
-    val minutes = ((FlightTimes.leavesAt(f) - now) / 60_000L).toInt()
-    if (minutes < 12 * 60) return "In " + Format.duration(minutes.coerceAtLeast(1))
-    val today = LocalDate.now(ZoneId.systemDefault()).toEpochDay()
-    return when (val days = Math.floorDiv(f.flightDate, 86_400_000L) - today) {
-        in Long.MIN_VALUE..0L -> "Today"
-        1L -> "Tomorrow"
-        else -> "In $days days"
-    }
-}
+/** How long until [f] leaves ([Format.countdown]). */
+private fun countdown(f: Flight, now: Long): String = Format.countdown((FlightTimes.leavesAt(f) - now) / 60_000L)
 
 /**
  * One trip's card. A tap on a flight opens it, a long press selects it ([selected]: the selected flights; while any
@@ -340,7 +329,7 @@ private fun Cities(f: Flight) {
 }
 
 @Composable
-private fun DashedLine(color: Color, modifier: Modifier = Modifier) {
+internal fun DashedLine(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier.height(1.5.dp)) {
         val y = size.height / 2
         drawLine(

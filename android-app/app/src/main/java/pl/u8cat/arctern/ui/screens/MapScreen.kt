@@ -275,7 +275,7 @@ fun MapScreen(vm: ArcternViewModel = viewModel()) {
                     }
                     routes.isEmpty() -> {
                         Text(
-                            "No flight routes yet.\nAdd flights with airport codes to see your routes.",
+                            "No flight routes yet.\nFlights with airport codes show their routes here.",
                             modifier = Modifier.align(Alignment.Center).padding(24.dp),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -325,7 +325,7 @@ private fun MapSettingsPanel(
             }
             if (!Online.isOn(Online.Service.MAP_TILES)) {
                 Text(
-                    "Map detail is off: the map shows the world map that comes with the app and places you viewed before. Turn on Map detail in Settings → Online services.",
+                    "Map detail is off: the map shows the world map that comes with the app and places viewed before. Turn on Map detail in Settings → Online services.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

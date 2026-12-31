@@ -378,9 +378,9 @@ internal fun MethodDialog(
                     isError = taken,
                     supportingText = {
                         Text(when {
-                            taken -> "You have one with this name and type."
+                            taken -> "There is one with this name and type already."
                             points -> "The points or miles program: Flying Blue, Avios…"
-                            else -> "Your own name for it. Never a card number."
+                            else -> "A nickname for it. Never a card number."
                         })
                     },
                     modifier = Modifier.fillMaxWidth(),
@@ -412,7 +412,7 @@ internal fun MethodDialog(
                     AutoCompleteField("Currency", currency, { currency = it.substringBefore(" · ") }, currencyOpts, Modifier.fillMaxWidth(),
                         isError = value.isNotBlank() && code == null)
                     Text(
-                        "Payments in these points count at this value in your totals. Leave it empty if you don't want them converted.",
+                        "Payments in these points count at this value in the totals. Leave it empty to keep them unconverted.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -447,7 +447,7 @@ internal fun PayeeDialog(initial: Payee?, book: PaymentBook, actions: PaymentAct
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true,
-                    isError = taken, supportingText = { Text(if (taken) "You have one with this name and type." else "Who received the money: an online travel agency or a travel agent. For airlines, pick [Ticket airline] or [Operating airline].") },
+                    isError = taken, supportingText = { Text(if (taken) "There is one with this name and type already." else "Who received the money: an online travel agency or a travel agent. For airlines, pick [Ticket airline] or [Operating airline].") },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 ChipChoice("Type", type, Payee.Type.ALL) { if (it.isNotEmpty()) type = it }
@@ -476,7 +476,7 @@ internal fun PaymentSettings(vm: ArcternViewModel, book: PaymentBook, currencyOp
     PanelCard(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Payment methods", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            if (book.methods.isEmpty()) Hint("Cards, accounts, wallets and points or miles programs you pay with. Add them here or while editing a flight's price.")
+            if (book.methods.isEmpty()) Hint("Cards, accounts, wallets and points or miles programs to pay with. Add them here or while editing a flight's price.")
             book.methods.forEach { m ->
                 EntryLine(
                     m.name,

@@ -100,6 +100,12 @@ class ReferenceData(
         else -> continents[airport.country]
     }
 
+    /** The continent of a [country] as a whole (named as in airports.json): Russia's and Turkey's is Europe's. */
+    fun continentOf(country: String): String? = continents[country]
+
+    /** How many countries each continent has (by [continentOf]). */
+    val countriesPerContinent: Map<String, Int> by lazy { continents.values.groupingBy { it }.eachCount() }
+
     /** Today's entry for [code], ignoring dates (or its most recent past one if the code has since moved on). */
     fun airport(code: String?): Airport? =
         code?.uppercase(Locale.ROOT)?.let { airports[it] ?: airportHistory[it]?.maxByOrNull { a -> a.validTo ?: 0L } }

@@ -73,7 +73,7 @@ object ImportCheck {
                 append(
                     listOfNotNull(
                         "${report.added} new".takeIf { report.added > 0 },
-                        "${report.merged} merged with entries you had".takeIf { report.merged > 0 },
+                        "${report.merged} merged with existing entries".takeIf { report.merged > 0 },
                         "${report.conflicts} to decide".takeIf { report.conflicts > 0 },
                     ).joinToString(", "),
                 )
@@ -81,7 +81,7 @@ object ImportCheck {
         }
         append(if (report.tracks > 0) "; ${count(report.tracks, "track")} attached." else ".")
         if (!replace) {
-            val had = "${report.seatMapsHad} of yours ${if (report.seatMapsHad == 1) "was" else "were"} the same already"
+            val had = "${report.seatMapsHad} ${if (report.seatMapsHad == 1) "was" else "were"} already here"
             when {
                 report.seatMaps > 0 && report.seatMapsHad > 0 -> append(" Added $maps; $had.")
                 report.seatMaps > 0 -> append(" Added $maps.")

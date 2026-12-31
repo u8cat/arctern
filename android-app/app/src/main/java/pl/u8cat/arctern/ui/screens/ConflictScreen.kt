@@ -120,7 +120,7 @@ internal fun ConflictDialog(
                     }
                 }
                 Text(
-                    "Details only one of them has are combined, unless you keep both.",
+                    "Details only one of them has are combined, unless both are kept.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

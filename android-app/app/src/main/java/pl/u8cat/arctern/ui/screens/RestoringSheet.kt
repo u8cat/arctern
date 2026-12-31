@@ -57,7 +57,7 @@ internal fun RestoringSheet(given: RestoreProgress) {
         progress.settings && !progress.settingsDone -> 1
         else -> 2
     }
-    ProgressSheet(if (progress.seatMapPack) "Adding seat maps" else "Restoring your logbook", fraction = { shown }) {
+    ProgressSheet(if (progress.seatMapPack) "Adding seat maps" else "Restoring the logbook", fraction = { shown }) {
         if (progress.seatMapPack) {
             // Each map read, compared with the user's and saved in turn, counted from the first.
             Step(if (progress.seatMaps == 0) "Reading the package" else "Seat maps: ${progress.seatMapsDone} of ${progress.seatMaps}", done = false, active = true)

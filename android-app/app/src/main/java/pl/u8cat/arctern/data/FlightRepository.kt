@@ -290,37 +290,39 @@ class FlightRepository(
     suspend fun allSeatMaps(): List<SeatMap> = seatMapDao.getAll().map { it.toSeatMap() }
 
     /**
-     * Saves [map] (a new one with id 0), for the aircraft [aircraftId] to use when given, and every aircraft using it
-     * gets its seats ([SeatMap.seatsText]). Gives its id.
+     * Saves [map] (a new one with id 0), for the aircraft [aircraftId] to use when given, which gets the map's seats
+     * ([SeatMap.seatsText]) only when it has none. No other aircraft's seats change: a wrong map mustn't overwrite the
+     * seats the user has. Gives its id.
      */
     suspend fun saveSeatMap(map: SeatMap, aircraftId: Long?): Long = db.withTransaction {
         val id = seatMapDao.save(map)
-        if (aircraftId != null) seatMapDao.link(listOf(aircraftId), id)
-        seatMapDao.setSeats(id, map.seatsText)
+        if (aircraftId != null) {
+            seatMapDao.link(listOf(aircraftId), id)
+            seatMapDao.fillSeats(listOf(aircraftId), map.seatsText)
+        }
         id
     }
 
     /**
      * A seat map package's [count] maps, one at a time in one transaction (so screens showing the maps load them once):
      * [next] reads and plans map i and gives what to save for it, or null, then it is saved before the next is read: a
-     * map with id 0 as a new map, else in place of the user's with that id, every aircraft using it getting its seats.
+     * map with id 0 as a new map, else in place of the user's with that id (the aircraft using it keep their seats).
      * [done] gets how many of the [count] are through.
      */
     suspend fun addPackMaps(count: Int, next: (Int) -> SeatMap?, done: (Int) -> Unit = {}) = db.withTransaction {
         for (i in 0 until count) {
-            val m = next(i)
-            if (m != null) {
-                seatMapDao.save(m)
-                if (m.id != 0L) seatMapDao.setSeats(m.id, m.seatsText)
-            }
+            next(i)?.let { seatMapDao.save(it) }
             done(i + 1)
         }
     }
 
-    /** Has [aircraft] use the map [mapId] (null: none, their seats kept); a map stays when no aircraft uses it. */
+    /**
+     * Has [aircraft] use the map [mapId] (null: none, their seats kept); those without seats get the map's. A map stays
+     * when no aircraft uses it.
+     */
     suspend fun useSeatMap(aircraft: List<Long>, mapId: Long?) = db.withTransaction {
         seatMapDao.link(aircraft, mapId)
-        if (mapId != null) seatMapDao.get(mapId)?.let { seatMapDao.setSeats(mapId, it.toSeatMap().seatsText) }
+        if (mapId != null) seatMapDao.get(mapId)?.let { seatMapDao.fillSeats(aircraft, it.toSeatMap().seatsText) }
     }
 
     /** Deletes the map [id]; the aircraft using it have none then, their seats kept. */
