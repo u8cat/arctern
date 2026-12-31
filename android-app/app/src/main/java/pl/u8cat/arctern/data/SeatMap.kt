@@ -12,7 +12,9 @@ import androidx.room.Relation
 import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
+import pl.u8cat.arctern.util.SeatPlan
 import java.util.Locale
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -231,9 +233,10 @@ data class SeatMap(
         }
     }
 
-    /** What a seat is marked. */
+    /** What a seat is marked; [EXTRA_LEGROOM] as its airline sells it, never worked out from the drawing. */
     enum class Mark(val key: String, val label: String) {
-        NO_WINDOW("noWindow", "No window"), NO_RECLINE("noRecline", "Doesn't recline"), BLOCKED("blocked", "Blocked");
+        NO_WINDOW("noWindow", "No window"), NO_RECLINE("noRecline", "Doesn't recline"), BLOCKED("blocked", "Blocked"),
+        EXTRA_LEGROOM("extraLegroom", "Extra legroom");
 
         companion object {
             fun of(key: String) = entries.firstOrNull { it.key == key }
@@ -291,7 +294,14 @@ data class SeatMap(
         val beside = a.y < b.bottom && b.y < a.bottom
         val top = if (beside) maxOf(a.y, b.y) else minOf(a.y, b.y)
         val bottom = if (beside) minOf(a.bottom, b.bottom) else maxOf(a.bottom, b.bottom)
-        val gap = Cells(a.right, top, b.x - a.right, bottom - top)
+        return open(d, Cells(a.right, top, b.x - a.right, bottom - top), least)
+    }
+
+    /**
+     * Whether the floor [gap] on [d] has a strip at least [least] cm wide with nothing standing in it (partitions and
+     * curtains across it aside) all along it, front to back: a box in it only narrows the floor.
+     */
+    private fun open(d: Deck, gap: Cells, least: Int): Boolean {
         val standing = d.facilities.filter { !it.kind.thin }.flatMap { it.boxes }.filter { it.overlaps(gap) }.sortedBy { it.x }
         var from = gap.x
         for (c in standing) {
@@ -299,6 +309,54 @@ data class SeatMap(
             from = maxOf(from, c.right)
         }
         return gap.right - from >= least
+    }
+
+    /**
+     * Each deck's walls as drawn for the map's own type (or its deck's nose and taper), where they come in at the nose and
+     * into the tail ([SeatPlan.inset]); worked out once, when first needed.
+     */
+    private val walls: Map<Int, SeatPlan> by lazy { decks.associateWith { SeatPlan(this, 390f, it) } }
+
+    /**
+     * Whether the floor on [s]'s left (else right), where no seat of its row on deck [d] stands that way ([nextTo]), is
+     * an aisle rather than the window's: between the seat and the walls' line as drawn (as far in as the walls come along
+     * the seat, at the nose or into the tail), a strip of it 30 cm or more wide all along the seat ([open]), and beyond
+     * it, beside the seat, a box (but a table, an ottoman, a jump seat or a bassinet), or a seat of its cabin from the
+     * nearest row ahead or behind with one over that floor (across) that would stand there: its solid part as drawn
+     * ([Seat.cushion]) clear of this one's and of the walls, moved in by as much as they come in further beside this one,
+     * and 30 cm or more between their cells, or, as where a seat is left out of a row, in a row with a seat in line with
+     * this one (over half of its cells across) where the walls come in no further. Floor beside a suite that no seat
+     * would stand on (its room by the window), a staggered seat's room between those of the rows ahead and behind, and
+     * floor left where the walls come in are the window's.
+     */
+    private fun aisleOut(d: Int, deck: Deck, s: Seat, left: Boolean): Boolean {
+        if ((if (left) s.x else deck.width - s.right) < 30) return false
+        val plan = walls[d] ?: return false
+        // How far in the walls as drawn come along [t]'s cells, front to back, at most.
+        fun walled(t: Seat) = ceil(maxOf(plan.inset(plan.y(t.y)), plan.inset(plan.y(t.bottom))) / CELL).toInt()
+        val inset = walled(s)
+        val space = if (left) Cells(inset, s.y, s.x - inset, s.h) else Cells(s.right, s.y, deck.width - inset - s.right, s.h)
+        if (space.w < 30 || !open(deck, space, 30)) return false
+        if (deck.facilities.any { f -> f.kind.monument && f.kind != Kind.TABLE && f.kind != Kind.OTTOMAN && f.boxes.any { it.overlaps(space) } }) return true
+        // The nearest rows of its cabin ahead and behind with a seat over that floor (across): those of the nearest such seats.
+        val cabin = deck.seats.filter { it.row != s.row && it.cabin == s.cabin }
+        val over = cabin.filter { o -> boundsOf(o.cushion).let { it[1] > space.x && it[0] < space.right } }
+        val near = listOfNotNull(over.filter { it.y <= s.y }.maxByOrNull { it.y }?.row, over.filter { it.y > s.y }.minByOrNull { it.y }?.row)
+        val solid = boundsOf(s.cushion)
+        // Whether [o] would stand there, moved in by as much as the walls come in further beside [s] than beside it; where
+        // they do, a seat left out of the row ([inLine]) is left out for the walls.
+        fun there(o: Seat, inLine: Boolean): Boolean {
+            val b = boundsOf(o.cushion)
+            val shift = inset - walled(o)
+            val leftOut = inLine && shift <= 0
+            return if (left) b[0] >= walled(o) && b[1] + shift <= solid[0] && (leftOut || s.x - o.right >= 30)
+            else b[1] <= deck.width - walled(o) && b[0] - shift >= solid[1] && (leftOut || o.x - s.right >= 30)
+        }
+        return near.distinct().any { r ->
+            val seats = cabin.filter { it.row == r }
+            val inLine = seats.any { minOf(it.right, s.right) - maxOf(it.x, s.x) >= s.w / 2 }
+            seats.any { there(it, inLine) }
+        }
     }
 
     /**
@@ -329,15 +387,18 @@ data class SeatMap(
 
     /**
      * Window, aisle or middle, by where [letter] sits among [row]'s seats there are: by a window when none of them is
-     * further that way, beside an aisle ([isAisle]: 30 cm or more of open floor, 20 where the walls narrowed one) to the
-     * next one ([nextTo]), else between two seats; null when the map hasn't the seat.
+     * further that way and the floor there isn't an aisle ([aisleOut]), beside an aisle ([isAisle]: 30 cm or more of open
+     * floor, 20 where the walls narrowed one) to the next one ([nextTo]) or to what stands beyond that floor, else between
+     * two seats; null when the map hasn't the seat.
      */
     fun position(row: Int, letter: Char): Position? {
         val (d, seat) = find(row, letter) ?: return null
         val deck = deck(d) ?: return null
         val (toLeft, toRight) = nextTo(deck, seat)
-        val window = toLeft == null || toRight == null
-        val aisle = (toLeft != null && isAisle(deck, toLeft, seat)) || (toRight != null && isAisle(deck, seat, toRight))
+        val outLeft = toLeft == null && aisleOut(d, deck, seat, true)
+        val outRight = toRight == null && aisleOut(d, deck, seat, false)
+        val window = (toLeft == null && !outLeft) || (toRight == null && !outRight)
+        val aisle = outLeft || outRight || (toLeft != null && isAisle(deck, toLeft, seat)) || (toRight != null && isAisle(deck, seat, toRight))
         return when {
             window && aisle -> Position.WINDOW_AISLE
             window -> Position.WINDOW
@@ -346,21 +407,32 @@ data class SeatMap(
         }
     }
 
-    /** Whether an exit door is in a wall beside [row]'s seats on its deck: an exit row. */
+    /**
+     * Whether an exit door is in a wall beside [row]'s seats on its deck: an exit row. It has to stand beside [EXIT_BESIDE]
+     * cells or more (all of a shorter one) of a seat's solid part as drawn ([Seat.cushion], front to back, within its
+     * cells), or reach its front at all, as for the row right behind a door; not only beside the room behind its back or
+     * less of the back of it, as for the row ahead of a door.
+     */
     fun exitBeside(row: Int): Boolean {
         val d = decks.firstOrNull { deck(it)?.seats?.any { s -> s.row == row } == true }?.let { deck(it) } ?: return false
-        val list = rowOf(d, row)
-        val top = list.minOf { it.y }
-        val bottom = list.maxOf { it.bottom }
-        return d.doors.any { it.y < bottom && it.y + it.h > top }
+        return rowOf(d, row).any { s ->
+            val b = boundsOf(s.cushion)
+            val top = maxOf(b[2], s.y.toFloat())
+            val bottom = minOf(b[3], s.bottom.toFloat())
+            d.doors.any {
+                val beside = minOf((it.y + it.h).toFloat(), bottom) - maxOf(it.y.toFloat(), top)
+                val front = if (s.facesBack) it.y + it.h >= bottom else it.y <= top
+                beside >= minOf(EXIT_BESIDE.toFloat(), bottom - top) || (beside > 0 && front)
+            }
+        }
     }
 
     /**
      * What is in front of seat [s] on [d], across its cells (toward the nose, or the tail when it faces backward): the
      * floor up to the nearest seat or box there (and the lines and doors it passes): what it faces, a bassinet hanging
-     * there, an exit door in its walls, and how deep the open floor is.
+     * there, and an exit door in its walls.
      */
-    private class Ahead(val facing: Kind?, val bassinet: Boolean, val exit: Boolean, val open: Int, val seatAhead: Boolean)
+    private class Ahead(val facing: Kind?, val bassinet: Boolean, val exit: Boolean)
 
     private fun ahead(d: Deck, s: Seat): Ahead {
         fun across(c: Cells) = c.x < s.right && c.right > s.x
@@ -408,7 +480,7 @@ data class SeatMap(
         // The open floor ahead, front to back: from cell [from], [open] cells.
         val from = if (s.facesBack) s.bottom else s.y - open
         val exit = stopped && d.doors.any { it.y < from + open && it.y + it.h > from }
-        return Ahead(line?.first ?: what?.takeIf { open <= 40 }, bassinet, exit, open, seatAhead)
+        return Ahead(line?.first ?: what?.takeIf { open <= 40 }, bassinet, exit)
     }
 
     /** Whether the wing is out of seat [row][letter]'s window. */
@@ -419,29 +491,18 @@ data class SeatMap(
     }
 
     /**
-     * How deep the open floor ahead ([ahead]) of a seat of each cabin on each deck usually is, by deck and cabin: the
-     * middle one of those of its seats with a seat ahead, sorted (the lower of the two middle ones); none for a cabin
-     * without such a seat. Worked out once.
-     */
-    private val usualOpen: Map<Pair<Int, Char>, Int> by lazy {
-        decks.flatMap { d -> deck(d)?.let { deck -> deck.seats.map { (d to it.cabin) to ahead(deck, it) } }.orEmpty() }
-            .filter { it.second.seatAhead }
-            .groupBy({ it.first }, { it.second.open })
-            .mapValues { (_, open) -> open.sorted()[(open.size - 1) / 2] }
-    }
-
-    /**
-     * What is in front of [row][letter]: "behind a lavatory", or "extra legroom, behind an exit"; and a bassinet. Extra
-     * legroom is [EXTRA_LEGROOM] cm or more of open floor, and [EXTRA_OVER_USUAL] more than its cabin's seats on its deck
-     * usually have ([usualOpen]): lie-flat seats all have room ahead of their solid part.
+     * What is in front of [row][letter], in order: "extra legroom" when it is marked so ([Mark.EXTRA_LEGROOM]; never
+     * from the drawing, which isn't to scale everywhere) and not blocked (a blocked seat isn't sold: it keeps the mark
+     * but never says it); what it is behind ("behind a lavatory": [ahead]) or, with extra legroom, "behind an exit" for
+     * an exit door in a wall beside the floor ahead; and "bassinet position".
      */
     fun aheadText(row: Int, letter: Char): List<String> {
         val (d, s) = find(row, letter) ?: return emptyList()
         val a = ahead(deck(d) ?: return emptyList(), s)
-        val extra = a.open >= EXTRA_LEGROOM && a.open >= (usualOpen[d to s.cabin] ?: 0) + EXTRA_OVER_USUAL
+        val extra = Mark.EXTRA_LEGROOM in s.marks && !s.blocked
         return listOfNotNull(
-            a.facing?.let { "behind ${it.noun}" } ?: "extra legroom, behind an exit".takeIf { a.exit && extra }
-                ?: "extra legroom".takeIf { a.seatAhead && extra },
+            "extra legroom".takeIf { extra },
+            a.facing?.let { "behind ${it.noun}" } ?: "behind an exit".takeIf { a.exit && extra },
             "bassinet position".takeIf { a.bassinet },
         )
     }
@@ -609,9 +670,8 @@ data class SeatMap(
         /** How far across a seat's cells (at most all of them) a box ahead reaches for the seat to be behind it ([describe]). */
         const val BOX_ACROSS = 10
 
-        /** Open floor ahead of a seat for extra legroom ([aheadText]), in cells: at least this much, and this much more than its cabin's usual. */
-        const val EXTRA_LEGROOM = 20
-        const val EXTRA_OVER_USUAL = 15
+        /** How far front to back an exit door stands beside a seat as drawn, short of its front, for its row to be an exit row ([exitBeside]), in cells. */
+        const val EXIT_BESIDE = 10
 
         /** The cabins' names, as the flights' classes are written ("Premium Economy"). */
         val CABIN_NAMES = mapOf('F' to "First", 'C' to "Business", 'W' to "Premium Economy", 'Y' to "Economy")

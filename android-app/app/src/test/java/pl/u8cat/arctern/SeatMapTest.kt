@@ -139,7 +139,7 @@ class SeatMapTest {
         assertEquals("Aisle · business · behind a galley", a320.describe(1, 'D'))
         assertEquals("Middle", a320.describe(5, 'B'))
         assertEquals("Window · exit row", a320.describe(11, 'A'))
-        assertEquals("Window", a320.describe(12, 'A')) // a cell (10 cm) more isn't extra legroom
+        assertEquals("Window", a320.describe(12, 'A')) // a cell (10 cm) more floor, but not marked extra legroom
         assertEquals("Window · doesn't recline", a320.describe(12, 'F'))
         assertEquals("Window · behind a lavatory, bassinet position", a320.describe(14, 'A'))
         // 29D isn't there: 29E is by the aisle, and the map hasn't 29D.
@@ -156,13 +156,17 @@ class SeatMapTest {
         fun ahead(kind: Kind) = scaled(SeatMap(main = Deck(27, 30, row(1, "ABC DEF", 4), facilities = listOf(Facility(kind, listOf(Cells(0, 2, 27, 2))))))).describe(1, 'A')!!
         assertFalse(ahead(Kind.OTTOMAN), "behind" in ahead(Kind.OTTOMAN))
         assertTrue(ahead(Kind.GALLEY), "behind a galley" in ahead(Kind.GALLEY))
-        // Behind an exit: a door in the walls of the floor in front of a row. The rows behind have no floor between them,
-        // as the cabin's rows usually haven't.
+        // Behind an exit: a door in the walls of the floor in front of a row marked extra legroom. Floor ahead alone, as
+        // row 3's, is no extra legroom.
         val rows = listOf(0, 8, 14, 18, 22).flatMapIndexed { i, y -> row(i + 1, "ABC DEF", y) }
         val exit = scaled(SeatMap(main = Deck(27, 30, rows, doors = listOf(Door(false, 4, 4)))))
-        assertEquals("Window · extra legroom, behind an exit", exit.describe(2, 'A'))
-        assertEquals("Window · extra legroom", exit.describe(3, 'A')) // 2 cells more
-        assertEquals("Window", exit.describe(1, 'A'))
+        assertEquals("Window", exit.describe(2, 'A'))
+        assertEquals("Window", exit.describe(3, 'A'))
+        val marked = exit.copy(main = SeatEdits.changed(exit.main, setOf("2A", "3A", "4A")) { it.copy(marks = setOf(Mark.EXTRA_LEGROOM)) })
+        assertEquals("Window · extra legroom, behind an exit", marked.describe(2, 'A'))
+        assertEquals("Window · extra legroom", marked.describe(3, 'A'))
+        assertEquals("Window · extra legroom", marked.describe(4, 'A')) // no floor ahead of it
+        assertEquals("Window", marked.describe(1, 'A'))
     }
 
     @Test
@@ -541,6 +545,9 @@ class SeatMapTest {
         assertEquals(1160, at("11A").y)
         assertEquals(at("11A").y - 80, d.doors.first { !it.right && it.h == 80 && it.y < at("11A").y }.y)
         assertEquals(at("12A").y + 80 + 100 + 40, at("14A").y)
+        // Row 5's seats marked extra legroom; row 11's, behind the exit doors' line, are behind its partition.
+        assertEquals(listOf(5), d.seats.filter { Mark.EXTRA_LEGROOM in it.marks }.map { it.row }.distinct())
+        assertEquals("Window · behind a partition", m.describe(11, 'A'))
         // 29D isn't there; a closet stands in 29E's place; 12F's mark, 6C facing backward, an exit beside 20A.
         assertNull(d.seats.firstOrNull { it.label == "29D" || it.label == "29E" })
         assertEquals(Cells(at("29F").x - 50, at("29F").y, 50, 80), d.facilities.first { it.kind == Kind.CLOSET }.boxes.single())

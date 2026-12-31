@@ -56,16 +56,20 @@ class SeatMapPolishTest {
     }
 
     @Test
-    fun aBoxAtASeatsSide_stillEndsItsLegroom() {
-        // Row 2 is 119 cm behind row 1, a lavatory 30 cm ahead of it over A, B and 3 cm of C; the rows behind it have no
-        // floor between them, as the cabin's rows usually haven't.
-        val seats = row(1, "ABC DEF", 100) + row(2, "ABC DEF", 300) + (3..5).flatMap { row(it, "ABC DEF", 381 + (it - 3) * 81) }
-        val open = SeatMap(main = Deck(370, 1000, seats))
-        assertEquals("Aisle · extra legroom", open.describe(2, 'C'))
-        val m = SeatMap(main = Deck(370, 1000, seats, listOf(box(Kind.LAVATORY, Cells(0, 230, 113, 40)))))
-        assertEquals("Middle · behind a lavatory", m.describe(2, 'B'))
-        assertEquals("Aisle", m.describe(2, 'C'))
-        assertEquals("Aisle · extra legroom", m.describe(2, 'D'))
+    fun aBoxAtASeatsSide_stillEndsTheFloorAhead() {
+        // Row 2, marked extra legroom, is 119 cm behind row 1, an exit door in the wall 75 to 115 cm ahead of it; a
+        // lavatory 30 cm ahead of it over A, B and 3 cm of C. The rows behind it have no floor between them.
+        val seats = row(1, "ABC DEF", 100) + row(2, "ABC DEF", 300).map { it.copy(marks = setOf(SeatMap.Mark.EXTRA_LEGROOM)) } +
+            (3..5).flatMap { row(it, "ABC DEF", 381 + (it - 3) * 81) }
+        val doors = listOf(Door(false, 185, 40))
+        val open = SeatMap(main = Deck(370, 1000, seats, doors = doors))
+        assertEquals("Aisle · extra legroom, behind an exit", open.describe(2, 'C'))
+        assertEquals("Aisle", open.describe(3, 'C'))
+        // The lavatory at C's side ends its floor before the door: C isn't behind the lavatory, nor the exit.
+        val m = SeatMap(main = Deck(370, 1000, seats, listOf(box(Kind.LAVATORY, Cells(0, 230, 113, 40))), doors))
+        assertEquals("Middle · extra legroom, behind a lavatory", m.describe(2, 'B'))
+        assertEquals("Aisle · extra legroom", m.describe(2, 'C'))
+        assertEquals("Aisle · extra legroom, behind an exit", m.describe(2, 'D'))
     }
 
     @Test

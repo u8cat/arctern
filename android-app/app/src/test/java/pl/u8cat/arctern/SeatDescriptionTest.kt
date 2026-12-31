@@ -109,13 +109,16 @@ class SeatDescriptionTest {
 
     @Test
     fun aSeatFacingBackward_isDescribedByWhatIsTowardTheTail() {
-        // E and F face C and D across 42 cm, the exit doors beside that floor; the lavatory is at their backs.
-        assertEquals("Aisle · exit row, extra legroom, behind an exit, faces backward", turboprop.describe(1, 'E'))
-        assertEquals("Window · exit row, extra legroom, behind an exit, faces backward", turboprop.describe(1, 'F'))
-        assertEquals("Window · exit row, extra legroom, behind an exit", turboprop.describe(1, 'D'))
-        // Business: 1A with a galley at its back faces 2A across 90 cm, as much as 2A has ahead of it (the cabin's usual
-        // floor: no extra legroom); 3A, 1.1 m behind 2A's back, faces an ottoman 30 cm away (4A behind it); 1C faces a
-        // lavatory 30 cm away.
+        // E and F face C and D across 42 cm, the exit doors beside that floor; the lavatory is at their backs. Marked
+        // extra legroom, they are behind an exit.
+        assertEquals("Aisle · exit row, faces backward", turboprop.describe(1, 'E'))
+        assertEquals("Window · exit row", turboprop.describe(1, 'D'))
+        val marked = turboprop.copy(main = turboprop.main.copy(seats = turboprop.main.seats.map { it.copy(marks = setOf(SeatMap.Mark.EXTRA_LEGROOM)) }))
+        assertEquals("Aisle · exit row, extra legroom, behind an exit, faces backward", marked.describe(1, 'E'))
+        assertEquals("Window · exit row, extra legroom, behind an exit, faces backward", marked.describe(1, 'F'))
+        assertEquals("Window · exit row, extra legroom, behind an exit", marked.describe(1, 'D'))
+        // Business: 1A with a galley at its back faces 2A across 90 cm; 3A, 1.1 m behind 2A's back, faces an ottoman 30 cm
+        // away (4A behind it); 1C faces a lavatory 30 cm away.
         val m = map(
             300, 800,
             listOf(suite(1, 'A', 10, 120, back = true), suite(1, 'C', 150, 120, back = true), suite(2, 'A', 10, 300), suite(3, 'A', 10, 500, back = true), suite(4, 'A', 10, 700)),
@@ -123,8 +126,9 @@ class SeatDescriptionTest {
         )
         assertEquals("Window and aisle · business · faces backward", m.describe(1, 'A'))
         assertEquals("Window and aisle · business · behind a lavatory, faces backward", m.describe(1, 'C'))
-        assertEquals("Window · business", m.describe(2, 'A'))
-        assertEquals("Window · business · faces backward", m.describe(3, 'A'))
+        // 2A and 3A, alone in their rows, have the aisle on their right: 2A's toward the lavatory, 3A's where 1C stands.
+        assertEquals("Window and aisle · business", m.describe(2, 'A'))
+        assertEquals("Window and aisle · business · faces backward", m.describe(3, 'A'))
     }
 
     @Test

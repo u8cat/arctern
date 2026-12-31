@@ -9,11 +9,17 @@ import pl.u8cat.arctern.data.PaymentMethod
 import pl.u8cat.arctern.data.ReferenceData
 import pl.u8cat.arctern.data.SeatMap
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
+import org.json.JSONTokener
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.File
+import java.io.FilterInputStream
+import java.io.InputStream
 import java.io.OutputStream
+import java.io.Reader
+import java.io.Writer
 import java.time.Instant
 import java.util.Locale
 import java.util.zip.ZipEntry
@@ -78,7 +84,10 @@ object Backup {
     fun isZip(head: ByteArray): Boolean =
         head.size >= 4 && head[0] == 'P'.code.toByte() && head[1] == 'K'.code.toByte() && head[2] == 3.toByte() && head[3] == 4.toByte()
 
-    /** Writes the backup to [out] (and closes it). Tracks of flights not in [flights] are left out. */
+    /**
+     * Writes the backup to [out] (and closes it). Tracks of flights not in [flights] are left out. On a failure [out] is
+     * closed with the ZIP unfinished, so that what was written is never taken for a backup.
+     */
     suspend fun write(
         out: OutputStream,
         flights: List<Flight>,
@@ -95,32 +104,33 @@ object Backup {
         val kept = tracks.filter { it.flightId in ids }
         val paths = kept.mapIndexed { i, t -> "tracks/${i + 1}-${safeName(t.fileName)}" }
         val photoPaths = aircraft.map { a -> if (a.photo != null) "aircraft-photos/${a.aircraft.id}.jpg" else "" }
-        val manifest = JSONObject()
-            .put("format", FORMAT)
-            .put("version", VERSION)
-            .put("app", appVersion)
-            .put("exported", Instant.ofEpochMilli(now).toString())
-            .put("flights", JSONArray().apply { flights.forEach { put(flightToJson(it)) } })
-            .put("tracks", JSONArray().apply {
-                kept.forEachIndexed { i, t -> put(JSONObject().put("flightId", t.flightId).put("name", t.name).put("file", paths[i])) }
-            })
-            .put("airlineIcons", JSONArray().apply {
-                icons.forEach { put(JSONObject().put("airline", it.key).put("file", iconPath(it.key, it.file))) }
-            })
-            .put("paymentMethods", JSONArray().apply { book.methods.forEach { put(methodToJson(it)) } })
-            .put("payees", JSONArray().apply { book.payees.filter { !it.builtIn }.forEach { put(JSONObject().put("id", it.id).put("name", it.name).put("type", it.type)) } })
-            .put("aircraft", JSONArray().apply { aircraft.forEachIndexed { i, a -> put(aircraftToJson(a.aircraft, photoPaths[i])) } })
-            .put("seatMaps", JSONArray().apply { seatMaps.forEach { put(SeatMaps.toJson(it).put("id", it.id)) } })
-        if (settings != null) manifest.put("settings", settings)
-        ZipOutputStream(out.buffered()).use { zip ->
-            fun entry(name: String, text: String) {
+        // Written part by part ([writeManifest]): each flight, aircraft and seat map made into JSON as it is written.
+        val manifest: List<Pair<String, Any>> = listOfNotNull(
+            "format" to FORMAT,
+            "version" to VERSION,
+            "app" to appVersion,
+            "exported" to Instant.ofEpochMilli(now).toString(),
+            "flights" to flights.asSequence().map { flightToJson(it) },
+            "tracks" to kept.asSequence().mapIndexed { i, t -> JSONObject().put("flightId", t.flightId).put("name", t.name).put("file", paths[i]) },
+            "airlineIcons" to icons.asSequence().map { JSONObject().put("airline", it.key).put("file", iconPath(it.key, it.file)) },
+            "paymentMethods" to book.methods.asSequence().map { methodToJson(it) },
+            "payees" to book.payees.asSequence().filter { !it.builtIn }.map { JSONObject().put("id", it.id).put("name", it.name).put("type", it.type) },
+            "aircraft" to aircraft.asSequence().mapIndexed { i, a -> aircraftToJson(a.aircraft, photoPaths[i]) },
+            "seatMaps" to seatMaps.asSequence().map { SeatMaps.toJson(it).put("id", it.id) },
+            settings?.let { "settings" to it },
+        )
+        val zip = ZipOutputStream(out.buffered())
+        try {
+            val text = zip.bufferedWriter() // flushed at the end of each entry; closing it would close the ZIP
+            fun entry(name: String, write: (Writer) -> Unit) {
                 zip.putNextEntry(ZipEntry(name))
-                zip.write(text.toByteArray(Charsets.UTF_8))
+                write(text)
+                text.flush()
                 zip.closeEntry()
             }
-            entry(MANIFEST, manifest.toString(1))
-            entry(CSV, Csv.serialize(flights, book))
-            kept.forEachIndexed { i, t -> entry(paths[i], t.text()) }
+            entry(MANIFEST) { writeManifest(it, manifest) }
+            entry(CSV) { it.write(Csv.serialize(flights, book)) }
+            kept.forEachIndexed { i, t -> t.text().let { track -> entry(paths[i]) { it.write(track) } } }
             icons.forEach {
                 zip.putNextEntry(ZipEntry(iconPath(it.key, it.file)))
                 zip.write(it.png())
@@ -132,7 +142,39 @@ object Backup {
                 zip.write(photo())
                 zip.closeEntry()
             }
+            zip.close()
+        } catch (e: Throwable) {
+            // Without the ZIP's directory at its end, what was written can't be opened as a backup.
+            runCatching { out.close() }
+            throw e
         }
+    }
+
+    /**
+     * Writes a manifest's [fields] to [w] as one JSON object, without spaces, one part at a time: a string, a number, a
+     * JSON object, or an array as a sequence of objects, each made, written and let go in turn. A backup of many seat
+     * maps is never one text or one JSON object in memory, which could take more than the app may have.
+     */
+    private fun writeManifest(w: Writer, fields: List<Pair<String, Any>>) {
+        w.write("{")
+        fields.forEachIndexed { i, (key, value) ->
+            if (i > 0) w.write(",")
+            w.write(JSONObject.quote(key))
+            w.write(":")
+            when (value) {
+                is String -> w.write(JSONObject.quote(value))
+                is Sequence<*> -> {
+                    w.write("[")
+                    value.forEachIndexed { j, item ->
+                        if (j > 0) w.write(",")
+                        w.write(item.toString())
+                    }
+                    w.write("]")
+                }
+                else -> w.write(value.toString())
+            }
+        }
+        w.write("}")
     }
 
     /** Where an icon goes in the ZIP: as the kind its [file] is (a vector icon as .json, an SVG as .svg), else PNG. */
@@ -207,11 +249,12 @@ object Backup {
         try {
             val notOurs = "This ZIP isn't an Arctern backup, icon pack or seat map package."
             val entry = zip.getEntry(MANIFEST) ?: throw Invalid(notOurs)
-            val json = try {
-                JSONObject(read(zip, entry, maxEntryBytes))
+            val manifest = try {
+                Capped(zip.getInputStream(entry), maxEntryBytes, entry.name).reader(Charsets.UTF_8).use { readManifest(it) }
             } catch (e: org.json.JSONException) {
-                throw Invalid("This backup is damaged: its $MANIFEST can't be read.")
+                throw Invalid(DAMAGED)
             }
+            val json = manifest.fields
             val format = json.optString("format")
             if (format != FORMAT && format != ICON_PACK_FORMAT && format != SEAT_MAP_PACK_FORMAT) throw Invalid(notOurs)
             val iconsOnly = format == ICON_PACK_FORMAT
@@ -221,19 +264,20 @@ object Backup {
                 throw Invalid(if (mapsOnly) "This seat map package was made for a newer version of Arctern. Update the app to add it." else "This backup was made by a newer version of Arctern. Update the app to restore it.")
             }
             if (version < 1) throw Invalid("This backup is damaged: it has no valid version.")
-            fun list(key: String) = json.optJSONArray(key)?.let { a -> (0 until a.length()).map { a.getJSONObject(it) } }.orEmpty()
+            fun list(key: String) = manifest.objects(key).toList()
             if (mapsOnly) {
                 // Only the seat maps' files, each listed once, read when the maps are added.
                 val files = list("seatMaps").mapNotNull { o -> zip.getEntry(o.optString("file"))?.takeIf { !it.isDirectory } }.distinctBy { it.name }
                 if (files.isEmpty()) throw Invalid("This seat map package has no seat maps.")
                 return Archive(zip, emptyList(), emptyList(), seatMapsOnly = true, mapFiles = files)
             }
-            val flightsJson = (if (iconsOnly) null else json.optJSONArray("flights")) ?: JSONArray()
-            val flights = (0 until flightsJson.length()).map { flightFromJson(flightsJson.getJSONObject(it)) }
+            var connectionsKnown = true
+            val flights = (if (iconsOnly) emptySequence() else manifest.objects("flights")).map { o ->
+                if (!o.has("grouped")) connectionsKnown = false
+                flightFromJson(o)
+            }.toList()
             val ids = flights.map { it.id }.toSet()
-            val tracksJson = json.optJSONArray("tracks") ?: JSONArray()
-            val tracks = (0 until tracksJson.length()).mapNotNull { i ->
-                val t = tracksJson.getJSONObject(i)
+            val tracks = list("tracks").mapNotNull { t ->
                 val flightId = t.optString("flightId")
                 val path = t.optString("file")
                 val trackEntry = zip.getEntry(path)?.takeIf { !it.isDirectory }
@@ -241,10 +285,7 @@ object Backup {
                 val name = t.optString("name").ifBlank { path.substringAfterLast('/') }
                 Track(flightId, name, path.substringAfterLast('/')) { read(zip, trackEntry, maxEntryBytes) }
             }
-            val connectionsKnown = (0 until flightsJson.length()).all { flightsJson.getJSONObject(it).has("grouped") }
-            val iconsJson = json.optJSONArray("airlineIcons") ?: JSONArray()
-            val icons = (0 until iconsJson.length()).mapNotNull { i ->
-                val o = iconsJson.getJSONObject(i)
+            val icons = list("airlineIcons").mapNotNull { o ->
                 val path = o.optString("file")
                 val iconEntry = zip.getEntry(path)?.takeIf { !it.isDirectory } ?: return@mapNotNull null
                 Icon(o.optString("airline"), path) { readBytes(zip, iconEntry, MAX_ICON_BYTES) }
@@ -272,12 +313,13 @@ object Backup {
             // ([SeatMaps.usersType]): their flights theirs by registration, as restoring links them.
             val byRegistration = aircraft.associateBy { it.registration }
             val linked = flights.map { f -> f.copy(aircraftId = byRegistration[Aircraft.key(f.registration)]?.id) }
-            val seatMaps = list("seatMaps").mapNotNull { o ->
+            // Each map's JSON read as it is reached, and let go once it is a map.
+            val seatMaps = manifest.objects("seatMaps").mapNotNull { o ->
                 o.optLong("id").takeIf { it > 0 }?.let { id -> SeatMaps.fromJson(o, id, SeatMaps.usersType(aircraft.filter { it.seatMapId == id }, linked, ref)) }
-            }
+            }.toList()
             return Archive(
                 zip, paid, tracks, connectionsKnown, icons, iconsOnly, settings, book, aircraft, photos, seatMaps,
-                hasBook = json.has("paymentMethods") || json.has("aircraft"),
+                hasBook = manifest.has("paymentMethods") || manifest.has("aircraft"),
             )
         } catch (e: Exception) {
             zip.close()
@@ -303,6 +345,138 @@ object Backup {
             }
             out.toByteArray()
         }
+
+    private const val DAMAGED = "This backup is damaged: its $MANIFEST can't be read."
+
+    /** [input], refusing more than [max] bytes of it whatever the archive claims; [name] is its entry's. */
+    private class Capped(input: InputStream, private val max: Long, private val name: String) : FilterInputStream(input) {
+        private var total = 0L
+
+        override fun read(): Int = super.read().also { if (it >= 0) count(1) }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { if (it > 0) count(it) }
+
+        private fun count(n: Int) {
+            total += n
+            if (total > max) throw Invalid("A file in this backup is too large: $name")
+        }
+    }
+
+    /**
+     * A manifest as read ([readManifest]): its [fields] but the arrays, and each array's elements as their JSON text,
+     * made into objects one at a time as they are used ([objects]). All of a backup's seat maps as JSON objects at once
+     * would take many times the memory of their text.
+     */
+    private class Manifest(val fields: JSONObject, private val arrays: Map<String, List<String>>) {
+        fun has(key: String) = fields.has(key) || key in arrays
+
+        /** The objects of the array [key] (none when it has no such array), each made as it is reached. */
+        fun objects(key: String): Sequence<JSONObject> = arrays[key].orEmpty().asSequence().map { text ->
+            try {
+                JSONObject(text)
+            } catch (e: JSONException) {
+                throw Invalid(DAMAGED)
+            }
+        }
+    }
+
+    /**
+     * Reads a manifest from [input] as it comes, never all of its text at once: a JSON object whose values are kept as
+     * [Manifest] has them. Throws a JSON exception where it isn't one.
+     */
+    private fun readManifest(input: Reader): Manifest {
+        val json = JsonText(input)
+        val fields = JSONObject()
+        val arrays = HashMap<String, List<String>>()
+        json.take('{')
+        if (!json.takes('}')) {
+            do {
+                val key = JSONTokener(json.value()).nextValue() as? String ?: throw JSONException("A name expected")
+                json.take(':')
+                if (json.takes('[')) {
+                    val items = ArrayList<String>()
+                    if (!json.takes(']')) {
+                        do {
+                            items += json.value()
+                        } while (json.takes(','))
+                        json.take(']')
+                    }
+                    arrays[key] = items
+                } else {
+                    fields.put(key, JSONTokener(json.value()).nextValue())
+                }
+            } while (json.takes(','))
+            json.take('}')
+        }
+        return Manifest(fields, arrays)
+    }
+
+    /** JSON text read from [input] as it comes, a value's text at a time, through a buffer of its own. */
+    private class JsonText(private val input: Reader) {
+        private val buffer = CharArray(1 shl 16)
+        private var length = 0
+        private var at = 0
+        private val text = StringBuilder()
+
+        /** The next character, -1 at the end; not taken. */
+        private fun peek(): Int {
+            if (at == length) {
+                length = maxOf(input.read(buffer), 0)
+                at = 0
+                if (length == 0) return -1
+            }
+            return buffer[at].code
+        }
+
+        private fun space() {
+            while (peek().let { it == ' '.code || it == '\n'.code || it == '\r'.code || it == '\t'.code }) at++
+        }
+
+        /** Whether [c] comes next, past any white space; taken if so. */
+        fun takes(c: Char): Boolean {
+            space()
+            return (peek() == c.code).also { if (it) at++ }
+        }
+
+        /** Takes [c], which must come next past any white space. */
+        fun take(c: Char) {
+            if (!takes(c)) throw JSONException("'$c' expected")
+        }
+
+        /**
+         * The text of the next value, past any white space, as written: an object or an array to its closing bracket, a
+         * string to its closing quote, anything else (a number, true, false, null) up to what ends it.
+         */
+        fun value(): String {
+            space()
+            text.setLength(0)
+            var depth = 0
+            var quoted = false
+            while (true) {
+                val c = peek()
+                if (c < 0) throw JSONException("The text ends within a value")
+                val ch = c.toChar()
+                if (!quoted && depth == 0 && (ch == ',' || ch == ':' || ch == '}' || ch == ']')) break
+                at++
+                text.append(ch)
+                if (quoted) {
+                    if (ch == '\\') {
+                        if (peek() < 0) throw JSONException("The text ends within a string")
+                        text.append(buffer[at++])
+                    } else if (ch == '"') {
+                        quoted = false
+                        if (depth == 0) break
+                    }
+                } else when (ch) {
+                    '"' -> quoted = true
+                    '{', '[' -> depth++
+                    '}', ']' -> if (--depth == 0) break
+                }
+            }
+            if (text.isEmpty()) throw JSONException("A value expected")
+            return text.toString()
+        }
+    }
 
     /** A file name safe on any system: no folders, no characters Windows refuses. */
     private fun safeName(name: String): String =

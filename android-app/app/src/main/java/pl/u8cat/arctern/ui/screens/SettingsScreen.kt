@@ -25,6 +25,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -103,6 +104,7 @@ import pl.u8cat.arctern.util.UnitChoice
 import pl.u8cat.arctern.util.Units
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.BufferedInputStream
@@ -169,6 +171,17 @@ internal fun readPicked(context: Context, uri: Uri): Picked? {
         }
     }
 }
+
+/**
+ * Why a backup or an export couldn't be written when the memory ran out. Only that is caught: what writing it had
+ * taken is let go with it, so the app goes on as it was.
+ */
+private const val OUT_OF_MEMORY = "there wasn't enough memory. Close Arctern and try again"
+
+/** Removes the file at [uri] that a save began; whether it is gone (not where the place doesn't allow removing it). */
+private fun removeDocument(context: Context, uri: Uri): Boolean =
+    runCatching { DocumentsContract.deleteDocument(context.contentResolver, uri) }.getOrDefault(false) ||
+        runCatching { context.contentResolver.delete(uri, null, null) > 0 }.getOrDefault(false)
 
 /** The groups of Settings: one line each at the top level, a page each (Appearance: a menu on its line). */
 private enum class SettingsPage(val title: String, val icon: ImageVector) {
@@ -299,12 +312,22 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                 withContext(Dispatchers.IO) {
                     val dir = exportsDir()
                     dir.listFiles { f -> f.name.startsWith("arctern-backup") }?.forEach { it.delete() } // keep only the latest here
-                    File(dir, "arctern-backup-${LocalDate.now()}.zip").also { f -> f.outputStream().use { vm.writeBackup(it) } }
+                    File(dir, "arctern-backup-${LocalDate.now()}.zip").also { f ->
+                        try {
+                            f.outputStream().use { vm.writeBackup(it) }
+                        } catch (e: Throwable) {
+                            f.delete() // what was written of it is no backup
+                            throw e
+                        }
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 message = "Couldn't write the backup: ${e.message}"
+                return@launch
+            } catch (e: OutOfMemoryError) {
+                message = "Couldn't write the backup: $OUT_OF_MEMORY"
                 return@launch
             }
             message = null
@@ -312,21 +335,31 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
         }
     }
 
-    // Saving to a file on the phone: Android asks where (Downloads, a folder, a cloud drive) and under what name.
+    // Saving to a file on the phone: Android asks where (Downloads, a folder, a cloud drive) and under what name. A save
+    // that fails (or is stopped) removes the file it began, where the place allows that, and says why.
     fun save(uri: Uri?, what: String, write: suspend (OutputStream) -> Unit) {
         if (uri == null) return
         scope.launch {
             message = "Saving the $what…" // a backup with many seat maps takes seconds
-            message = try {
+            var saved = false
+            val failure = try {
                 withContext(Dispatchers.IO) {
                     val out = context.contentResolver.openOutputStream(uri) ?: error("the file can't be opened")
                     out.use { write(it) }
+                    saved = true
                 }
-                "Saved the $what."
+                null
             } catch (e: CancellationException) {
+                if (!saved) withContext(NonCancellable + Dispatchers.IO) { removeDocument(context, uri) }
                 throw e
             } catch (e: Exception) {
-                "Couldn't save the $what: ${e.message}"
+                "${e.message}"
+            } catch (e: OutOfMemoryError) {
+                OUT_OF_MEMORY
+            }
+            message = if (failure == null) "Saved the $what." else {
+                val removed = withContext(Dispatchers.IO) { removeDocument(context, uri) }
+                "Couldn't save the $what: $failure" + if (removed) "" else ". The unfinished file is still there: delete it."
             }
         }
     }

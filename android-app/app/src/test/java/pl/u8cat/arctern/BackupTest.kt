@@ -1,13 +1,17 @@
 package pl.u8cat.arctern
 
+import pl.u8cat.arctern.data.Aircraft
 import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.Payee
 import pl.u8cat.arctern.data.Payment
+import pl.u8cat.arctern.data.PaymentBook
+import pl.u8cat.arctern.data.PaymentMethod
 import pl.u8cat.arctern.data.SeatMap
 import pl.u8cat.arctern.util.Backup
 import pl.u8cat.arctern.util.SeatMaps
 import pl.u8cat.arctern.util.Tracks
 import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -18,6 +22,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.lang.reflect.Modifier
+import java.time.Instant
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
@@ -137,6 +142,9 @@ class BackupTest {
             zipWith(Backup.MANIFEST to """{"format":"something-else"}""") to "isn't an Arctern backup",
             zipWith(Backup.MANIFEST to """{"format":"arctern-backup","version":99,"flights":[]}""") to "newer version",
             zipWith(Backup.MANIFEST to "not json") to "damaged",
+            // Cut short, or broken within a flight.
+            zipWith(Backup.MANIFEST to """{"format":"arctern-backup","version":1,"flights":[{"id":"x","flightDate":1}""") to "damaged",
+            zipWith(Backup.MANIFEST to """{"format":"arctern-backup","version":1,"flights":[{"id":"x" "flightDate":1}]}""") to "damaged",
         )
         for ((file, expected) in cases) {
             try {
@@ -256,6 +264,163 @@ class BackupTest {
                 assertTrue(e.message!!, e.message!!.contains(expected))
             } finally {
                 bad.delete()
+            }
+        }
+    }
+    /**
+     * Made-up map [i]: economy 3-3 in 20 to 39 rows, a lavatory ahead of them with an exit door beside it, one seat
+     * blocked.
+     */
+    private fun madeUpMap(i: Int): SeatMap {
+        val rows = 20 + i % 20
+        val seats = (1..rows).flatMap { r ->
+            "ABCDEF".mapIndexed { k, l -> SeatMap.Seat(r, l, 'Y', 10 + k * 50 + (if (k >= 3) 50 else 0), 100 + (r - 1) * 80, 50, 78) }
+        }.map { if (it.label == "${1 + i % rows}C") it.copy(marks = setOf(SeatMap.Mark.BLOCKED)) else it }
+        val lavatory = SeatMap.Facility(SeatMap.Kind.LAVATORY, listOf(SeatMap.Cells(10, 0, 100, 90)))
+        return SeatMap(
+            id = 1L + i, main = SeatMap.Deck(370, 200 + rows * 80, seats, listOf(lavatory), listOf(SeatMap.Door(false, 0, 90))),
+            airline = "Example Air", name = "Map ${i + 1}", typeCode = "A320",
+        ).normalized().also { assertEquals(seats.size, it.main.seats.size) }
+    }
+
+    @Test
+    fun aBackupOfManySeatMaps_isWrittenAndRead_aPartAtATime_asItWas() {
+        runBlocking {
+            val maps = (0 until 800).map(::madeUpMap)
+            // Brackets, quotes and a backslash in a text are only text.
+            val tricky = full.copy(id = "f-3", notes = "braces { [ \"quoted\" ] }, a backslash \\, a tab\t and 航站楼")
+            val plane = Aircraft(id = 7, registration = "X-ABCD", typeCode = "A320", seatMapId = maps[5].id)
+            val file = File.createTempFile("big", ".zip", scratch)
+            try {
+                file.outputStream().use {
+                    Backup.write(it, listOf(full, tricky), emptyList(), "test", aircraft = listOf(Backup.AircraftEntry(plane)), seatMaps = maps)
+                }
+                Backup.open(file).use { archive ->
+                    assertEquals(listOf(full, tricky), archive.flights)
+                    assertEquals(listOf(plane), archive.aircraft)
+                    assertEquals(maps, archive.seatMaps)
+                }
+                // The manifest is one line, without spaces between its parts; still refused when larger than allowed.
+                val manifest = ZipFile(file).use { zip -> zip.getInputStream(zip.getEntry(Backup.MANIFEST)).readBytes().toString(Charsets.UTF_8) }
+                assertFalse(manifest.contains('\n'))
+                assertTrue(manifest.startsWith("""{"format":"arctern-backup","version":1,"""))
+                val e = assertThrows(Backup.Invalid::class.java) { Backup.open(file, maxEntryBytes = manifest.length / 2L).close() }
+                assertTrue(e.message!!, e.message!!.contains("too large"))
+            } finally {
+                file.delete()
+            }
+        }
+    }
+
+    @Test
+    fun aWriteThatFails_leavesNoZipToTakeForABackup() {
+        runBlocking {
+            val file = File.createTempFile("failed", ".zip", scratch)
+            try {
+                val failed = runCatching {
+                    file.outputStream().use { out ->
+                        Backup.write(out, listOf(full), listOf(Backup.Track("f-1", "t.gpx") { throw IllegalStateException("can't be read") }), "test", seatMaps = listOf(madeUpMap(0)))
+                    }
+                }
+                assertEquals("can't be read", failed.exceptionOrNull()?.message)
+                val e = assertThrows(Backup.Invalid::class.java) { Backup.open(file).close() }
+                assertTrue(e.message!!, e.message!!.contains("isn't a readable ZIP"))
+            } finally {
+                file.delete()
+            }
+        }
+    }
+
+    /** [json] as maps, lists and values, to compare JSON as read whatever the order of its keys. */
+    private fun plain(json: Any?): Any? = when (json) {
+        is JSONObject -> json.keys().asSequence().associateWith { plain(json.get(it)) }
+        is JSONArray -> (0 until json.length()).map { plain(json.get(it)) }
+        else -> json
+    }
+
+    @Test
+    fun theManifest_isAsWhenItWasWrittenWhole_andSuchABackupIsReadTheSame() {
+        runBlocking {
+            val card = PaymentMethod(3, "Example Card", PaymentMethod.Type.CREDIT_CARD, -0.01)
+            val miles = PaymentMethod(4, "Example Miles", PaymentMethod.Type.POINTS, unit = "miles", pointValue = 0.01, pointCurrency = "EUR")
+            val agent = Payee(11, "Example Travel", Payee.Type.OTA)
+            val book = PaymentBook(listOf(card, miles), Payee.BUILT_IN + agent)
+            val plane = Aircraft(id = 7, registration = "X-ABCD", model = "Airbus A320", typeCode = "A320", seats = "C12 Y150", seatMapId = 1)
+            val map = madeUpMap(0)
+            val settings = JSONObject().put("units", JSONObject().put("distance", "MI").put("currency", "EUR"))
+            val now = 1_709_000_000_000L
+            val file = File.createTempFile("manifest", ".zip", scratch)
+            val before = File.createTempFile("before", ".zip", scratch)
+            try {
+                file.outputStream().use {
+                    Backup.write(
+                        it, listOf(full), listOf(Backup.Track("f-1", "LH400 track.gpx") { gpx }), "test", now,
+                        icons = listOf(Backup.Icon("DLH") { byteArrayOf(1, 2, 3) }), settings = settings, book = book,
+                        aircraft = listOf(Backup.AircraftEntry(plane) { byteArrayOf(4, 5, 6) }), seatMaps = listOf(map),
+                    )
+                }
+                // The manifest as the app wrote it before: one JSON object made whole, then indented.
+                val whole = JSONObject()
+                    .put("format", "arctern-backup").put("version", 1).put("app", "test").put("exported", Instant.ofEpochMilli(now).toString())
+                    .put("flights", JSONArray().put(Backup.flightToJson(full)))
+                    .put("tracks", JSONArray().put(JSONObject().put("flightId", "f-1").put("name", "LH400 track.gpx").put("file", "tracks/1-LH400 track.gpx")))
+                    .put("airlineIcons", JSONArray().put(JSONObject().put("airline", "DLH").put("file", "airline-icons/DLH.png")))
+                    .put(
+                        "paymentMethods",
+                        JSONArray().put(JSONObject().put("id", 3).put("name", "Example Card").put("type", "Credit card").put("defaultAdjustment", -0.01))
+                            .put(
+                                JSONObject().put("id", 4).put("name", "Example Miles").put("type", "Points").put("defaultAdjustment", 0.0)
+                                    .put("unit", "miles").put("pointCurrency", "EUR").put("pointValue", 0.01),
+                            ),
+                    )
+                    .put("payees", JSONArray().put(JSONObject().put("id", 11).put("name", "Example Travel").put("type", "OTA")))
+                    .put(
+                        "aircraft",
+                        JSONArray().put(
+                            JSONObject().put("id", 7).put("registration", "X-ABCD").put("model", "Airbus A320").put("typeCode", "A320")
+                                .put("serialNumber", "").put("built", "").put("modeS", "").put("airline", "").put("airlineCode", "")
+                                .put("operator", "").put("operatorCode", "").put("country", "").put("seats", "C12 Y150").put("photoCredit", "")
+                                .put("photoFile", "aircraft-photos/7.jpg").put("seatMapId", 1),
+                        ),
+                    )
+                    .put("seatMaps", JSONArray().put(SeatMaps.toJson(map).put("id", 1)))
+                    .put("settings", settings)
+                    .toString(1)
+                val written = ZipFile(file).use { zip -> zip.getInputStream(zip.getEntry(Backup.MANIFEST)).readBytes().toString(Charsets.UTF_8) }
+                assertEquals(plain(JSONObject(whole)), plain(JSONObject(written)))
+                // A backup with the indented manifest (as from earlier versions) is read as the one written now.
+                ZipOutputStream(before.outputStream()).use { out ->
+                    ZipFile(file).use { zip ->
+                        for (entry in zip.entries()) {
+                            out.putNextEntry(ZipEntry(entry.name))
+                            out.write(if (entry.name == Backup.MANIFEST) whole.toByteArray() else zip.getInputStream(entry).readBytes())
+                            out.closeEntry()
+                        }
+                    }
+                }
+                Backup.open(file).use { read ->
+                    Backup.open(before).use { old ->
+                        assertEquals(listOf(full), read.flights)
+                        assertEquals(old.flights, read.flights)
+                        assertEquals(gpx, read.tracks.single().text())
+                        assertEquals(old.tracks.map { it.name to it.text() }, read.tracks.map { it.name to it.text() })
+                        assertEquals(listOf("DLH"), read.icons.map { it.key })
+                        assertEquals(old.icons.map { it.key to it.png().toList() }, read.icons.map { it.key to it.png().toList() })
+                        assertEquals(book, read.book)
+                        assertEquals(old.book, read.book)
+                        assertEquals(listOf(plane.copy(photo = "aircraft-photos/7.jpg")), read.aircraft)
+                        assertEquals(old.aircraft, read.aircraft)
+                        assertEquals(listOf<Byte>(4, 5, 6), read.photo(read.aircraft.single())!!.toList())
+                        assertEquals(listOf(map), read.seatMaps)
+                        assertEquals(old.seatMaps, read.seatMaps)
+                        assertEquals(plain(settings), plain(read.settings))
+                        assertEquals(plain(old.settings), plain(read.settings))
+                        assertTrue(read.connectionsKnown && old.connectionsKnown && read.hasBook && old.hasBook)
+                    }
+                }
+            } finally {
+                file.delete()
+                before.delete()
             }
         }
     }
