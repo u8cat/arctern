@@ -16,8 +16,8 @@ import kotlin.math.tan
 /**
  * The passport's flat world map, drawn the way the app's flat map is (Web Mercator): the land of the bundled world map
  * (the `earth` layer of its zoom-0 tile, read once from `map/world.pmtiles`) and each route as a great circle. Points are
- * fractions of the world's width: x from 0 at 180° W to 1 at 180° E, y from 0 at the map's top (85.05° N); the passport
- * shows [NORTH] to [SOUTH].
+ * fractions of the world's width: x from 0 at the map's left edge to 1 at its right (180° W to 180° E when its middle
+ * is 0°; each passport picks its own [middle]), y from 0 at the map's top (85.05° N); the passport shows [NORTH] to [SOUTH].
  */
 object PassportMap {
     /** The latitudes shown; land beyond is cut off. */
@@ -27,7 +27,8 @@ object PassportMap {
     val top: Float = y(NORTH)
     val bottom: Float = y(SOUTH)
 
-    fun x(lon: Double): Float = ((lon + 180.0) / 360.0).toFloat()
+    /** Where [lon] is across a map whose middle is at longitude [middle]. */
+    fun x(lon: Double, middle: Double = 0.0): Float = ((wrap(lon - middle) + 180.0) / 360.0).toFloat()
 
     fun y(lat: Double): Float = ((1 - ln(tan(PI / 4 + Math.toRadians(lat) / 2)) / PI) / 2).toFloat()
 
@@ -53,10 +54,10 @@ object PassportMap {
     }.getOrDefault(emptyList())
 
     /**
-     * The great circle from ([lat1], [lon1]) to ([lat2], [lon2]) in [steps] parts, as lines of x, y pairs: split where it
-     * crosses 180°, so neither part runs across the whole map.
+     * The great circle from ([lat1], [lon1]) to ([lat2], [lon2]) in [steps] parts, as lines of x, y pairs on a map whose
+     * middle is at [middle]: split where it crosses the map's edge (the opposite meridian), so no part runs across it.
      */
-    fun greatCircle(lat1: Double, lon1: Double, lat2: Double, lon2: Double, steps: Int = 48): List<FloatArray> {
+    fun greatCircle(lat1: Double, lon1: Double, lat2: Double, lon2: Double, steps: Int = 48, middle: Double = 0.0): List<FloatArray> {
         fun v(lat: Double, lon: Double): DoubleArray {
             val p = Math.toRadians(lat)
             val l = Math.toRadians(lon)
@@ -74,12 +75,60 @@ object PassportMap {
             Math.toDegrees(atan2(pz, hypot(px, py))) to Math.toDegrees(atan2(py, px))
         }
         val lines = mutableListOf<MutableList<Float>>(mutableListOf())
-        points.forEachIndexed { i, (lat, lon) ->
-            if (i > 0 && abs(lon - points[i - 1].second) > 180) lines += mutableListOf<Float>()
-            lines.last() += x(lon)
+        val across = points.map { (_, lon) -> wrap(lon - middle) }
+        points.forEachIndexed { i, (lat, _) ->
+            if (i > 0 && abs(across[i] - across[i - 1]) > 180) lines += mutableListOf<Float>()
+            lines.last() += ((across[i] + 180.0) / 360.0).toFloat()
             lines.last() += y(lat)
         }
         return lines.filter { it.size >= 4 }.map { it.toFloatArray() }
+    }
+
+    /** [lon] as −180 until 180. */
+    fun wrap(lon: Double): Double = ((lon + 180.0) % 360.0 + 360.0) % 360.0 - 180.0
+
+    /** [lon] as 0 until 360 east of [from]. */
+    private fun east(lon: Double, from: Double): Double = ((lon - from) % 360.0 + 360.0) % 360.0
+
+    /**
+     * The longitudes a route's great circle passes, as where it starts and how far east it runs (the shorter way round,
+     * under 180°); null for one along a meridian or between opposite meridians (over a pole), which crosses no edge cleanly.
+     */
+    private fun span(lon1: Double, lon2: Double): Pair<Double, Double>? {
+        val d = wrap(lon2 - lon1)
+        if (abs(d) < 1e-9 || abs(d) >= 180.0 - 1e-9) return null
+        return if (d > 0) wrap(lon1) to d else wrap(lon2) to -d
+    }
+
+    /** How many of the [routes] (their two ends' longitudes) run across the map's edge at longitude [edge]. */
+    fun crossings(routes: List<Pair<Double, Double>>, edge: Double): Int =
+        routes.mapNotNull { span(it.first, it.second) }.count { (start, length) -> east(edge, start).let { it > 0.0 && it < length } }
+
+    /**
+     * The map's middle longitude: its edge (the opposite meridian) crossed by the fewest [routes] (each as drawn, once),
+     * kept up to 2° off any route's end; among equal ones the middle nearest [home] (none: 0°, the usual map).
+     */
+    fun middle(routes: List<Pair<Double, Double>>, home: Double?): Double {
+        val spans = routes.mapNotNull { span(it.first, it.second) }
+        // The edge that would put home in the middle; edges are measured east of it.
+        val want = wrap((home ?: 0.0) + 180.0)
+        if (spans.isEmpty()) return wrap(want + 180.0)
+        // Where the count can change: the spans' ends, east of the wanted edge.
+        val cuts = spans.flatMap { (start, length) -> listOf(east(start, want), east(start + length, want)) }.distinct().sorted()
+        var best: Triple<Int, Double, Double>? = null // crossings, distance from the wanted edge, edge (east of it)
+        for (i in cuts.indices) {
+            val lo = cuts[i]
+            val hi = if (i + 1 < cuts.size) cuts[i + 1] else cuts[0] + 360.0
+            if (hi - lo < 1e-9) continue
+            val count = crossings(routes, wrap(want + (lo + hi) / 2))
+            // The arc's point nearest the wanted edge (0 or 360 east of it), up to 2° inside the arc.
+            val margin = minOf(2.0, (hi - lo) / 2)
+            val near = if (lo < 360.0 && hi > 360.0) 360.0 else if (lo + margin <= 360.0 - (hi - margin)) lo + margin else hi - margin
+            val at = near.coerceIn(lo + margin, hi - margin)
+            val distance = minOf(at % 360.0, 360.0 - at % 360.0)
+            if (best == null || count < best.first || count == best.first && distance < best.second) best = Triple(count, distance, at)
+        }
+        return wrap(want + best!!.third + 180.0)
     }
 
     // ---------- reading a PMTiles file ----------

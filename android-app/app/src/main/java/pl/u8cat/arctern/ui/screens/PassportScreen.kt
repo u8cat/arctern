@@ -77,6 +77,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
@@ -336,7 +337,7 @@ private fun DataPage(book: Passport.Book, look: PassportLook) {
                 Text("Arctern", color = look.bandText, fontFamily = FontFamily.Serif, fontSize = 14.sp, letterSpacing = 1.sp)
             }
         }
-        RouteMap(book.routes, look, Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp))
+        RouteMap(book.routes, book.mapMiddle, look, Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp))
         if (PassportSettings.personal) Personal(book, look)
         Column(Modifier.padding(horizontal = 14.dp).padding(top = if (PassportSettings.personal) 0.dp else 14.dp)) {
             Box(Modifier.fillMaxWidth().height(1.dp).background(look.line))
@@ -433,9 +434,12 @@ private object PassportPhoto {
     @Volatile var read: Pair<Int, ImageBitmap?>? = null
 }
 
-/** Every route on the flat world map, colored by how often it was flown, as the Map tab colors them. */
+/**
+ * Every route on the flat world map, colored by how often it was flown, as the Map tab colors them; the map's middle at
+ * longitude [middle], the land moved with it and drawn once more beside itself so it runs on across the edges.
+ */
 @Composable
-private fun RouteMap(routes: List<Passport.Route>, look: PassportLook, modifier: Modifier = Modifier) {
+private fun RouteMap(routes: List<Passport.Route>, middle: Double, look: PassportLook, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val land by produceState(PassportLand.cached ?: emptyList()) { value = withContext(Dispatchers.IO) { PassportLand.get(context) } }
     val top = PassportMap.top
@@ -454,16 +458,19 @@ private fun RouteMap(routes: List<Passport.Route>, look: PassportLook, modifier:
                 }
                 val lines = routes.map { r ->
                     val path = Path()
-                    PassportMap.greatCircle(r.depLat, r.depLon, r.arrLat, r.arrLon).forEach { part ->
+                    PassportMap.greatCircle(r.depLat, r.depLon, r.arrLat, r.arrLon, middle = middle).forEach { part ->
                         for (i in part.indices step 2) at(part[i], part[i + 1]).let { if (i == 0) path.moveTo(it.x, it.y) else path.lineTo(it.x, it.y) }
                     }
                     path to Color(RouteColors.band(r.flown).color(look.dark))
                 }
-                val ends = routes.flatMap { listOf(at(PassportMap.x(it.depLon), PassportMap.y(it.depLat)), at(PassportMap.x(it.arrLon), PassportMap.y(it.arrLat))) }
+                val ends = routes.flatMap { listOf(at(PassportMap.x(it.depLon, middle), PassportMap.y(it.depLat)), at(PassportMap.x(it.arrLon, middle), PassportMap.y(it.arrLat))) }
                     .distinctBy { (it.x * 10).toInt() to (it.y * 10).toInt() }
                 val stroke = Stroke(width = 1.2.dp.toPx(), cap = StrokeCap.Round)
+                // The land's outlines are of a map whose middle is 0°: moved left by the middle's share of the world.
+                val shift = (((-middle / 360.0) % 1.0 + 1.0) % 1.0).toFloat() * w
                 onDrawBehind {
-                    drawPath(shores, look.land)
+                    translate(left = shift) { drawPath(shores, look.land) }
+                    translate(left = shift - w) { drawPath(shores, look.land) }
                     lines.forEach { (p, c) -> drawPath(p, c, style = stroke) }
                     ends.forEach {
                         drawCircle(look.page, radius = 2.2.dp.toPx(), center = it)

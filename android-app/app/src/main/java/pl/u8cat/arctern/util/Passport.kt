@@ -92,6 +92,8 @@ object Passport {
         val routes: List<Route>,
         // The northernmost and southernmost; no easternmost or westernmost: on a sphere east and west have no end (as Records).
         val north: Airport?, val south: Airport?,
+        /** The page 1 map's middle longitude ([PassportMap.middle]): the fewest routes across its edge, home nearest it. */
+        val mapMiddle: Double,
         val types: List<TypeCount>,
         val makers: List<Pair<String, Int>>,
         val tail: Tail?,
@@ -144,6 +146,7 @@ object Passport {
                 val delays = TimeStats.delays(taken, taxi)
                 val home = home(taken, ref, year, now, if (year == null) landTravels else landTravels.filter { Passport.year(it.travelDate) == year })
                 val homeAirport = home?.let { ref?.airport(it) }
+                val drawn = routes(taken, positions)
                 val visited = positions.flatMap { listOf(it.first, it.second) }.distinctBy { it.iata.ifEmpty { it.icao } }
                 // Earlier by flight date, whatever their departure times (a flight dated 31 December can leave after one dated 1 January).
                 val seen = if (year == null) emptySet() else countries(all.filter { Passport.year(it.flightDate) < year }, ref).map { it.name }.toSet()
@@ -164,7 +167,8 @@ object Passport {
                         .groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
                         ?.let { p -> (if (p[1] == home) p.reversed() else p).joinToString(" – ") },
                     since = all.firstOrNull()?.flightDate,
-                    routes = routes(taken, positions),
+                    routes = drawn,
+                    mapMiddle = PassportMap.middle(drawn.map { it.depLon to it.arrLon }, homeAirport?.lon),
                     north = visited.maxByOrNull { it.lat }, south = visited.minByOrNull { it.lat },
                     types = types(taken, ref, taxi),
                     makers = types(taken, ref, taxi).groupBy { it.name.substringBefore(' ') }.map { (k, v) -> k to v.sumOf { it.flights } }
