@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -96,7 +97,7 @@ private fun PassportTile(year: Int?, title: String, detail: String, onClick: () 
 
 /** Every passport: the all-time one ([total] flights), then each year's ([years]), the latest first. */
 @Composable
-internal fun PassportsScreen(years: List<Pair<Int, Int>>, total: Int, onOpen: (Int?) -> Unit, onBack: () -> Unit) {
+internal fun PassportsScreen(years: List<Pair<Int, Int>>, total: Int, grid: LazyGridState, onOpen: (Int?) -> Unit, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     Scaffold(
         topBar = {
@@ -108,7 +109,7 @@ internal fun PassportsScreen(years: List<Pair<Int, Int>>, total: Int, onOpen: (I
         contentWindowInsets = WindowInsets(0),
     ) { pad ->
         LazyVerticalGrid(
-            GridCells.Fixed(3), Modifier.fillMaxSize().padding(pad), contentPadding = PaddingValues(16.dp),
+            GridCells.Fixed(3), Modifier.fillMaxSize().padding(pad), state = grid, contentPadding = PaddingValues(16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             item(key = "all") { PassportTile(null, "All time", count(total, "flight")) { onOpen(null) } }

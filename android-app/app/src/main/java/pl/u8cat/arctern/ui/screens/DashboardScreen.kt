@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -127,6 +128,8 @@ fun DashboardScreen(vm: ArcternViewModel = viewModel(), onUndoable: (String, Und
     var passport by rememberSaveable { mutableStateOf<Int?>(null) }
     var passports by rememberSaveable { mutableStateOf(false) }
     val scroll = rememberScrollState()
+    // The list of passports' place, kept while a passport opened from it is open (it leaves the screen meanwhile).
+    val passportsGrid = rememberLazyGridState()
 
     // Notes of flights gone from the logbook, or that arrived more than two days ago, are let go.
     LaunchedEffect(loaded, flights, now) {
@@ -156,7 +159,7 @@ fun DashboardScreen(vm: ArcternViewModel = viewModel(), onUndoable: (String, Und
         return
     }
     if (passports) {
-        PassportsScreen(years, taken.size, onOpen = { passport = it ?: ALL_TIME }, onBack = { passports = false })
+        PassportsScreen(years, taken.size, passportsGrid, onOpen = { passport = it ?: ALL_TIME }, onBack = { passports = false })
         return
     }
 
