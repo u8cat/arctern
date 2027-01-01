@@ -840,7 +840,7 @@ Each map, in the package's order, named as in its file (unnamed: as a new map wo
 
 ### Drawing
 
-A one-color icon with contrast below 1.5 against the card surface is drawn in the text color. In the dark theme, an icon with such a color (a user icon: in ≥ 20 % of its pixels) goes on a disc of the text color; a bundled icon's `dark` overrides this. The passport draws logos straight on its pages, judged as on a card in the theme of the page's look (light or dark). Cards use short names from `airline-short-names.json`.
+A one-color icon with contrast below 1.5 against the card surface is drawn in the text color. In the dark theme, an icon with such a color (a user icon: in ≥ 20 % of its pixels) goes on a disc of the text color; a bundled icon's `dark` overrides this. The passport draws logos straight on its pages by the same rule, judged against the page's own color as a card's surface (the design's `page` token, its `text` token as the text color), so a dark page is dark whatever the app's theme. Cards use short names from `airline-short-names.json`.
 
 ## Tracks (GPX/KML)
 

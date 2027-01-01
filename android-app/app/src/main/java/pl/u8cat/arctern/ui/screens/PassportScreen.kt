@@ -682,11 +682,16 @@ private fun AirlinesPage(book: Passport.Book, look: PassportLook) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         top.forEach { a ->
             // Each logo in a slot of one width, centered, so the names and bars line up whatever its shape; straight on
-            // the page, judged for the look's light or dark as cards are in the app's theme (in a dark one, a dark
-            // one-color logo recolored, a hard-to-see one on its light disc).
+            // the page, judged by the cards' rule against the page's own color (as a card's surface): a one-color logo
+            // that would all but vanish in the page's text color, one with a part that would vanish on a dark page on
+            // its light disc, else as it is.
             BarRow(a.name, if (a.flights == 1) "1 flight" else "${a.flights} flights", a.flights.toFloat() / most, look) {
                 Box(Modifier.width(64.dp).height(36.dp).clipToBounds(), contentAlignment = Alignment.Center) {
-                    ArcternTheme(dark = look.dark) { AirlineIcon(a.sample, size = 28.dp) }
+                    ArcternTheme(dark = look.dark) {
+                        MaterialTheme(colorScheme = MaterialTheme.colorScheme.copy(surface = look.page, onSurface = look.text)) {
+                            AirlineIcon(a.sample, size = 28.dp)
+                        }
+                    }
                 }
             }
         }
