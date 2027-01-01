@@ -263,6 +263,33 @@ class HomeAirport018Test {
     }
 
     @Test
+    fun aWaitBetweenTwoAirportsOfACity_isAStayAtBoth_soAFarTripDoesNotTakeTheCitysTime() {
+        val jfk = Airport("JFK", "KJFK", "John F. Kennedy", "New York", "United States", 40.6398, -73.7789)
+        val ewr = Airport("EWR", "KEWR", "Newark", "Newark", "United States", 40.6925, -74.1687)
+        val phl = Airport("PHL", "KPHL", "Philadelphia", "Philadelphia", "United States", 39.8719, -75.2411)
+        val ref = ReferenceData(mapOf("JFK" to jfk, "EWR" to ewr, "PHL" to phl), emptyMap(), emptyMap())
+        val flights = listOf(
+            flight("LAX", "JFK", "2026-01-01T06:00:00Z", "2026-01-01T12:00:00Z"),
+            // Home from JFK, away again from EWR 30 days later: 15 days at each, both New York.
+            flight("EWR", "ORD", "2026-01-31T12:00:00Z", "2026-01-31T15:00:00Z"),
+            flight("ORD", "PHL", "2026-02-02T12:00:00Z", "2026-02-02T14:00:00Z"),
+            // Landed in Philadelphia, home by train, away from JFK 30 days later.
+            flight("JFK", "LAX", "2026-03-04T14:00:00Z", "2026-03-04T20:00:00Z"),
+        )
+        val names = Stats.AirportNames(flights)
+        val until = at("2026-03-04T20:00:00Z")
+        val day = 86_400_000.0
+        val stays = Passport.stays(flights, names, day("2026-01-01"), until, emptyList(), ref)
+        // The same-city wait, half at each.
+        assertEquals(15.0, (stays["EWR"] ?: 0L) / day, 1e-6)
+        // PHL: its least sensible stay (150 km: 1.6 days), then a tenth of the rest (1.6 days against JFK's 15): about 4.4.
+        // Without the same-city stays JFK would have none of its own, and PHL would take the month.
+        assertEquals(4.4, (stays["PHL"] ?: 0L) / day, 0.2)
+        assertEquals(true, (stays["JFK"] ?: 0L) / day > 40.0)
+        assertEquals("JFK", Passport.home(flights, ref, 2026, until))
+    }
+
+    @Test
     fun aYearsBook_beginsAtItsFirstAirport_andPicksOnlyAmongItsAirports() {
         val flights = listOf(
             flight("OSL", "BKK", "2025-12-20T10:00:00Z", "2025-12-21T04:00:00Z"),

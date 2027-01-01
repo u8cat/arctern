@@ -323,6 +323,24 @@ object Passport {
         }
     }
 
+    /**
+     * [waits] with each wait between two airports within [NEARBY_KM] of each other (landed at JFK, the next leg from
+     * EWR) as stays, half at each: the traveler stayed around that city, not on a trip by land to estimate; so a city's
+     * airports have stays of their own when trips by land elsewhere are shared. Without the two airports' places, as is.
+     */
+    private fun withSameCityStays(waits: List<Wait>, ref: ReferenceData?): List<Wait> {
+        ref ?: return waits
+        fun place(code: String) = ref.airport(code)?.takeIf { it.lat != 0.0 || it.lon != 0.0 }
+        return waits.flatMap { w ->
+            if (w.at == w.next) return@flatMap listOf(w)
+            val a = place(w.at) ?: return@flatMap listOf(w)
+            val b = place(w.next) ?: return@flatMap listOf(w)
+            if (Enricher.geodesicKm(a.lat, a.lon, b.lat, b.lon) > NEARBY_KM) return@flatMap listOf(w)
+            val mid = w.start + (w.end - w.start) / 2
+            listOf(Wait(w.at, w.at, w.start, mid), Wait(w.next, w.next, mid, w.end)).filter { it.end > it.start }
+        }
+    }
+
     /** Most rounds of [splits]; they stop sooner once no airport's time moves by a minute. */
     internal const val SPLIT_ROUNDS = 1000
     private const val SPLIT_SETTLED_MS = 60_000.0
@@ -395,9 +413,10 @@ object Passport {
 
     /**
      * Milliseconds spent at each airport within [from] until [until] (a book's time) by a book's [flights] ([waits]):
-     * and [land] travels: each wait at its airport; a trip by land not recorded first at the airport arrived at and then
-     * at the next one, as [splits] shares it by the book's own stays, an end with no stay of its own first given its least
-     * sensible stay ([withMinimalStays], with [ref]'s places).
+     * and [land] travels: each wait at its airport; one between two airports of a city half at each ([withSameCityStays]);
+     * a trip by land not recorded first at the airport arrived at and then at the next one, as [splits] shares it by the
+     * book's own stays, an end with no stay of its own first given its least sensible stay ([withMinimalStays], with
+     * [ref]'s places).
      */
     internal fun stays(
         flights: List<Flight>, names: Stats.AirportNames, from: Long, until: Long, land: List<LandTravel> = emptyList(), ref: ReferenceData? = null,
@@ -406,7 +425,7 @@ object Passport {
         fun add(code: String, start: Long, end: Long) {
             if (code.isNotEmpty() && end > start) stays[code] = (stays[code] ?: 0L) + (end - start)
         }
-        val waits = withMinimalStays(waits(flights, names, from, until, land), ref)
+        val waits = withMinimalStays(withSameCityStays(waits(flights, names, from, until, land), ref), ref)
         val share = splits(waits).share
         waits.forEachIndexed { i, w ->
             if (w.at == w.next) add(w.at, w.start, w.end)
