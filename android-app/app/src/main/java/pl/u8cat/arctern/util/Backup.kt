@@ -4,6 +4,7 @@ import pl.u8cat.arctern.data.Aircraft
 import pl.u8cat.arctern.data.DashboardNotes
 import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.FlightNote
+import pl.u8cat.arctern.data.LandTravel
 import pl.u8cat.arctern.data.Payee
 import pl.u8cat.arctern.data.Payment
 import pl.u8cat.arctern.data.PaymentBook
@@ -39,6 +40,9 @@ import java.util.zip.ZipOutputStream
  *   versions of the app ignore them);
  * - `aircraft-photos/…`: the aircraft's photos (since 0.1.4, with the manifest's `aircraft`, `paymentMethods`, `payees`
  *   and `points`, which the flights' payments refer to by id; since 0.1.5 with `seatMaps`, which aircraft refer to).
+ *
+ * The manifest's `landTravels` (since 0.1.8) holds the user's land travels; older versions ignore them, and a backup
+ * without them has none.
  *
  * An airline icon pack is the same kind of ZIP holding only icons: its manifest's format is [ICON_PACK_FORMAT], with
  * `airlineIcons` and no flights. Several keys of one airline (its ICAO and IATA codes) may share one file.
@@ -107,6 +111,7 @@ object Backup {
         seatMaps: List<SeatMap> = emptyList(),
         dashboard: Map<String, FlightNote> = emptyMap(),
         passportPhoto: (() -> ByteArray)? = null,
+        landTravels: List<LandTravel> = emptyList(),
     ) {
         val ids = flights.map { it.id }.toSet()
         val notes = dashboard.filterKeys { it in ids }
@@ -126,6 +131,8 @@ object Backup {
             "payees" to book.payees.asSequence().filter { !it.builtIn }.map { JSONObject().put("id", it.id).put("name", it.name).put("type", it.type) },
             "aircraft" to aircraft.asSequence().mapIndexed { i, a -> aircraftToJson(a.aircraft, photoPaths[i]) },
             "seatMaps" to seatMaps.asSequence().map { SeatMaps.toJson(it).put("id", it.id) },
+            // Only when there are some: a backup without them has none.
+            landTravels.takeIf { it.isNotEmpty() }?.let { list -> "landTravels" to list.asSequence().map { landTravelToJson(it) } },
             settings?.let { "settings" to it },
         )
         val zip = Zip(out.buffered())
@@ -232,6 +239,8 @@ object Backup {
         /** The Dashboard's notes on the backup's flights (backups from 0.1.7 on). */
         val dashboard: Map<String, FlightNote> = emptyMap(),
         private val passportPhotoEntry: ZipEntry? = null,
+        /** The land travels (backups from 0.1.8 on; none in older ones). */
+        val landTravels: List<LandTravel> = emptyList(),
     ) : Closeable {
         /** The photo of the passport's data page, or null (none, or too large to be one). */
         fun passportPhoto(): ByteArray? = passportPhotoEntry?.let { runCatching { readBytes(zip, it, MAX_PHOTO_BYTES) }.getOrNull() }
@@ -352,11 +361,13 @@ object Backup {
             val dashboard = zip.getEntry(DashboardNotes.FILE)?.takeIf { !it.isDirectory }?.let { e ->
                 runCatching { DashboardNotes.fromJson(JSONObject(read(zip, e, MAX_ICON_BYTES))).filterKeys { it in ids } }.getOrNull()
             }.orEmpty()
+            val landTravels = if (iconsOnly) emptyList() else list("landTravels").map(::landTravelFromJson)
             return Archive(
                 zip, paid, tracks, connectionsKnown, icons, iconsOnly, settings, book, aircraft, photos, seatMaps,
                 hasBook = manifest.has("paymentMethods") || manifest.has("aircraft"),
                 dashboard = dashboard,
                 passportPhotoEntry = zip.getEntry(PASSPORT_PHOTO)?.takeIf { !it.isDirectory },
+                landTravels = landTravels,
             )
         } catch (e: Throwable) {
             // Whatever went wrong, running out of memory too, the file is let go.
@@ -689,6 +700,33 @@ object Backup {
                 .map { p -> if (p.date == null) p.copy(date = long("purchaseDate")) else p },
         )
     }
+
+    /** Every field of [t]. */
+    fun landTravelToJson(t: LandTravel): JSONObject = JSONObject()
+        .put("id", t.id).put("travelDate", t.travelDate)
+        .put("departureIata", t.departureIata).put("departureIcao", t.departureIcao).put("departureUtc", t.departureUtc)
+        .put("arrivalIata", t.arrivalIata).put("arrivalIcao", t.arrivalIcao).put("arrivalUtc", t.arrivalUtc)
+
+    /**
+     * The land travel [landTravelToJson] wrote: `id` and both times required; codes missing are empty, a missing
+     * `travelDate` the departure's UTC date.
+     */
+    fun landTravelFromJson(o: JSONObject): LandTravel {
+        fun str(key: String) = if (o.has(key) && !o.isNull(key)) o.getString(key) else ""
+        val departure = o.getLong("departureUtc")
+        return LandTravel(
+            id = o.getString("id"),
+            travelDate = if (o.has("travelDate") && !o.isNull("travelDate")) o.getLong("travelDate") else Math.floorDiv(departure, DAY_MS) * DAY_MS,
+            departureIata = str("departureIata"),
+            departureIcao = str("departureIcao"),
+            departureUtc = departure,
+            arrivalIata = str("arrivalIata"),
+            arrivalIcao = str("arrivalIcao"),
+            arrivalUtc = o.getLong("arrivalUtc"),
+        )
+    }
+
+    private const val DAY_MS = 86_400_000L
 
     fun paymentToJson(p: Payment): JSONObject = JSONObject().apply {
         put("amount", p.amount)

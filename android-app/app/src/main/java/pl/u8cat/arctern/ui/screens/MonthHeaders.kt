@@ -46,39 +46,93 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import pl.u8cat.arctern.data.Flight
+import pl.u8cat.arctern.data.FlightTimes
+import pl.u8cat.arctern.data.LandTravel
 import pl.u8cat.arctern.util.Format
 import java.time.Month
 import java.time.format.TextStyle
 import java.util.Locale
 import kotlin.math.roundToInt
 
-/** A run of trips from one month (of their first flight's date): a month header and the cards under it. */
-internal data class MonthSection(val year: Int, val month: Int, val trips: List<List<Flight>>) {
+/** A line of My Flights: a trip's card, or a land travel's row. */
+internal sealed interface ListRow {
+    /** When it is listed: a trip by its first flight's date, then its departure; a land travel by its date, then when it left. */
+    val date: Long
+    val time: Long
+
+    /** Its key in the list: a trip's first flight's id; a land travel's id, marked as one. */
+    val key: String
+
+    data class Trip(val flights: List<Flight>) : ListRow {
+        override val date: Long get() = flights.first().flightDate
+        override val time: Long get() = FlightTimes.departureOrDate(flights.first())
+        override val key: String get() = flights.first().id
+    }
+
+    data class Land(val travel: LandTravel) : ListRow {
+        override val date: Long get() = travel.travelDate
+        override val time: Long get() = travel.departureUtc
+        override val key: String get() = "land-" + travel.id
+    }
+}
+
+/**
+ * A run of trips from one month (of their first flight's date): a month header and the cards under it, with the month's
+ * land travels among them ([rows], in the list's order).
+ */
+internal data class MonthSection(val year: Int, val month: Int, val trips: List<List<Flight>>, val rows: List<ListRow> = trips.map { ListRow.Trip(it) }) {
     /** "March 2025"; [month] counts from 0. */
     val label: String get() = Month.of(month + 1).getDisplayName(TextStyle.FULL, Locale.ENGLISH) + " $year"
 
     val flights: Int get() = trips.sumOf { it.size }
+
+    val landTravels: Int get() = rows.count { it is ListRow.Land }
 }
 
-/** [trips] in their order (by date), cut where the month of a trip's first flight date changes. */
-internal fun monthSections(trips: List<List<Flight>>): List<MonthSection> {
+/**
+ * [trips] in their order (by date: the soonest first with [soonestFirst], else the latest), with [land] travels among
+ * them by their date, then the time they left, as a trip goes by its first flight's date, then its departure; cut where
+ * the month of a row's date changes.
+ */
+internal fun monthSections(trips: List<List<Flight>>, land: List<LandTravel> = emptyList(), soonestFirst: Boolean = false): List<MonthSection> {
     val out = mutableListOf<MonthSection>()
-    var run = mutableListOf<List<Flight>>()
+    var run = mutableListOf<ListRow>()
     var year = 0
     var month = -1
-    for (trip in trips) {
-        val date = trip.first().flightDate
-        val y = Format.year(date)
-        val m = Format.month(date)
+    fun close() {
+        if (run.isNotEmpty()) out += MonthSection(year, month, run.filterIsInstance<ListRow.Trip>().map { it.flights }, run)
+    }
+    for (row in withLandTravels(trips, land, soonestFirst)) {
+        val y = Format.year(row.date)
+        val m = Format.month(row.date)
         if (y != year || m != month) {
-            if (run.isNotEmpty()) out += MonthSection(year, month, run)
+            close()
             run = mutableListOf()
             year = y
             month = m
         }
-        run += trip
+        run += row
     }
-    if (run.isNotEmpty()) out += MonthSection(year, month, run)
+    close()
+    return out
+}
+
+/**
+ * [trips], in their order by date, with [land] travels put among them in the same order ([ListRow.date], then
+ * [ListRow.time]; the soonest first with [soonestFirst]): a trip stays before a land travel listed at the same moment.
+ */
+internal fun withLandTravels(trips: List<List<Flight>>, land: List<LandTravel>, soonestFirst: Boolean): List<ListRow> {
+    val tripRows = trips.map { ListRow.Trip(it) }
+    if (land.isEmpty()) return tripRows
+    val order = compareBy<ListRow>({ it.date }, { it.time }).let { if (soonestFirst) it else it.reversed() }
+    val landRows = land.map { ListRow.Land(it) }.sortedWith(order)
+    val out = ArrayList<ListRow>(tripRows.size + landRows.size)
+    var i = 0
+    var j = 0
+    while (i < tripRows.size || j < landRows.size) {
+        val takeLand = i == tripRows.size || j < landRows.size && order.compare(landRows[j], tripRows[i]) < 0
+        out += if (takeLand) landRows[j++] else tripRows[i++]
+    }
     return out
 }
 
@@ -113,12 +167,12 @@ internal fun listPlace(firstIndex: Int, firstScroll: Int, shown: List<Shown>, en
 }
 
 /**
- * The list's items, each section being its header then its trips: how many, where each year starts, and how a place
+ * The list's items, each section being its header then its rows: how many, where each year starts, and how a place
  * on the scrubber's track maps to them. With [onScreen] items on screen, the track runs from the first item at the
  * top to the last full screen at the bottom.
  */
 internal class ScrubMap(sections: List<MonthSection>) {
-    val count: Int = sections.sumOf { 1 + it.trips.size }
+    val count: Int = sections.sumOf { 1 + it.rows.size }
 
     /** Each year with the index of its first header, in list order. */
     val years: List<Pair<Int, Int>>
@@ -128,7 +182,7 @@ internal class ScrubMap(sections: List<MonthSection>) {
         var item = 0
         for (s in sections) {
             if (starts.none { it.first == s.year }) starts += s.year to item
-            item += 1 + s.trips.size
+            item += 1 + s.rows.size
         }
         years = starts
     }
@@ -146,7 +200,7 @@ internal class ScrubMap(sections: List<MonthSection>) {
 }
 
 /**
- * A month's header, kept at the top of the list while its trips scroll by; in a list with the [YearScrubber]
+ * A month's header, kept at the top of the list while its rows scroll by; in a list with the [YearScrubber]
  * ([scrubbed]), its count clear of the scrubber's tab.
  */
 @Composable
@@ -161,8 +215,10 @@ internal fun MonthHeader(section: MonthSection, scrubbed: Boolean = false) {
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(section.label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        // Its flights; a month of land travels alone, those.
+        val (n, what) = if (section.flights == 0 && section.landTravels > 0) section.landTravels to "land travel" else section.flights to "flight"
         Text(
-            if (section.flights == 1) "1 flight" else "${section.flights} flights",
+            if (n == 1) "1 $what" else "$n ${what}s",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

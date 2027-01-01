@@ -192,7 +192,7 @@ fun WelcomeScreen(vm: ArcternViewModel = viewModel(), onDone: (StartWith, String
                 val report = vm.restoreBackup(backup.file, replace = true)
                 // What there is none of left out: "Restored 71 flights, 3 tracks and 47 seat maps."
                 WelcomeRestore.restored =
-                    "Restored ${ImportCheck.contents(report.imported, report.tracks, report.seatMaps, settings = false, iconAirlines = 0)}." +
+                    "Restored ${ImportCheck.contents(report.imported, report.tracks, report.seatMaps, settings = false, iconAirlines = 0, landTravels = report.landTravels)}." +
                         if (backup.settings) " The settings are the backup's." else ""
             } catch (e: CancellationException) {
                 throw e

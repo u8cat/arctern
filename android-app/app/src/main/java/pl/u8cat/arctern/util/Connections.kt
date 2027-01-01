@@ -3,6 +3,7 @@ package pl.u8cat.arctern.util
 import pl.u8cat.arctern.data.Enricher
 import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.FlightTimes
+import pl.u8cat.arctern.data.LandTravel
 import pl.u8cat.arctern.data.ReferenceData
 import pl.u8cat.arctern.data.TaxiTimes
 import kotlin.math.roundToInt
@@ -29,7 +30,8 @@ import kotlin.math.roundToInt
  *   or [LATE_MINUTES] late, taking over [LONG_FLIGHT_MINUTES] or, over [SLOW_MIN_KM], averaging below [SLOW_KMH] in the
  *   air, a cancelled flight with actual times or a track, departure and arrival at one airport, a payment up to
  *   [PAID_AFTER_DAYS] days after the flight date (time zones far apart can make it real), and an A seat that isn't a
- *   window seat. Money back (a negative payment) can come at any time.
+ *   window seat. Money back (a negative payment) can come at any time;
+ * - land travels ([landIssues]): an error for one that doesn't connect the legs around it.
  */
 object Connections {
     const val IMPOSSIBLE_KMH = 200.0
@@ -86,6 +88,46 @@ object Connections {
     ) {
         /** Average speed in km/h, for [Kind.FLIGHT_SPEED] and [Kind.TOO_FAST]. */
         val kmh: Double get() = if (gapMinutes <= 0) Double.POSITIVE_INFINITY else distanceKm / (gapMinutes / 60.0)
+    }
+
+    /**
+     * A land travel that doesn't connect the legs around it ([landIssues]), always an error: it starts ([departure]) or
+     * ends at [at], but the leg before it arrived at, or the one after it leaves from, [there]; that leg is [flight], or
+     * a land travel when null.
+     */
+    data class LandIssue(val departure: Boolean, val at: String, val there: String, val flight: Flight?)
+
+    /**
+     * The land travels that don't connect the legs around them, by id: with the flights (not cancelled; a diverted one
+     * arriving where it was diverted to) and the land travels in time order (a flight by [FlightTimes.departureOrDate], a
+     * land travel by its departure; at the same moment a flight first), a land travel must leave from the airport the
+     * leg before it arrived at, and arrive at the one the leg after it leaves from: else the traveler would have been in
+     * two places. Codes as [Stats.AirportNames] has them (IATA, else ICAO). No leg on a side, or no code there: nothing
+     * to check on that side. Nothing else is checked: a land travel's times are the user's.
+     */
+    fun landIssues(flights: List<Flight>, land: List<LandTravel>): Map<String, List<LandIssue>> {
+        if (land.isEmpty()) return emptyMap()
+        val flown = flights.filter { !it.cancelled }
+        val names = Stats.AirportNames(flown)
+        class Leg(val time: Long, val from: String, val to: String, val flight: Flight?, val travel: LandTravel?)
+        val legs = (flown.map { f ->
+            val landed = f.divertedTo.trim().takeIf { it.isNotEmpty() }?.let { names.of(it, "") } ?: names.arrival(f)
+            Leg(FlightTimes.departureOrDate(f), names.departure(f), landed, f, null)
+        } + land.map { t -> Leg(t.departureUtc, names.of(t.departureIata, t.departureIcao), names.of(t.arrivalIata, t.arrivalIcao), null, t) })
+            .sortedWith(compareBy({ it.time }, { if (it.travel == null) 0 else 1 }, { it.travel?.id.orEmpty() }))
+        val out = HashMap<String, MutableList<LandIssue>>()
+        legs.forEachIndexed { i, leg ->
+            val t = leg.travel ?: return@forEachIndexed
+            val before = legs.getOrNull(i - 1)
+            if (before != null && before.to.isNotEmpty() && leg.from.isNotEmpty() && before.to != leg.from) {
+                out.getOrPut(t.id) { mutableListOf() } += LandIssue(true, leg.from, before.to, before.flight)
+            }
+            val after = legs.getOrNull(i + 1)
+            if (after != null && after.from.isNotEmpty() && leg.to.isNotEmpty() && after.from != leg.to) {
+                out.getOrPut(t.id) { mutableListOf() } += LandIssue(false, leg.to, after.from, after.flight)
+            }
+        }
+        return out
     }
 
     /** The marker to show: error for any error, warning unless the user confirmed the flight, else null. */

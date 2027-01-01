@@ -33,6 +33,8 @@ import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Commute
+import androidx.compose.material.icons.filled.Flight
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FlightTakeoff
@@ -94,6 +96,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.EditHistory
+import pl.u8cat.arctern.data.LandTravel
 import pl.u8cat.arctern.ui.ArcternViewModel
 import pl.u8cat.arctern.ui.PanelCard
 import pl.u8cat.arctern.ui.ScreenTopBar
@@ -106,6 +109,7 @@ import pl.u8cat.arctern.util.CardSettings
 import pl.u8cat.arctern.util.Connections
 import pl.u8cat.arctern.util.Groups
 import pl.u8cat.arctern.util.Format
+import pl.u8cat.arctern.util.LandTravels
 
 private val sortOptions = listOf(
     "date" to "Date",
@@ -161,6 +165,10 @@ fun FlightsScreen(
     val loaded by vm.flightsLoaded.collectAsStateWithLifecycle()
     val ref by vm.refData.collectAsStateWithLifecycle()
     val issues by vm.flightIssues.collectAsStateWithLifecycle()
+    // Null until read: an editor kept open finds its land travel once they are.
+    val storedLand by vm.storedLandTravels.collectAsStateWithLifecycle()
+    val landTravels = storedLand.orEmpty()
+    val landIssues by vm.landIssues.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     // The form and the flights open over the list are kept over a tab switch, a configuration change or the app being
     // ended in the background: in saved state by id ([editingId], [pileIds]), found again among the flights once they
@@ -184,6 +192,10 @@ fun FlightsScreen(
     var searchFocused by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(emptySet<String>()) } // flights picked by a long press
     var mergeProblem by remember { mutableStateOf<Groups.MergeProblem?>(null) }
+    // The land travel form, for a new one or the one with [landEditingId]; kept as the flight form is.
+    var landForm by rememberSaveable { mutableStateOf(false) }
+    var landEditingId by rememberSaveable { mutableStateOf<String?>(null) }
+    var addMenuOpen by remember { mutableStateOf(false) }
 
     val now by vm.now.collectAsStateWithLifecycle()
     val history by vm.history.collectAsStateWithLifecycle()
@@ -201,16 +213,22 @@ fun FlightsScreen(
     // flights.
     val trips = remember(flights) { listTrips(flights) }
     val (upcomingTrips, pastTrips) = remember(trips, now) { trips.partition { !FlightTimes.departedBy(it.last(), now) } }
+    // Land travels are upcoming until they leave, as flights are.
+    val (upcomingLand, pastLand) = remember(landTravels, now) { landTravels.partition { !LandTravels.departedBy(it, now) } }
     val attentionTrips = remember(trips, issues) { trips.filter { trip -> trip.any { Attention.needed(it, issues[it.id]) } } }
-    val attentionCount = remember(attentionTrips, issues) { attentionTrips.sumOf { trip -> trip.count { Attention.needed(it, issues[it.id]) } } }
+    // Land travels that don't connect the legs around them need attention too, each counted as a flight is.
+    val attentionLand = remember(landTravels, landIssues) { landTravels.filter { !landIssues[it.id].isNullOrEmpty() } }
+    val attentionCount = remember(attentionTrips, issues, attentionLand) {
+        attentionTrips.sumOf { trip -> trip.count { Attention.needed(it, issues[it.id]) } } + attentionLand.size
+    }
     // "Upcoming" with nothing left in it (e.g. after a restore), or a year kept from an older version, goes back to
     // "Past", once the flights have loaded. "Needs attention" stays when nothing is left in it, saying so.
     val viewIsEmpty = when (view) {
-        UPCOMING -> upcomingTrips.isEmpty()
+        UPCOMING -> upcomingTrips.isEmpty() && upcomingLand.isEmpty()
         ATTENTION, PAST -> false
         else -> true
     }
-    if (trips.isNotEmpty() && viewIsEmpty) {
+    if ((trips.isNotEmpty() || landTravels.isNotEmpty()) && viewIsEmpty) {
         view = PAST
     }
     val display = remember(pastTrips, upcomingTrips, attentionTrips, sortKey, view, query) {
@@ -221,8 +239,22 @@ fun FlightsScreen(
         }
         shown.filter { trip -> trip.any { matchesQuery(it, query) } }
     }
+    // Land travels show among the trips in date order, in Upcoming and Past by when they leave, found by a search of
+    // their airports; another order shows none. Needs attention has those with an error, in any order (after the trips
+    // when not by date).
+    val shownLand = remember(upcomingLand, pastLand, attentionLand, sortKey, view, query, ref) {
+        when {
+            view == ATTENTION -> attentionLand
+            sortKey != "date" -> emptyList()
+            view == UPCOMING -> upcomingLand
+            view == PAST -> pastLand
+            else -> emptyList()
+        }.filter { LandTravels.matches(it, query, ref) }
+    }
     // In date order, the trips under a header for each month (and over a long list, a scrubber through the years).
-    val sections = remember(display, sortKey) { if (sortKey == "date") monthSections(display) else null }
+    val sections = remember(display, shownLand, sortKey, view) {
+        if (sortKey == "date") monthSections(display, shownLand, soonestFirst = view == UPCOMING) else null
+    }
     val selection = remember(selected, flights) { flights.mapTo(HashSet()) { it.id }.let { ids -> selected.filter { it in ids }.toSet() } }
     val listState = rememberLazyListState()
     val focusManager = LocalFocusManager.current
@@ -277,8 +309,8 @@ fun FlightsScreen(
         if (keepSearchVisible) searchVisible = true
     }
 
-    BackHandler(enabled = selection.isNotEmpty() && !showForm && detail == null) { selected = emptySet() }
-    BackHandler(enabled = searchFocused && !showForm && detail == null) { focusManager.clearFocus() }
+    BackHandler(enabled = selection.isNotEmpty() && !showForm && !landForm && detail == null) { selected = emptySet() }
+    BackHandler(enabled = searchFocused && !showForm && !landForm && detail == null) { focusManager.clearFocus() }
 
     fun setPile(under: List<Flight>, shown: Flight?) {
         below = under
@@ -368,6 +400,41 @@ fun FlightsScreen(
         return
     }
 
+    fun closeLandForm() {
+        landForm = false
+        landEditingId = null
+    }
+    if (landForm) {
+        val id = landEditingId
+        val editingLand = id?.let { i -> landTravels.find { it.id == i } }
+        // It waits for the airports' time zones, and for the land travels to be read; one deleted meanwhile (undone, say)
+        // closes its form.
+        if (ref == null || id != null && storedLand == null) return
+        if (id != null && editingLand == null) {
+            closeLandForm()
+        } else {
+            LandTravelFormScreen(
+                ref = ref!!,
+                editing = editingLand,
+                flights = flights,
+                others = landTravels,
+                now = now,
+                onSave = { t ->
+                    vm.saveLandTravel(t, added = editingLand == null)
+                    closeLandForm()
+                },
+                onDelete = editingLand?.let { t ->
+                    {
+                        closeLandForm()
+                        vm.deleteLandTravel(t.id, onUndoable)
+                    }
+                },
+                onCancel = ::closeLandForm,
+            )
+            return
+        }
+    }
+
     detail?.let { shown ->
         val flight = flights.find { it.id == shown.id } ?: shown // stays current after an edit or a track change
         // The track's preview, worked out when it was attached: opening the flight needn't read the track file.
@@ -404,6 +471,26 @@ fun FlightsScreen(
             }
         }
         return
+    }
+
+    @Composable
+    fun LandItem(travel: LandTravel) {
+        val problems = landIssues[travel.id].orEmpty()
+        Column {
+            // In "Needs attention", why, as above a trip.
+            if (view == ATTENTION && problems.isNotEmpty()) {
+                Column(Modifier.padding(start = 4.dp, end = 4.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    problems.forEach {
+                        Text(LandTravels.issueText(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            // Not selectable: flights' actions (merge, delete) aren't for it.
+            LandTravelRow(travel, ref, enabled = selection.isEmpty(), error = problems.isNotEmpty()) {
+                landEditingId = travel.id
+                landForm = true
+            }
+        }
     }
 
     @Composable
@@ -468,16 +555,37 @@ fun FlightsScreen(
         contentWindowInsets = WindowInsets(0),
         snackbarHost = { snackbar?.let { SnackbarHost(it) } },
         floatingActionButton = {
-            if (selection.isEmpty()) FloatingActionButton(onClick = {
-                setPile(emptyList(), null)
-                startForm(null)
-            }) {
-                Icon(Icons.Default.Add, contentDescription = "Add flight")
+            // A flight or a land travel, picked from a menu over the button.
+            if (selection.isEmpty()) Box {
+                FloatingActionButton(onClick = { addMenuOpen = true }) {
+                    Icon(Icons.Default.Add, contentDescription = "Add a flight or land travel")
+                }
+                DropdownMenu(expanded = addMenuOpen, onDismissRequest = { addMenuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Flight") },
+                        leadingIcon = { Icon(Icons.Default.Flight, contentDescription = null) },
+                        onClick = {
+                            addMenuOpen = false
+                            setPile(emptyList(), null)
+                            startForm(null)
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Land travel") },
+                        leadingIcon = { Icon(Icons.Default.Commute, contentDescription = null) },
+                        onClick = {
+                            addMenuOpen = false
+                            setPile(emptyList(), null)
+                            landEditingId = null
+                            landForm = true
+                        },
+                    )
+                }
             }
         },
     ) { pad ->
         if (!loaded) return@Scaffold // a moment, while the flights are read: not "No flights yet" meanwhile
-        if (flights.isEmpty()) {
+        if (flights.isEmpty() && landTravels.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(pad), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Default.FlightTakeoff, contentDescription = null, modifier = Modifier.height(40.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -541,7 +649,8 @@ fun FlightsScreen(
                             }
                             // The years are in the list itself: under month headers, with the scrubber to go through them.
                             val attention = if (attentionCount > 0 || view == ATTENTION) listOf(ATTENTION) else emptyList()
-                            val views = attention + (if (upcomingTrips.isEmpty()) emptyList() else listOf(UPCOMING)) + listOf(PAST)
+                            val upcoming = upcomingTrips.isNotEmpty() || upcomingLand.isNotEmpty()
+                            val views = attention + (if (upcoming) listOf(UPCOMING) else emptyList()) + listOf(PAST)
                             // The chosen view's chip in sight whenever the row shows ("Past" comes after the others, so it
                             // may start beyond the edge), and when the view or the chips change.
                             val chipRow = rememberLazyListState(initialFirstVisibleItemIndex = views.indexOf(view).coerceAtLeast(0))
@@ -577,7 +686,7 @@ fun FlightsScreen(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                 )
 
-                if (display.isEmpty()) {
+                if (display.isEmpty() && shownLand.isEmpty()) {
                     Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
                         Text(
                             when {
@@ -601,12 +710,19 @@ fun FlightsScreen(
                         ) {
                             if (sections == null) {
                                 items(display, key = { it.first().id }, contentType = { "trip" }) { TripItem(it) }
+                                // Only in "Needs attention": the land travels with an error, the latest first.
+                                items(shownLand.sortedByDescending { it.departureUtc }, key = { "land-" + it.id }, contentType = { "land" }) { LandItem(it) }
                             } else {
                                 // The counts clear of the scrubber's tab, which shows while the list scrolls.
                                 val scrubbed = wantsScrubber(sections)
                                 sections.forEachIndexed { i, s ->
                                     stickyHeader(key = "month-$i-${s.year}-${s.month}", contentType = "month") { MonthHeader(s, scrubbed) }
-                                    items(s.trips, key = { it.first().id }, contentType = { "trip" }) { TripItem(it) }
+                                    items(s.rows, key = { it.key }, contentType = { if (it is ListRow.Land) "land" else "trip" }) { row ->
+                                        when (row) {
+                                            is ListRow.Trip -> TripItem(row.flights)
+                                            is ListRow.Land -> LandItem(row.travel)
+                                        }
+                                    }
                                 }
                             }
                         }

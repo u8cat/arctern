@@ -29,6 +29,8 @@ object ImportCheck {
         val seatMapPack: SeatMapPack? = null,
         /** Imported flights already in the logbook with nothing to add to them ([merged] counts those filled in). */
         val unchanged: Int = 0,
+        /** A backup's land travels restored ("Replace all") or added, those already here left out ("Add"). */
+        val landTravels: Int = 0,
     ) {
         val added: Int get() = imported - merged - conflicts - unchanged
     }
@@ -44,11 +46,12 @@ object ImportCheck {
      * What a backup holds, for the question how to restore it: "71 flights, 3 tracks, 794 seat maps and settings". What
      * it has none of is left out; "no flights" when that is everything.
      */
-    fun contents(flights: Int, tracks: Int, seatMaps: Int, settings: Boolean, iconAirlines: Int): String =
+    fun contents(flights: Int, tracks: Int, seatMaps: Int, settings: Boolean, iconAirlines: Int, landTravels: Int = 0): String =
         inWords(
             listOfNotNull(
                 count(flights, "flight").takeIf { flights > 0 },
                 count(tracks, "track").takeIf { tracks > 0 },
+                count(landTravels, "land travel").takeIf { landTravels > 0 },
                 count(seatMaps, "seat map").takeIf { seatMaps > 0 },
                 "settings".takeIf { settings },
                 "icons for ${count(iconAirlines, "airline")}".takeIf { iconAirlines > 0 },
@@ -58,8 +61,8 @@ object ImportCheck {
     /**
      * The message once the flights of a CSV file or a [backup] are in: how many, and with [replace] ("Replace all") that
      * they and the backup's seat maps took the logbook's place, else how they went in; then the tracks attached, the
-     * seat maps added and those the user had already, the airlines given an icon, the [settings] restored and the
-     * flights marked. What there is none of is left out.
+     * land travels restored or added, the seat maps added and those the user had already, the airlines given an icon,
+     * the [settings] restored and the flights marked. What there is none of is left out.
      */
     fun summary(report: Report, replace: Boolean, backup: Boolean, settings: Boolean = false): String = buildString {
         val flights = count(report.imported, "flight")
@@ -84,6 +87,7 @@ object ImportCheck {
             }
         }
         append(if (report.tracks > 0) "; ${count(report.tracks, "track")} attached." else ".")
+        if (report.landTravels > 0) append((if (replace) " Restored " else " Added ") + count(report.landTravels, "land travel") + ".")
         if (!replace) {
             val had = "${report.seatMapsHad} ${if (report.seatMapsHad == 1) "was" else "were"} already here"
             when {

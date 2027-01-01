@@ -1,7 +1,12 @@
 package pl.u8cat.arctern.data
 
+import androidx.room.Dao
 import androidx.room.Entity
 import androidx.room.PrimaryKey
+import androidx.room.Query
+import androidx.room.Transaction
+import androidx.room.Upsert
+import kotlinx.coroutines.flow.Flow
 
 /**
  * A journey by land (train, car, bus…) the user recorded: from an airport to an airport (codes as a flight's; an
@@ -22,3 +27,30 @@ data class LandTravel(
     /** When it arrived, epoch milliseconds (UTC); not before [departureUtc]. */
     val arrivalUtc: Long,
 )
+
+/** The land travels, in the order they left. */
+@Dao
+interface LandTravelDao {
+    @Query("SELECT * FROM land_travels ORDER BY departureUtc")
+    fun observeAll(): Flow<List<LandTravel>>
+
+    @Query("SELECT * FROM land_travels ORDER BY departureUtc")
+    suspend fun getAll(): List<LandTravel>
+
+    /** Adds each, or replaces the one with its id. */
+    @Upsert
+    suspend fun upsert(travels: List<LandTravel>)
+
+    @Query("DELETE FROM land_travels WHERE id = :id")
+    suspend fun delete(id: String)
+
+    @Query("DELETE FROM land_travels")
+    suspend fun clear()
+
+    /** Every land travel becomes one of [travels]: a backup's, restored with Replace. */
+    @Transaction
+    suspend fun replaceAll(travels: List<LandTravel>) {
+        clear()
+        upsert(travels)
+    }
+}

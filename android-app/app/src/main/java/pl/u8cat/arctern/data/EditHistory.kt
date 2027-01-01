@@ -90,9 +90,9 @@ class Steps<T>(private val windowMs: Long) {
 
 /**
  * The logbook's edit history: every change the user makes to their flights (adding, editing, deleting, merging and
- * splitting trips, tracks, imports that add flights) is one step that can be undone and redone, as often as wanted, for
- * [WINDOW_MS] after it was made. A step holds the flights it changed as they were before and after it, and their tracks
- * when it changed tracks. Replacing or restoring the whole logbook starts the history afresh. It is kept in the app's
+ * splitting trips, tracks, imports that add flights) and land travels is one step that can be undone and redone, as
+ * often as wanted, for [WINDOW_MS] after it was made. A step holds the flights and land travels it changed as they were
+ * before and after it, and the flights' tracks when it changed tracks. Replacing or restoring the whole logbook starts the history afresh. It is kept in the app's
  * cache while the app is in the background ([saveSoon]), so it outlasts Android closing the app ([start]).
  */
 object EditHistory {
@@ -100,6 +100,9 @@ object EditHistory {
 
     /** A flight before or after a change: [flight] is null when it wasn't (or no longer was) in the logbook. */
     class Snapshot(val id: String, val flight: Flight?, val track: Track)
+
+    /** A land travel before or after a change: [travel] is null when it wasn't (or no longer was) there. */
+    class LandSnapshot(val id: String, val travel: LandTravel?)
 
     /** A flight's track in a snapshot. */
     sealed interface Track {
@@ -113,10 +116,17 @@ object EditHistory {
     }
 
     /**
-     * One step: [label] says what it did, e.g. "Deleted XQ123"; an import's [queued] conflicts, taken off the queue when
-     * it is undone and put back when redone (kept while the app runs).
+     * One step: [label] says what it did, e.g. "Deleted XQ123"; the flights and land travels it changed, as they were
+     * [before] ([landBefore]) and [after] ([landAfter]) it; an import's [queued] conflicts, taken off the queue when it is
+     * undone and put back when redone (kept while the app runs).
      */
-    class Change(val label: String, val before: List<Snapshot>, val after: List<Snapshot>) {
+    class Change(
+        val label: String,
+        val before: List<Snapshot>,
+        val after: List<Snapshot>,
+        val landBefore: List<LandSnapshot> = emptyList(),
+        val landAfter: List<LandSnapshot> = emptyList(),
+    ) {
         var queued: List<pl.u8cat.arctern.util.FlightMerge.Conflict> = emptyList()
     }
 
@@ -207,24 +217,29 @@ object EditHistory {
     val state: StateFlow<State> = _state.asStateFlow()
 
     /**
-     * Runs [block], a change to the logbook, as one step labelled [label]: the flights it changes are kept as they
-     * were and became; with [trackIds], those flights' tracks too. The step and [block]'s result are returned; no step
-     * when nothing changed.
+     * Runs [block], a change to the logbook, as one step labelled [label]: the flights and land travels it changes are
+     * kept as they were and became; with [trackIds], those flights' tracks too. The step and [block]'s result are
+     * returned; no step when nothing changed.
      */
     suspend fun <T> record(repo: FlightRepository, label: String, trackIds: Set<String> = emptySet(), block: suspend () -> T): Pair<T, Change?> =
         lock.withLock {
             val before = repo.getAll().associateBy { it.id }
+            val landBefore = repo.allLandTravels().associateBy { it.id }
             val tracksBefore = trackIds.associateWith { track(repo, it) }
             val result = block()
             val after = repo.getAll().associateBy { it.id }
+            val landAfter = repo.allLandTravels().associateBy { it.id }
             val tracksAfter = trackIds.associateWith { track(repo, it) }
             val ids = ((before.keys + after.keys).filter { before[it] != after[it] } +
                 trackIds.filter { !same(tracksBefore.getValue(it), tracksAfter.getValue(it)) }).distinct()
-            if (ids.isEmpty()) return@withLock result to null
+            val landIds = (landBefore.keys + landAfter.keys).filter { landBefore[it] != landAfter[it] }
+            if (ids.isEmpty() && landIds.isEmpty()) return@withLock result to null
             val change = Change(
                 label,
                 ids.map { Snapshot(it, before[it], tracksBefore[it] ?: Track.Untouched) },
                 ids.map { Snapshot(it, after[it], tracksAfter[it] ?: Track.Untouched) },
+                landIds.map { LandSnapshot(it, landBefore[it]) },
+                landIds.map { LandSnapshot(it, landAfter[it]) },
             )
             steps.push(change, System.currentTimeMillis())
             publish()
@@ -234,7 +249,7 @@ object EditHistory {
     /** Undoes the newest step within the last 30 minutes; returns it, or null when there is none. */
     suspend fun undo(repo: FlightRepository): Change? = lock.withLock {
         val change = steps.undo(System.currentTimeMillis())
-        change?.let { apply(repo, it.before) }
+        change?.let { apply(repo, it.before, it.landBefore) }
         publish()
         change
     }
@@ -244,7 +259,7 @@ object EditHistory {
         val now = System.currentTimeMillis()
         if (steps.nextUndo(now)?.first !== change) return@withLock false
         steps.undo(now)
-        apply(repo, change.before)
+        apply(repo, change.before, change.landBefore)
         publish()
         true
     }
@@ -252,7 +267,7 @@ object EditHistory {
     /** Redoes the step undone last; returns it, or null when there is none. */
     suspend fun redo(repo: FlightRepository): Change? = lock.withLock {
         val change = steps.redo(System.currentTimeMillis())
-        change?.let { apply(repo, it.after) }
+        change?.let { apply(repo, it.after, it.landAfter) }
         publish()
         change
     }
@@ -275,8 +290,11 @@ object EditHistory {
         else -> a == b
     }
 
-    /** Puts the flights (and tracks, where kept) back as the snapshots have them. */
-    private suspend fun apply(repo: FlightRepository, snapshots: List<Snapshot>) {
+    /** Puts the flights (and tracks, where kept) and the land travels back as the snapshots have them. */
+    private suspend fun apply(repo: FlightRepository, snapshots: List<Snapshot>, land: List<LandSnapshot>) {
+        land.filter { it.travel == null }.forEach { repo.deleteLandTravel(it.id) }
+        val travels = land.mapNotNull { it.travel }
+        if (travels.isNotEmpty()) repo.saveLandTravels(travels) // replaces each by its id
         snapshots.filter { it.flight == null }.forEach { repo.delete(it.id) } // with its track
         val present = snapshots.mapNotNull { it.flight }
         if (present.isNotEmpty()) repo.addAll(present) // replaces each flight by its id
@@ -316,7 +334,10 @@ object EditHistory {
         }
     }
 
-    /** The steps as JSON for the cache file: each with when it was made; flights as in a backup ([Backup.flightToJson]). */
+    /**
+     * The steps as JSON for the cache file: each with when it was made; flights and land travels as in a backup
+     * ([Backup.flightToJson], [Backup.landTravelToJson]), the land travels only in steps that changed some.
+     */
     internal fun encode(done: List<Pair<Change, Long>>, undone: List<Pair<Change, Long>>): String {
         fun snapshot(s: Snapshot) = JSONObject()
             .put("id", s.id)
@@ -327,9 +348,15 @@ object EditHistory {
                 is Track.Kept -> JSONObject().put("kind", "kept").put("name", t.track.name).put("points", t.track.points)
                     .put("original", t.original ?: JSONObject.NULL).put("preview", t.preview?.toJson() ?: JSONObject.NULL)
             })
+        fun land(s: LandSnapshot) = JSONObject().put("id", s.id).put("travel", s.travel?.let { Backup.landTravelToJson(it) } ?: JSONObject.NULL)
         fun stepsJson(list: List<Pair<Change, Long>>) = JSONArray(list.map { (c, at) ->
             JSONObject().put("at", at).put("label", c.label)
                 .put("before", JSONArray(c.before.map(::snapshot))).put("after", JSONArray(c.after.map(::snapshot)))
+                .apply {
+                    if (c.landBefore.isNotEmpty() || c.landAfter.isNotEmpty()) {
+                        put("landBefore", JSONArray(c.landBefore.map(::land))).put("landAfter", JSONArray(c.landAfter.map(::land)))
+                    }
+                }
         })
         return JSONObject().put("version", 1).put("done", stepsJson(done)).put("undone", stepsJson(undone)).toString()
     }
@@ -353,9 +380,14 @@ object EditHistory {
             return Snapshot(id, if (o.isNull("flight")) null else Backup.flightFromJson(o.getJSONObject("flight")), track)
         }
         fun list(a: JSONArray) = List(a.length()) { a.getJSONObject(it) }
+        fun land(o: JSONObject) = LandSnapshot(o.getString("id"), if (o.isNull("travel")) null else Backup.landTravelFromJson(o.getJSONObject("travel")))
+        // Steps without land travels (all of them, from before there were any) have no such lists.
+        fun lands(o: JSONObject, key: String) = o.optJSONArray(key)?.let { list(it).map(::land) }.orEmpty()
         fun stepsOf(key: String) = list(root.getJSONArray(key)).map { o ->
-            Change(o.getString("label"), list(o.getJSONArray("before")).map(::snapshot), list(o.getJSONArray("after")).map(::snapshot)) to
-                o.getLong("at")
+            Change(
+                o.getString("label"), list(o.getJSONArray("before")).map(::snapshot), list(o.getJSONArray("after")).map(::snapshot),
+                lands(o, "landBefore"), lands(o, "landAfter"),
+            ) to o.getLong("at")
         }
         return stepsOf("done") to stepsOf("undone")
     }

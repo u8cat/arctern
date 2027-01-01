@@ -137,6 +137,7 @@ private data class PendingImport(val text: String, val count: Int, val utc: Bool
 internal data class PendingBackup(
     val file: File, val flights: Int, val tracks: Int, val icons: Int, val iconsOnly: Boolean, val settings: Boolean,
     val seatMapsOnly: Boolean = false, val seatMaps: Int = 0, val book: Boolean = false, val passport: Boolean = false,
+    val landTravels: Int = 0,
 )
 
 /** What a picked file turned out to be. */
@@ -168,7 +169,7 @@ internal fun readPicked(context: Context, uri: Uri): Picked? {
                     PendingBackup(
                         file, it.flights.size, it.tracks.size, it.iconAirlines, it.iconsOnly, it.settings != null, it.seatMapsOnly,
                         if (it.seatMapsOnly) it.seatMapFiles else it.seatMaps.size, it.hasBook,
-                        passport = it.settings?.has("passport") == true,
+                        passport = it.settings?.has("passport") == true, landTravels = it.landTravels.size,
                     ),
                 )
             }
@@ -234,9 +235,10 @@ internal fun deletePhrase(n: Int) = "Delete $n flight${if (n == 1) "" else "s"}!
 
 /**
  * What the dialog for a [backup] (not an icon pack or seat map package) asks: what it holds, everything "Replace all"
- * replaces, and how adding goes.
+ * replaces, and how adding goes. [landHere]: the user's land travels, which Replace all replaces even with a backup that
+ * has none.
  */
-internal fun restoreQuestion(backup: PendingBackup): String {
+internal fun restoreQuestion(backup: PendingBackup, landHere: Int = 0): String {
     // A comma before the last of three or more keeps it apart from the one before: the items and clauses hold "and".
     fun list(items: List<String>) = when (items.size) {
         0, 1 -> items.joinToString()
@@ -244,13 +246,15 @@ internal fun restoreQuestion(backup: PendingBackup): String {
         else -> items.dropLast(1).joinToString(", ") + ", and " + items.last()
     }
     val icons = backup.icons > 0
-    val holds = ImportCheck.contents(backup.flights, backup.tracks, backup.seatMaps, backup.settings, backup.icons)
-    // "Replace all" replaces the flights with their tracks and the Dashboard's estimates; from 0.1.4 on, the aircraft,
+    val holds = ImportCheck.contents(backup.flights, backup.tracks, backup.seatMaps, backup.settings, backup.icons, backup.landTravels)
+    // "Replace all" replaces the flights with their tracks, the land travels (even with none in the backup) and the
+    // Dashboard's estimates; from 0.1.4 on, the aircraft,
     // payment methods, payees and seat maps (even with none in the backup); the settings, the passport's photo (with the
     // passport's settings) and the airline icons only if the backup has them.
     val replaced = listOfNotNull(
         "flights",
         "tracks",
+        "land travels".takeIf { backup.landTravels > 0 || landHere > 0 },
         "aircraft details and photos".takeIf { backup.book },
         "payment methods and payees".takeIf { backup.book },
         "seat maps".takeIf { backup.book },
@@ -262,6 +266,7 @@ internal fun restoreQuestion(backup: PendingBackup): String {
     val adding = listOfNotNull(
         "matching flights are merged",
         "a track goes onto a flight only if it has none".takeIf { backup.tracks > 0 },
+        "a land travel already here isn't added again".takeIf { backup.landTravels > 0 },
         "a seat map already here isn't added again".takeIf { backup.seatMaps > 0 },
         "an icon goes only to an airline without an added one".takeIf { icons },
     )
@@ -271,14 +276,15 @@ internal fun restoreQuestion(backup: PendingBackup): String {
 }
 
 /**
- * Settings → Backup & Restore → Danger zone: deleting all [total] flights (past and upcoming) takes typing
- * [deletePhrase] for them, so it can't happen by a slip. [onBackup] saves a full backup first, and [message] says how
- * that goes. Delete waits while a save is [saving], and after a backup [failed] until the failure is acknowledged
+ * Settings → Backup & Restore → Danger zone: deleting all [total] flights (past and upcoming), and the [land] travels
+ * with them, takes typing [deletePhrase] for them, so it can't happen by a slip. [onBackup] saves a full backup first,
+ * and [message] says how that goes. Delete waits while a save is [saving], and after a backup [failed] until the failure is acknowledged
  * ([onAcknowledge]), so the flights can't go before a backup of them is safe.
  */
 @Composable
 private fun DangerZoneScreen(
     total: Int,
+    land: Int,
     message: String?,
     saving: Boolean,
     failed: Boolean,
@@ -311,8 +317,9 @@ private fun DangerZoneScreen(
                         Text("There are no flights to delete.", style = MaterialTheme.typography.bodyMedium)
                     } else {
                         Text(
-                            "This deletes all ${count(total, "flight")}, past and upcoming, with their payments and attached tracks. " +
-                                "It can't be undone. Aircraft details, seat maps and settings stay.",
+                            "This deletes all ${count(total, "flight")}, past and upcoming, with their payments and attached tracks" +
+                                (if (land > 0) ", and ${if (land == 1) "the land travel" else "all $land land travels"}" else "") +
+                                ". It can't be undone. Aircraft details, seat maps and settings stay.",
                             style = MaterialTheme.typography.bodyMedium,
                         )
                         OutlinedButton(onClick = onBackup, enabled = !saving, modifier = Modifier.fillMaxWidth()) { Text("Save a full backup first") }
@@ -378,6 +385,7 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
     val scope = rememberCoroutineScope()
     val flights by vm.flights.collectAsStateWithLifecycle()
     val flightsLoaded by vm.flightsLoaded.collectAsStateWithLifecycle()
+    val landTravels by vm.landTravels.collectAsStateWithLifecycle()
     val paymentBook by vm.paymentBook.collectAsStateWithLifecycle()
     val seatMaps by vm.seatMaps.collectAsStateWithLifecycle()
     val seatMapCount by vm.seatMapCount.collectAsStateWithLifecycle()
@@ -586,6 +594,7 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
     if (dangerZone) {
         DangerZoneScreen(
             total = flights.size,
+            land = landTravels.size,
             message = message,
             saving = saving > 0,
             failed = backupFailed,
@@ -1115,7 +1124,7 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                             "airlines that have no icon added yet, or replace all added airline icons with them? " +
                             "Flights stay as they are."
                     } else {
-                        restoreQuestion(backup)
+                        restoreQuestion(backup, landTravels.size)
                     },
                 )
             },

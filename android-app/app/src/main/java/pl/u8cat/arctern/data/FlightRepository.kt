@@ -13,7 +13,7 @@ import pl.u8cat.arctern.util.Tracks
 import java.io.File
 
 /**
- * Flights with their payments, the aircraft they link to (with their seat maps), and their tracks: track positions in the database, the
+ * Flights with their payments, the aircraft they link to (with their seat maps), the user's land travels, and the flights' tracks: track positions in the database, the
  * original track files in [files], and each track's [TrackPreview] in [previews] (app data only, never exported; kept
  * in step with the tracks here). Aircraft photos are files in [photos]. [logbookReplaced] runs when every flight is
  * deleted or replaced.
@@ -25,6 +25,7 @@ class FlightRepository(
     private val paymentDao: PaymentDao,
     private val aircraftDao: AircraftDao,
     private val seatMapDao: SeatMapDao,
+    private val landDao: LandTravelDao,
     private val files: TrackFiles,
     private val previews: TrackFiles,
     private val photos: File,
@@ -58,8 +59,10 @@ class FlightRepository(
         io { files.delete(id); previews.delete(id) }
     }
 
+    /** Deletes every flight, and every land travel with them: a new logbook. */
     suspend fun clear() {
         dao.clearAll()
+        landDao.clear()
         tracks.clear()
         io { files.clear(); previews.clear(); logbookReplaced() }
     }
@@ -116,6 +119,21 @@ class FlightRepository(
     suspend fun trackFile(flightId: String): String? = io { files.read(flightId) }
 
     fun count(): Flow<Int> = dao.count()
+
+    // Land travels.
+
+    /** Every land travel, in the order they left. */
+    val landTravels: Flow<List<LandTravel>> = landDao.observeAll()
+
+    suspend fun allLandTravels(): List<LandTravel> = landDao.getAll()
+
+    /** Adds land travels, or replaces those with their ids. */
+    suspend fun saveLandTravels(travels: List<LandTravel>) = landDao.upsert(travels)
+
+    suspend fun deleteLandTravel(id: String) = landDao.delete(id)
+
+    /** Every land travel becomes one of [travels] (a backup's, restored with Replace; none from a backup without them). */
+    suspend fun replaceLandTravels(travels: List<LandTravel>) = landDao.replaceAll(travels)
 
     // Payment methods (points programs among them) and payees.
 
@@ -373,7 +391,7 @@ class FlightRepository(
             instance ?: synchronized(this) {
                 instance ?: AppDatabase.get(context).let {
                     FlightRepository(
-                        it, it.flightDao(), it.trackDao(), it.paymentDao(), it.aircraftDao(), it.seatMapDao(),
+                        it, it.flightDao(), it.trackDao(), it.paymentDao(), it.aircraftDao(), it.seatMapDao(), it.landTravelDao(),
                         TrackFiles(File(context.filesDir, "tracks")),
                         // Worked out from the tracks, so out of the device's own backups too.
                         TrackFiles(File(context.noBackupFilesDir, "track-previews")),

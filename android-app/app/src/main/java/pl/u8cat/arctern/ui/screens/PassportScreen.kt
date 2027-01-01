@@ -108,6 +108,7 @@ import pl.u8cat.arctern.ui.ScreenTopBar
 import pl.u8cat.arctern.ui.isAppInDarkTheme
 import pl.u8cat.arctern.util.ExchangeRates
 import pl.u8cat.arctern.util.Format
+import pl.u8cat.arctern.util.LandTravels
 import pl.u8cat.arctern.util.Milestones
 import pl.u8cat.arctern.util.Money
 import pl.u8cat.arctern.util.Online
@@ -157,6 +158,10 @@ internal fun PassportScreen(vm: ArcternViewModel, year: Int?, onBack: () -> Unit
     val flights by vm.pastFlights.collectAsStateWithLifecycle()
     val aircraft by vm.aircraft.collectAsStateWithLifecycle()
     val ref by vm.refData.collectAsStateWithLifecycle()
+    val landTravels by vm.landTravels.collectAsStateWithLifecycle()
+    val now by vm.now.collectAsStateWithLifecycle()
+    // Where the time between flights was spent (home): the land travels that have left, as the flights taken have.
+    val landTaken = remember(landTravels, now) { landTravels.filter { LandTravels.departedBy(it, now) } }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val dark = isAppInDarkTheme()
@@ -167,8 +172,8 @@ internal fun PassportScreen(vm: ArcternViewModel, year: Int?, onBack: () -> Unit
     val currency = Units.currency
     val rates = ExchangeRates.current
     val payments = Payments.book
-    val book = remember(flights, aircraft, ref, year, currency, rates, payments) {
-        Passport.Book.of(flights, aircraft, ref, ref?.taxiTimes ?: TaxiTimes(), year, currency, rates, payments)
+    val book = remember(flights, aircraft, ref, year, currency, rates, payments, landTaken) {
+        Passport.Book.of(flights, aircraft, ref, ref?.taxiTimes ?: TaxiTimes(), year, currency, rates, payments, landTravels = landTaken)
     }
     // It opens on the data page; the cover is one page back.
     val pager = rememberPagerState(initialPage = 1) { PAGES.size + 1 }

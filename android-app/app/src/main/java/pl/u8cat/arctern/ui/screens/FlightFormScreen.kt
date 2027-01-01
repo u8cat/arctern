@@ -257,7 +257,7 @@ private val PLAIN_LETTERS = mapOf(
 
 private const val MAX_SUGGESTIONS = 8
 
-private fun airportSuggestions(ref: ReferenceData): List<String> =
+internal fun airportSuggestions(ref: ReferenceData): List<String> =
     ref.airports.values
         .map { a -> a to a.iata.ifEmpty { a.icao } }
         .filter { (_, code) -> code.isNotEmpty() }
@@ -1170,7 +1170,7 @@ private fun dayLabel(day: Int): String = when {
 }
 
 /** "UTC+1", "UTC+5:30", "UTC−4", "UTC". */
-private fun utcLabel(minutes: Int): String {
+internal fun utcLabel(minutes: Int): String {
     if (minutes == 0) return "UTC"
     val a = kotlin.math.abs(minutes)
     return "UTC" + (if (minutes > 0) "+" else "−") + (a / 60) + if (a % 60 != 0) ":%02d".format(Locale.ROOT, a % 60) else ""
@@ -1191,7 +1191,7 @@ private val fieldShape = RoundedCornerShape(4.dp) // as the outlined text fields
 
 /** A section that is always open. */
 @Composable
-private fun FormSection(title: String, trailing: String? = null, content: @Composable ColumnScope.() -> Unit) {
+internal fun FormSection(title: String, trailing: String? = null, content: @Composable ColumnScope.() -> Unit) {
     PanelCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
@@ -1269,7 +1269,7 @@ internal fun PickerField(
  * flight date, "+1"; a tap opens the time picker.
  */
 @Composable
-private fun TimeSlot(label: String, time: String, day: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun TimeSlot(label: String, time: String, day: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
     val shown = parseClock(time)?.let { Format.time(it / 60, it % 60) }.orEmpty()
     Column(
@@ -1300,7 +1300,7 @@ private fun TimeSlot(label: String, time: String, day: Int, onClick: () -> Unit,
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TimeDialog(
+internal fun TimeDialog(
     title: String,
     initial: Int?,
     day: Int?,

@@ -14,9 +14,9 @@ import pl.u8cat.arctern.legacy.Sql
     entities = [
         Flight::class, FlightTrack::class, PriceRow::class, PaymentMethod::class, Payee::class, Aircraft::class,
         SeatMapRow::class, SeatDeckRow::class, SeatSeatRow::class, SeatMarkRow::class, SeatFacilityRow::class, SeatBoxRow::class,
-        SeatDoorRow::class,
+        SeatDoorRow::class, LandTravel::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -25,6 +25,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun paymentDao(): PaymentDao
     abstract fun aircraftDao(): AircraftDao
     abstract fun seatMapDao(): SeatMapDao
+    abstract fun landTravelDao(): LandTravelDao
 
     companion object {
         @Volatile
@@ -160,6 +161,22 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v7 (app 0.1.8): `land_travels`, the journeys by land the user records (see [LandTravel]). Any other change to
+         * the schema in 0.1.8 goes in here too: one database version per app version. The statement is Room's own for
+         * this schema.
+         */
+        internal val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(CREATE_LAND_TRAVELS)
+            }
+        }
+
+        /** The `land_travels` table as Room makes it (a test compares it with Room's generated code). */
+        internal const val CREATE_LAND_TRAVELS = "CREATE TABLE IF NOT EXISTS `land_travels` (`id` TEXT NOT NULL, `travelDate` INTEGER NOT NULL, " +
+            "`departureIata` TEXT NOT NULL, `departureIcao` TEXT NOT NULL, `departureUtc` INTEGER NOT NULL, `arrivalIata` TEXT NOT NULL, " +
+            "`arrivalIcao` TEXT NOT NULL, `arrivalUtc` INTEGER NOT NULL, PRIMARY KEY(`id`))"
+
         /** The aircraft types of `planes.json`, to name the types of old seat maps' aircraft by; none when it can't be read. */
         private fun planes(context: Context): ReferenceData? = runCatching {
             ReferenceData(emptyMap(), emptyMap(), ReferenceData.parsePlanes(context.assets.open("planes.json").bufferedReader(Charsets.UTF_8).use { it.readText() }))
@@ -210,7 +227,10 @@ abstract class AppDatabase : RoomDatabase() {
                 instance ?: run {
                     upgradeV6(context.applicationContext)
                     Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "arctern.db")
-                        .addMigrations(migration1To2(context.applicationContext), MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, migration5To6(context.applicationContext))
+                        .addMigrations(
+                            migration1To2(context.applicationContext), MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5,
+                            migration5To6(context.applicationContext), MIGRATION_6_7,
+                        )
                         .addCallback(object : Callback() {
                             override fun onCreate(db: SupportSQLiteDatabase) {
                                 Payee.INSERT_BUILT_IN.forEach(db::execSQL)

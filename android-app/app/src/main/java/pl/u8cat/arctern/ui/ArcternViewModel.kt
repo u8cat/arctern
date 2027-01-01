@@ -21,6 +21,7 @@ import pl.u8cat.arctern.data.FlightRepository
 import pl.u8cat.arctern.data.FlightTimes
 import pl.u8cat.arctern.data.FlightTrack
 import pl.u8cat.arctern.data.ImportQueue
+import pl.u8cat.arctern.data.LandTravel
 import pl.u8cat.arctern.data.Payee
 import pl.u8cat.arctern.data.PaymentBook
 import pl.u8cat.arctern.data.PaymentMethod
@@ -40,6 +41,7 @@ import pl.u8cat.arctern.util.FlightMerge
 import pl.u8cat.arctern.util.Flightera
 import pl.u8cat.arctern.util.ExchangeRates
 import pl.u8cat.arctern.util.Groups
+import pl.u8cat.arctern.util.LandTravels
 import pl.u8cat.arctern.util.Milestones
 import pl.u8cat.arctern.util.Online
 import pl.u8cat.arctern.util.SeatMaps
@@ -99,7 +101,7 @@ data class RestoreProgress(
             (1 + (if (settings) 1 else 0) + tracks)
 }
 
-/** Puts back what a change replaced: the Undo of a deleted flight, a merge or a split. */
+/** Puts back what a change replaced: the Undo of a deleted flight or land travel, a merge or a split. */
 typealias Undo = suspend () -> Unit
 
 /** In [AppDatabase.DATA_UPDATES]: tracks were measured in the air (app 0.1.2). */
@@ -162,6 +164,17 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
 
     private val _refData = MutableStateFlow<ReferenceData?>(null)
     val refData: StateFlow<ReferenceData?> = _refData
+
+    /**
+     * Every land travel as stored, in the order they left; null until they have been read, so that an editor kept open
+     * over a restart tells one not read yet from one deleted meanwhile.
+     */
+    val storedLandTravels: StateFlow<List<LandTravel>?> = repo.landTravels
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    /** The user's land travels, in the order they left: only My Flights and the passport's home airport use them. */
+    val landTravels: StateFlow<List<LandTravel>> = storedLandTravels.map { it.orEmpty() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     /** The user's payment methods (points programs among them) and payees. */
     val paymentBook: StateFlow<PaymentBook> = repo.paymentBook
@@ -342,6 +355,26 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
             EditHistory.record(repo, "Edited ${short(f)}") { repo.update(f) }
         }
     }
+
+    /** Adds a land travel, or saves one edited: a step of the edit history, as a flight's change is. */
+    fun saveLandTravel(travel: LandTravel, added: Boolean) {
+        viewModelScope.launch {
+            EditHistory.record(repo, (if (added) "Added " else "Edited ") + short(travel)) { repo.saveLandTravels(listOf(travel)) }
+        }
+    }
+
+    /** Deletes a land travel; [onUndo] gets the step's label ("Deleted LHR → CDG by land") and what undoes it (a snackbar's Undo). */
+    fun deleteLandTravel(id: String, onUndo: (String, Undo) -> Unit = { _, _ -> }) {
+        viewModelScope.launch {
+            val gone = repo.allLandTravels().find { it.id == id } ?: return@launch
+            val (_, change) = EditHistory.record(repo, "Deleted ${short(gone)}") { repo.deleteLandTravel(id) }
+            change?.let { c -> onUndo(c.label) { EditHistory.undoIfLatest(repo, c) } }
+        }
+    }
+
+    /** A land travel in a few characters, for the edit history: "LHR → CDG by land". */
+    private fun short(t: LandTravel): String =
+        "${Format.code(t.departureIata, t.departureIcao)} → ${Format.code(t.arrivalIata, t.arrivalIcao)} by land"
 
     /** What Undo and Redo would do now ([EditHistory]). */
     val history: StateFlow<EditHistory.State> = EditHistory.state
@@ -655,6 +688,11 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         .map { (list, ref, t) -> if (ref == null) emptyMap() else Connections.check(list, ref, t) }
         .flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
+    /** The land travels that don't connect the legs around them, by id ([Connections.landIssues]): errors each. */
+    val landIssues: StateFlow<Map<String, List<Connections.LandIssue>>> =
+        combine(flights, landTravels) { f, l -> Connections.landIssues(f, l) }
+            .flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
     /** Milestones of the flights taken, oldest first (see [Milestones]); again when the codeshare setting changes. */
     val milestones: StateFlow<List<Milestones.Milestone>> =
         combine(pastFlights, refData, snapshotFlow { CardSettings.codeshare }) { list, ref, codeshare -> Milestones.of(list, ref, codeshare) }
@@ -758,7 +796,7 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
     /** Whether the logbook has any flight yet (the welcome screen asks once, as it opens). */
     suspend fun hasFlights(): Boolean = repo.count().first() > 0
 
-    /** Writes a full backup to [out] (see [Backup]): every flight exactly as stored, and every attached track. */
+    /** Writes a full backup to [out] (see [Backup]): every flight and land travel exactly as stored, and every attached track. */
     suspend fun writeBackup(out: OutputStream) {
         val app = getApplication<Application>()
         val info = if (Build.VERSION.SDK_INT >= 33) app.packageManager.getPackageInfo(app.packageName, PackageManager.PackageInfoFlags.of(0))
@@ -779,10 +817,11 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         val seatMaps = repo.allSeatMaps()
         val notes = DashboardNotes.notes // read here: Compose state
         val photo = PassportSettings.photoFile(app).takeIf { it.exists() }
+        val land = repo.allLandTravels()
         withContext(Dispatchers.IO) {
             Backup.write(
                 out, flights, tracks, info.versionName.orEmpty(), icons = icons, settings = settings(), book = book, aircraft = aircraft,
-                seatMaps = seatMaps, dashboard = notes, passportPhoto = photo?.let { f -> { f.readBytes() } },
+                seatMaps = seatMaps, dashboard = notes, passportPhoto = photo?.let { f -> { f.readBytes() } }, landTravels = land,
             )
         }
     }
@@ -844,7 +883,11 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         return EditHistory.startingAfresh { restoreLogbook(archive, replace, ref, icons) }
     }
 
-    /** [restore] of a backup's flights, tracks, aircraft, seat maps, notes and (with [replace]) settings. */
+    /**
+     * [restore] of a backup's flights, tracks, aircraft, seat maps, notes, land travels and (with [replace]) settings.
+     * Replace makes the land travels the backup's (none from a backup without them); Add adds those not here already
+     * ([LandTravels.toAdd]).
+     */
     private suspend fun restoreLogbook(archive: Backup.Archive, replace: Boolean, ref: ReferenceData, icons: Int): ImportCheck.Report {
         _restoreProgress.value = RestoreProgress(archive.flights.size, archive.tracks.size, settings = replace && archive.settings != null)
         if (replace) {
@@ -861,6 +904,7 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
                 repo.deleteBareAircraft() // after the photos, which keep an aircraft of nothing else
                 stored
             }
+            repo.replaceLandTravels(archive.landTravels)
             resolvePendingTimes(ref) // codes, names and times brought up to date now, not at the next start
             // Judged on UTC times: a backup from before 0.1.1 holds local ones, which only now are converted.
             if (!archive.connectionsKnown) applyConnectionRule()
@@ -884,7 +928,7 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
             val logbook = repo.getAll()
             val issues = withContext(Dispatchers.Default) { Connections.check(logbook, ref) }
             val marked = logbook.count { Connections.marker(it, issues[it.id]) != null }
-            return ImportCheck.Report(flights.size, 0, 0, emptyList(), marked, restored, icons, seatMaps = maps)
+            return ImportCheck.Report(flights.size, 0, 0, emptyList(), marked, restored, icons, seatMaps = maps, landTravels = archive.landTravels.size)
         }
         // The backup's ids may be in use already (restored before, or the flight edited since): those get new ones.
         val used = repo.getAll().map { it.id }.toSet()
@@ -893,6 +937,8 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         val (report, plan) = importNow(adopted, replace = false, ref, archive.connectionsKnown, stored = true)
         val waiting = HashMap<String, ImportQueue.Track>() // the tracks of flights in conflict, by flight id
         try {
+            val land = LandTravels.toAdd(repo.allLandTravels(), archive.landTravels)
+            if (land.isNotEmpty()) repo.saveLandTravels(land)
             val (mapsAdded, mapsHad) = repo.addAircraft(archive.aircraft, archive.seatMaps) { a -> withContext(Dispatchers.IO) { archive.photo(a) } }
             val conflicted = plan.conflicts.map { it.imported.id }.toSet()
             // The Dashboard's notes follow their flights, onto a matching one only when it has none; a flight in conflict's go.
@@ -921,7 +967,7 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
                 }
                 restoreStep { copy(tracksDone = tracksDone + 1) }
             }
-            return report.copy(tracks = restored, icons = icons, seatMaps = mapsAdded, seatMapsHad = mapsHad)
+            return report.copy(tracks = restored, icons = icons, seatMaps = mapsAdded, seatMapsHad = mapsHad, landTravels = land.size)
         } finally {
             // Only now, each with its track: a conflict settled while the tracks were still being read would lose its
             // track. Also when the rest failed (storage full, say): the flights are in, and their conflicts mustn't go.
