@@ -52,7 +52,8 @@ object Records {
         val speeds = flights.mapNotNull { f ->
             val tracked = f.trackDistance != null
             val km = if (tracked) f.distance else f.distance * Emissions.UPLIFT
-            TimeStats.speed(f, taxi, km)?.let { FlightRecord(f, it.kmh, it.estimated || !tracked) }
+            // Not one the data checks call impossible (faster than Concorde): a typo's speed is no record.
+            TimeStats.speed(f, taxi, km)?.takeIf { it.kmh < Connections.FLIGHT_ERROR_KMH }?.let { FlightRecord(f, it.kmh, it.estimated || !tracked) }
         }
         val zones = flights.mapNotNull { f -> timeZonesCrossed(f)?.takeIf { it > 0 }?.let { FlightRecord(f, it) } }
         var north: AirportRecord? = null
@@ -67,16 +68,27 @@ object Records {
                 if (south == null || a.lat < south.airport.lat) south = AirportRecord(a, f)
             }
         }
+        val distances = withDistance.map { FlightRecord(it, it.distance) }
+        val times = withTime.map { FlightRecord(it, it.durationMinutes.toDouble(), FlightTimes.durationEstimated(it)) }
         return All(
-            longestDistance = withDistance.maxByOrNull { it.distance }?.let { FlightRecord(it, it.distance) },
-            shortestDistance = withDistance.minByOrNull { it.distance }?.let { FlightRecord(it, it.distance) },
-            longestTime = withTime.maxByOrNull { it.durationMinutes }?.let { FlightRecord(it, it.durationMinutes.toDouble(), FlightTimes.durationEstimated(it)) },
-            shortestTime = withTime.minByOrNull { it.durationMinutes }?.let { FlightRecord(it, it.durationMinutes.toDouble(), FlightTimes.durationEstimated(it)) },
-            fastest = speeds.maxByOrNull { it.value },
-            slowest = speeds.minByOrNull { it.value },
+            longestDistance = distances.top(most = true),
+            shortestDistance = distances.top(most = false),
+            longestTime = times.top(most = true),
+            shortestTime = times.top(most = false),
+            fastest = speeds.top(most = true),
+            slowest = speeds.top(most = false),
             northernmost = north,
             southernmost = south,
-            mostTimeZones = zones.maxByOrNull { it.value },
+            mostTimeZones = zones.top(most = true),
         )
+    }
+
+    /**
+     * The highest ([most]) or lowest record; of equal ones, the flight of the latest date (then the latest departure),
+     * whatever the order the flights come in (the passport's oldest first, the statistics' newest first).
+     */
+    private fun List<FlightRecord>.top(most: Boolean): FlightRecord? = maxWithOrNull { a, b ->
+        (if (most) a.value.compareTo(b.value) else b.value.compareTo(a.value)).takeIf { it != 0 }
+            ?: compareValuesBy(a, b, { it.flight.flightDate }, { FlightTimes.departureOrDate(it.flight) }, { it.flight.id })
     }
 }

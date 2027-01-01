@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import pl.u8cat.arctern.util.SeatMaps
 import pl.u8cat.arctern.util.Tracks
 import java.io.File
 
@@ -36,7 +37,7 @@ class FlightRepository(
     suspend fun getAll(): List<Flight> = dao.getAll().map { it.toFlight() }
 
     /** The flight with [id], or null. */
-    suspend fun get(id: String): Flight? = getAll().firstOrNull { it.id == id }
+    suspend fun get(id: String): Flight? = dao.get(id)?.toFlight()
 
     /** Deletes aircraft no flight links to that have nothing but their registration. */
     suspend fun deleteBareAircraft() = dao.deleteBareUnusedAircraft()
@@ -239,47 +240,72 @@ class FlightRepository(
     }
 
     /**
-     * A backup's aircraft and seat maps added to the user's: each aircraft fills in what the user's aircraft with its
-     * registration lacks (one made when there is none, linked to the flights with that registration when they are saved
-     * next), its seat map too (one of [seatMaps], by the backup's ids; aircraft sharing one there share one here). Every
-     * map of [seatMaps] is added, one the user has already (the same in all but its id) not again. [photo] reads an
-     * aircraft's photo from the backup (null: none or unreadable), used only where the user's has none. Gives how many
-     * of the maps were added, and how many the user had already.
+     * A backup's aircraft and seat maps added to the user's, in one transaction: each aircraft fills in what the user's
+     * aircraft with its registration lacks (one made when there is none, linked to the flights with that registration),
+     * its seat map too (one of [seatMaps], by the backup's ids; aircraft sharing one there share one here). Every map of
+     * [seatMaps] is added once: one the user has already, or the backup has twice (the same in all but its id), not
+     * again; one named as a map of its airline is already gets the first free name ([SeatMaps.freeName]), as a seat map
+     * file opened in Settings is offered. [photo] reads an aircraft's photo from the backup (null: none or unreadable),
+     * used only where the user's has none, after the transaction. Gives how many of the maps were added, and how many
+     * the user had already.
      */
     suspend fun addAircraft(list: List<Aircraft>, seatMaps: List<SeatMap> = emptyList(), photo: suspend (Aircraft) -> ByteArray?): Pair<Int, Int> {
-        val mine = aircraftDao.getAll().associateBy { Aircraft.key(it.registration) }
         val maps = seatMaps.filter { it.problem() == null }.associateBy { it.id }
-        val have = allSeatMaps().associateBy { it.normalized().copy(id = 0) }
-        val added = HashMap<Long, Long>()
-        var saved = 0
-        suspend fun mapFor(map: SeatMap): Long =
-            added.getOrPut(map.id) { have[map.normalized().copy(id = 0)]?.id ?: seatMapDao.save(map.copy(id = 0)).also { saved++ } }
-        suspend fun mapFor(a: Aircraft): Long? {
-            val map = maps[a.seatMapId ?: return null] ?: return null
-            return mapFor(map)
-        }
-        for (a in list) {
-            val key = Aircraft.key(a.registration).ifEmpty { continue }
-            val local = mine[key]
-            fun pick(m: String, b: String) = m.ifBlank { b }
-            val merged = if (local == null) a.copy(id = 0, registration = key, photo = "", photoCredit = "", seatMapId = mapFor(a))
-            else local.copy(
-                model = pick(local.model, a.model), typeCode = pick(local.typeCode, a.typeCode),
-                serialNumber = pick(local.serialNumber, a.serialNumber), built = pick(local.built, a.built),
-                modeS = pick(local.modeS, a.modeS), airline = pick(local.airline, a.airline),
-                airlineCode = pick(local.airlineCode, a.airlineCode), operator = pick(local.operator, a.operator),
-                operatorCode = pick(local.operatorCode, a.operatorCode), country = pick(local.country, a.country),
-                seats = pick(local.seats, a.seats), seatMapId = local.seatMapId ?: mapFor(a),
-            )
-            val id = if (local == null) aircraftDao.insert(merged) else merged.id.also { aircraftDao.update(merged) }
-            if ((local == null || local.photo.isEmpty()) && a.photo.isNotEmpty()) {
-                photo(a)?.let { setPhoto(id, it, a.photoCredit) }
+        val photos = mutableListOf<Pair<Long, Aircraft>>() // the aircraft's id here, and the backup's aircraft
+        val saved = db.withTransaction {
+            val mine = aircraftDao.getAll().associateBy { Aircraft.key(it.registration) }
+            val stored = allSeatMaps().toMutableList() // the user's maps and those added since, for their names
+            val have = HashMap<SeatMap, Long>() // a map's content (id 0) → the id of the map that has it
+            for (m in stored) have.putIfAbsent(m.normalized().copy(id = 0), m.id)
+            val added = HashMap<Long, Long>()
+            var count = 0
+            suspend fun mapFor(map: SeatMap): Long = added.getOrPut(map.id) {
+                val content = map.normalized().copy(id = 0)
+                have[content]?.let { return@getOrPut it }
+                val clash = map.name.isNotBlank() && SeatMaps.withName(map.airline, map.name, stored) != null
+                // Its name taken: the airline's map that is the same under another name, if any (added under a free
+                // name by an earlier Add of this backup, say), so adding the backup again adds it no more.
+                if (clash) sameButName(map, stored)?.let { return@getOrPut it.id }
+                val m = map.copy(id = 0, name = if (clash) SeatMaps.freeName(map.airline, map.name, stored) else map.name)
+                seatMapDao.save(m).also { id ->
+                    stored += m.copy(id = id)
+                    have[content] = id
+                    count++
+                }
             }
+            suspend fun mapFor(a: Aircraft): Long? {
+                val map = maps[a.seatMapId ?: return null] ?: return null
+                return mapFor(map)
+            }
+            for (a in list) {
+                val key = Aircraft.key(a.registration).ifEmpty { continue }
+                val local = mine[key]
+                fun pick(m: String, b: String) = m.ifBlank { b }
+                val merged = if (local == null) a.copy(id = 0, registration = key, photo = "", photoCredit = "", seatMapId = mapFor(a))
+                else local.copy(
+                    model = pick(local.model, a.model), typeCode = pick(local.typeCode, a.typeCode),
+                    serialNumber = pick(local.serialNumber, a.serialNumber), built = pick(local.built, a.built),
+                    modeS = pick(local.modeS, a.modeS), airline = pick(local.airline, a.airline),
+                    airlineCode = pick(local.airlineCode, a.airlineCode), operator = pick(local.operator, a.operator),
+                    operatorCode = pick(local.operatorCode, a.operatorCode), country = pick(local.country, a.country),
+                    seats = pick(local.seats, a.seats), seatMapId = local.seatMapId ?: mapFor(a),
+                )
+                val id = if (local == null) aircraftDao.insert(merged) else merged.id.also { aircraftDao.update(merged) }
+                if ((local == null || local.photo.isEmpty()) && a.photo.isNotEmpty()) photos += id to a
+            }
+            // The maps no aircraft took, and those of aircraft that kept their own.
+            maps.values.forEach { mapFor(it) }
+            // Linked now, not at the next save: the flights with those registrations are saved as they are. Aircraft
+            // of nothing but a registration stay until their photos are in.
+            dao.save(
+                dao.getAll().map { it.toFlight() }.filter { f -> Aircraft.key(f.registration).let { it.isNotEmpty() && f.aircraftId == null } },
+                insert = false, keepBare = true,
+            )
+            count
         }
-        // The maps no aircraft took, and those of aircraft that kept their own.
-        maps.values.forEach { mapFor(it) }
-        // Linked now, not at the next save: the flights with those registrations are saved as they are.
-        dao.save(dao.getAll().map { it.toFlight() }.filter { f -> Aircraft.key(f.registration).let { it.isNotEmpty() && f.aircraftId == null } }, insert = false)
+        // Read from the backup and written outside the transaction, which holds up every other write meanwhile.
+        for ((id, a) in photos) photo(a)?.let { setPhoto(id, it, a.photoCredit) }
+        dao.deleteBareUnusedAircraft() // after the photos, which keep an aircraft of nothing else
         return saved to maps.size - saved
     }
 
@@ -290,15 +316,16 @@ class FlightRepository(
     suspend fun allSeatMaps(): List<SeatMap> = seatMapDao.getAll().map { it.toSeatMap() }
 
     /**
-     * Saves [map] (a new one with id 0), for the aircraft [aircraftId] to use when given, which gets the map's seats
-     * ([SeatMap.seatsText]) only when it has none. No other aircraft's seats change: a wrong map mustn't overwrite the
-     * seats the user has. Gives its id.
+     * Saves [map] (a new one with id 0), for the aircraft [aircraftId] to use when given. With [fillSeats] (by default
+     * for a new map, one saved new from the aircraft's page) that aircraft gets the map's seats ([SeatMap.seatsText])
+     * only when it has none; a map changed or renamed changes no seats. No other aircraft's seats change: a wrong map
+     * mustn't overwrite the seats the user has. Gives its id.
      */
-    suspend fun saveSeatMap(map: SeatMap, aircraftId: Long?): Long = db.withTransaction {
+    suspend fun saveSeatMap(map: SeatMap, aircraftId: Long?, fillSeats: Boolean = map.id == 0L): Long = db.withTransaction {
         val id = seatMapDao.save(map)
         if (aircraftId != null) {
             seatMapDao.link(listOf(aircraftId), id)
-            seatMapDao.fillSeats(listOf(aircraftId), map.seatsText)
+            if (fillSeats) seatMapDao.fillSeats(listOf(aircraftId), map.seatsText)
         }
         id
     }
@@ -333,6 +360,14 @@ class FlightRepository(
     companion object {
         @Volatile
         private var instance: FlightRepository? = null
+
+        /**
+         * The map of [stored] of [map]'s airline (case and spaces around it aside) that is the same as [map] but for its
+         * name ([SeatMaps.sameMap]); null when none is.
+         */
+        internal fun sameButName(map: SeatMap, stored: List<SeatMap>): SeatMap? = stored.firstOrNull { s ->
+            s.airline.trim().equals(map.airline.trim(), ignoreCase = true) && SeatMaps.sameMap(s.copy(airline = map.airline, name = map.name), map)
+        }
 
         fun get(context: Context): FlightRepository =
             instance ?: synchronized(this) {

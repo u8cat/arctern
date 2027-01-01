@@ -50,7 +50,10 @@ object Groups {
         return a.isEmpty() || b.isEmpty() || a.equals(b, ignoreCase = true)
     }
 
-    /** The flights that count for connections, in time order: "the flight before" means the one before in this list. */
+    /**
+     * The flights that count for connections, in time order: "the flight before" means the one before in this list. A
+     * flight with only a date comes at the start of its date: stored trips were chained in this order.
+     */
     private fun <T> ordered(items: List<T>, leg: (T) -> Leg): List<T> =
         items.filter { !leg(it).cancelled }.sortedWith(compareBy({ leg(it).dep ?: leg(it).flightDate }, { leg(it).id }))
 

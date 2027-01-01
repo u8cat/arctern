@@ -19,8 +19,9 @@ import kotlin.math.roundToInt
  *
  * The flight date is the date flight trackers give a flight: the local date of the scheduled departure. It is the
  * same in local and UTC time mode, so lists and statistics by date don't change with the setting, and every time's
- * "+1"/"−1" day marker counts from it ([Clock.dayShift]). Duration, statistics and checks use actual gate times when
- * known ([effectiveDeparture], [effectiveArrival]).
+ * "+1"/"−1" day marker counts from it ([Clock.dayShift]). Durations, speeds and time in the air take gate times that go
+ * together, both actual or both planned ([gates]); other statistics and checks use actual gate times when known
+ * ([effectiveDeparture], [effectiveArrival]).
  */
 object FlightTimes {
     private const val MINUTE = 60_000L
@@ -136,51 +137,92 @@ object FlightTimes {
 
     fun effectiveArrival(f: Flight): Long? = f.actualArrUtc ?: f.arrUtc
 
-    /** For putting flights in time order: the departure instant, else the flight date. */
+    /**
+     * For putting flights in time order: the departure instant, else the flight date (a flight with only a date at the
+     * start of it). Kept so since trips were first chained: stored trips rely on this order ([pl.u8cat.arctern.util.Groups]).
+     */
     fun departureOrDate(f: Flight): Long = effectiveDeparture(f) ?: f.flightDate
 
     /**
      * Whether the flight has left by [now]: its actual departure, takeoff or scheduled departure is past. Without
-     * those, its local departure clock or, with only a date, the start of that date, read as UTC. Statistics count only
-     * flights that have left; the others are upcoming.
+     * those, its local departure clock, read as UTC; with only a date, the end of that date, read as UTC (on its date it
+     * is still to come), or its landing or gate arrival once recorded, if earlier. Statistics count only flights that
+     * have left; the others are upcoming.
      */
     fun departedBy(f: Flight, now: Long): Boolean = leavesAt(f) <= now
 
+    /** Whether anything tells the time of day [f] leaves, not just its date. */
+    fun hasDepartureTime(f: Flight): Boolean =
+        f.actualDepUtc != null || f.takeoffUtc != null || f.depUtc != null || f.actualDepLocal != null || f.takeoffLocal != null || f.depHour >= 0
+
     /** When the flight leaves, as [departedBy] reckons it (a local clock without its zone read as UTC). */
-    fun leavesAt(f: Flight): Long =
-        f.actualDepUtc ?: f.takeoffUtc ?: f.depUtc ?: f.actualDepLocal ?: f.takeoffLocal
-            ?: ((f.depLocalDate ?: f.flightDate) + if (f.depHour >= 0) (f.depHour * 60L + f.depMinute) * MINUTE else 0L)
+    fun leavesAt(f: Flight): Long {
+        f.actualDepUtc?.let { return it }
+        f.takeoffUtc?.let { return it }
+        f.depUtc?.let { return it }
+        f.actualDepLocal?.let { return it }
+        f.takeoffLocal?.let { return it }
+        val day = f.depLocalDate ?: f.flightDate
+        if (f.depHour >= 0) return day + (f.depHour * 60L + f.depMinute) * MINUTE
+        // Only a date: it may leave any time that day, so it is still to come until the day is over; a flight that has
+        // landed has left, though.
+        return minOf(day + DAY, f.landingUtc ?: f.actualArrUtc ?: Long.MAX_VALUE)
+    }
 
     /** Local hour of departure (for early/night statistics), or null if unknown. */
     fun localDepartureHour(f: Flight): Int? = effectiveDepartureClock(f, inUtc = false)?.takeIf { !it.utc }?.hour
 
-    /** Minutes from departure to arrival (actual gate times when known), when both instants are known. */
-    fun minutesBetween(f: Flight, now: Long = System.currentTimeMillis()): Int? =
-        if (underWay(f, now)) span(f.depUtc, f.arrUtc) else span(effectiveDeparture(f), effectiveArrival(f))
+    /**
+     * The gate departure and arrival a duration is measured between, from [from]'s departure to [to]'s arrival (a trip's
+     * first and last flights; one flight's own by default), whether either is an estimate, and whether they are the
+     * [planned] times (else actual ones, a runway time among them standing in for its gate time).
+     */
+    data class Gates(val departure: Long?, val arrival: Long?, val estimated: Boolean, val planned: Boolean)
 
-    /** How long after its actual departure a flight with only a planned arrival may still be under way. */
+    /**
+     * Gate times that go together ([Gates]): both actual, else both planned. An actual time is never set against a
+     * planned one, or a flight hours late would come out hours short or long. Only an actual departure with a landing
+     * (no gate arrival) takes the landing plus the arrival airport's usual taxi in ([taxi]), and an actual arrival with a
+     * takeoff (no gate departure) the takeoff less the usual taxi out: estimates. Planned times count as estimated when
+     * marked so. Durations, speeds and time in the air all pair times so, whatever the flight's age.
+     */
+    fun gates(from: Flight, to: Flight = from, taxi: TaxiTimes = ReferenceData.loaded()?.taxiTimes ?: TaxiTimes()): Gates {
+        val gateOut = from.actualDepUtc
+        val gateIn = to.actualArrUtc
+        val takeoff = from.takeoffUtc
+        val landing = to.landingUtc
+        return when {
+            gateOut != null && gateIn != null -> Gates(gateOut, gateIn, estimated = false, planned = false)
+            gateOut != null && landing != null -> Gates(gateOut,
+                landing + taxi.inMinutes(to.arrivalIata.ifEmpty { to.arrivalIcao }) * MINUTE, estimated = true, planned = false)
+            gateIn != null && takeoff != null -> Gates(
+                takeoff - taxi.outMinutes(from.departureIata.ifEmpty { from.departureIcao }) * MINUTE, gateIn, estimated = true, planned = false)
+            else -> Gates(from.depUtc, to.arrUtc, estimated = from.scheduledEstimated || to.scheduledEstimated, planned = true)
+        }
+    }
+
+    /** Minutes gate to gate ([gates]: both actual, else both planned), when both ends are known and in that order. */
+    fun minutesBetween(f: Flight): Int? = gates(f).let { span(it.departure, it.arrival) }
+
+    /**
+     * How long after it left a flight with no arrival to go by counts as on the way on the Dashboard
+     * ([DashboardNotes.onTheWay], [DashboardNotes.expired]).
+     */
     const val UNDER_WAY_MS = 24 * 3_600_000L
 
     /**
-     * A flight under way: it left ([Flight.actualDepUtc]) within [UNDER_WAY_MS] of [now], and of its arrival only the
-     * planned time is known (no gate arrival or landing yet). Its duration and speed are reckoned from its planned times
-     * both ends, not from its actual departure to its planned arrival.
+     * Minutes from [from] to [to] when both are known and in that order: between the minutes their clocks show (seconds
+     * dropped, as the clocks drop them), so a duration shown beside two times is the difference of those times.
      */
-    fun underWay(f: Flight, now: Long = System.currentTimeMillis()): Boolean {
-        val left = f.actualDepUtc ?: return false
-        return f.actualArrUtc == null && f.landingUtc == null && f.arrUtc != null && kotlin.math.abs(now - left) <= UNDER_WAY_MS
-    }
-
-    /** Minutes from [from] to [to] when both are known and in that order. */
     fun span(from: Long?, to: Long?): Int? =
-        if (from != null && to != null && to > from) ((to - from) / MINUTE).toInt() else null
+        if (from != null && to != null && to > from) (Math.floorDiv(to, MINUTE) - Math.floorDiv(from, MINUTE)).toInt() else null
 
     /** Whether this time is only an estimate: a scheduled time the user marked as estimated. */
     fun isEstimated(f: Flight, kind: Kind): Boolean =
         f.scheduledEstimated && (kind == Kind.SCHEDULED_DEPARTURE || kind == Kind.SCHEDULED_ARRIVAL)
 
     /**
-     * The departure used for duration and checks ([effectiveDeparture]) is an estimate: an estimated schedule and no
+     * The departure used for checks ([effectiveDeparture]) is an estimate: an estimated schedule and no
      * actual time in UTC (one still waiting for its time zone isn't used, so it doesn't count either).
      */
     fun departureEstimated(f: Flight): Boolean = f.scheduledEstimated && f.actualDepUtc == null
@@ -188,11 +230,13 @@ object FlightTimes {
     fun arrivalEstimated(f: Flight): Boolean = f.scheduledEstimated && f.actualArrUtc == null
 
     /**
-     * The flight's duration is an estimate: unless it is measured between two known instants with no estimated end,
-     * it comes from local clocks without a known time zone, from a file without times, or from the distance.
+     * The flight's duration is an estimate: unless it is measured between two known instants with no estimated end
+     * ([gates]), it comes from local clocks without a known time zone, from a file without times, or from the distance.
      */
-    fun durationEstimated(f: Flight): Boolean =
-        if (minutesBetween(f) != null) departureEstimated(f) || arrivalEstimated(f) else f.durationMinutes > 0
+    fun durationEstimated(f: Flight): Boolean {
+        val g = gates(f)
+        return if (span(g.departure, g.arrival) != null) g.estimated else f.durationMinutes > 0
+    }
 
     /** Actual minus scheduled gate time in minutes (positive = late); null when unknown or the schedule is estimated. */
     fun delayMinutes(f: Flight, departure: Boolean): Int? {

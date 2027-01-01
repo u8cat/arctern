@@ -108,12 +108,18 @@ object Format {
     /**
      * How long until a flight leaves, [minutes] from now:
        hours and minutes within 1 day ("In 12 h 47 m"),
-       whole days otherwise ("In 12 days"), each rounded down.
+       whole days otherwise ("In 12 days", "In 1,234 days"), each rounded down.
      */
     fun countdown(minutes: Long): String = when {
         minutes < 24 * 60 -> "In " + duration(minutes.coerceAtLeast(1).toInt())
-        else -> (minutes / (24 * 60)).let { days -> "In $days day" + if (days == 1L) "" else "s" }
+        else -> inDays(minutes / (24 * 60))
     }
+
+    /** A countdown to a flight with only a date, [days] from today: "Today", "In 1 day", "In 12 days". */
+    fun countdownDays(days: Long): String = if (days <= 0) "Today" else inDays(days)
+
+    /** "In 1 day", "In 1,234 days": the days in the user's number style. */
+    private fun inDays(days: Long): String = "In " + "%,d".format(numberLocale, days) + " day" + if (days == 1L) "" else "s"
 
     /** Whether times are shown on a 24-hour clock ([Units.clock]). */
     fun uses24Hour(): Boolean = Units.clock == ClockStyle.H24
@@ -233,8 +239,8 @@ object Format {
 
     /**
      * "CNY 1,234.50": [amount] with the currency's usual number of decimals ("JPY 1,235"; [decimals] to override).
-     * With [sign], a currency that has a well-known sign shows it instead of its code ("¥1,234.50", "$12.40"), for
-     * places that already name the currency; the others keep the code.
+     * With [sign], a currency whose sign names it alone shows that instead of its code ("CN¥1,234.50", "US$12.40",
+     * "€35.00"); the others keep the code ("CHF 12.40").
      */
     fun money(amount: Double, currency: String, decimals: Int? = null, sign: Boolean = false): String {
         val digits = decimals ?: runCatching { java.util.Currency.getInstance(currency).defaultFractionDigits }
@@ -249,13 +255,17 @@ object Format {
         }
     }
 
-    /** Currency signs written before the amount, for currencies that have a well-known one. */
+    /**
+     * Currency signs written before the amount, for currencies that have a well-known one that no other shares: the
+     * dollars and the yuan and yen with their country's letters, as in international English; pesos that have only
+     * "$" keep their code.
+     */
     private val currencySigns = mapOf(
-        "USD" to "$", "CAD" to "$", "AUD" to "$", "NZD" to "$", "HKD" to "$", "SGD" to "$", "TWD" to "$", "MXN" to "$",
-        "ARS" to "$", "CLP" to "$", "COP" to "$", "BRL" to "R$", "EUR" to "\u20AC", "GBP" to "\u00A3", "JPY" to "\u00A5",
-        "CNY" to "\u00A5", "KRW" to "\u20A9", "INR" to "\u20B9", "RUB" to "\u20BD", "TRY" to "\u20BA", "THB" to "\u0E3F",
-        "VND" to "\u20AB", "PHP" to "\u20B1", "ILS" to "\u20AA", "NGN" to "\u20A6", "UAH" to "\u20B4", "KZT" to "\u20B8",
-        "IDR" to "Rp", "MYR" to "RM", "ZAR" to "R",
+        "USD" to "US$", "CAD" to "CA$", "AUD" to "A$", "NZD" to "NZ$", "HKD" to "HK$", "SGD" to "S$", "TWD" to "NT$",
+        "MXN" to "MX$", "BRL" to "R$", "EUR" to "\u20AC", "GBP" to "\u00A3", "JPY" to "JP\u00A5", "CNY" to "CN\u00A5",
+        "KRW" to "\u20A9", "INR" to "\u20B9", "RUB" to "\u20BD", "TRY" to "\u20BA", "THB" to "\u0E3F", "VND" to "\u20AB",
+        "PHP" to "\u20B1", "ILS" to "\u20AA", "NGN" to "\u20A6", "UAH" to "\u20B4", "KZT" to "\u20B8", "IDR" to "Rp",
+        "MYR" to "RM", "ZAR" to "R",
     )
 
     /** A mass from kg: "850 kg", "12.4 t". */

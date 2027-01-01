@@ -42,6 +42,16 @@ class ArcternApp : Application() {
             AirlineNames.load(this)
             ExchangeRates.load(this)
             OldMapCache.removeOnce(this) // the old 2D map's tiles, after the update to 0.1.3
+            // Exports are only on their way out (shared, or saved elsewhere): what is left of them goes after a day.
+            runCatching { getExternalFilesDir(null)?.let { removeOldExports(java.io.File(it, "exports"), System.currentTimeMillis()) } }
         }.start()
     }
+}
+
+/** How long an export stays in the exports folder: long enough for a share or Save to device to take it. */
+internal const val EXPORT_KEEP_MS = 24 * 60 * 60 * 1000L
+
+/** Deletes the files in [dir] last changed over [EXPORT_KEEP_MS] before [now]; a file that can't be deleted stays. */
+internal fun removeOldExports(dir: java.io.File, now: Long) {
+    dir.listFiles()?.forEach { f -> if (f.isFile && f.lastModified() < now - EXPORT_KEEP_MS) runCatching { f.delete() } }
 }

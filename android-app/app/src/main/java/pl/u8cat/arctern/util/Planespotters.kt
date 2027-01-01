@@ -45,7 +45,12 @@ object Planespotters {
         synchronized(answers) { answers[reg]?.takeIf { now - it.at < DAY }?.let { return it.value } }
         val answer = WebApi.get("https://api.planespotters.net/pub/photos/reg/" + URLEncoder.encode(reg, "UTF-8")) ?: return null
         if (answer.status != 200) return null // not kept: asked again next time
-        val photo = runCatching { parse(answer.body) }.getOrNull()
+        // An answer that can't be read isn't kept either: only one saying there is no photo is.
+        val photo = try {
+            parse(answer.body)
+        } catch (e: Exception) {
+            return null
+        }
         synchronized(answers) { answers[reg] = Kept(photo, now) }
         return photo
     }

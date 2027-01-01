@@ -3,9 +3,12 @@ package pl.u8cat.arctern.ui
 import android.app.Application
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Build
 import androidx.compose.runtime.snapshotFlow
 import androidx.core.content.edit
+import androidx.core.graphics.scale
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import pl.u8cat.arctern.data.Aircraft
@@ -67,9 +70,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.OutputStream
 import java.util.UUID
+import kotlin.math.max
+import kotlin.math.roundToInt
 import org.json.JSONObject
 
 /** How far a backup's restore, or a seat map package's adding ([seatMapPack]), has come, shown while it runs. */
@@ -183,11 +189,12 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), seatMapsLastCounted.value)
 
     /**
-     * Saves [map], as aircraft [aircraftId]'s seat map when given; every aircraft using it gets its seats per cabin.
-     * [onSaved] gets its id.
+     * Saves [map], as aircraft [aircraftId]'s seat map when given. With [fillSeats] (by default for a new map: one saved
+     * new from the aircraft's page), that aircraft gets the map's seats per cabin when it has none; a map changed or
+     * renamed there changes no seats. [onSaved] gets its id.
      */
-    fun saveSeatMap(aircraftId: Long?, map: SeatMap, onSaved: (Long) -> Unit = {}) {
-        viewModelScope.launch { onSaved(repo.saveSeatMap(map, aircraftId)) }
+    fun saveSeatMap(aircraftId: Long?, map: SeatMap, fillSeats: Boolean = map.id == 0L, onSaved: (Long) -> Unit = {}) {
+        viewModelScope.launch { onSaved(repo.saveSeatMap(map, aircraftId, fillSeats)) }
     }
 
     /** Deletes the seat map [id]; the aircraft using it have none then, their seats per cabin kept. */
@@ -248,8 +255,11 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
             val ref = ReferenceData.get(application)
             _refData.value = ref
             startupUpdates.withLock {
-                resolvePendingTimes(ref)
-                judgeConnections()
+                // Between edits (and restores), so neither pass writes back a flight as read before one changed it.
+                EditHistory.between {
+                    resolvePendingTimes(ref)
+                    judgeConnections()
+                }
                 repo.prepareTrackPreviews()
                 measureTracksInTheAir(ref)
             }
@@ -264,13 +274,18 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
     private suspend fun judgeConnections() {
         val prefs = getApplication<Application>().getSharedPreferences(AppDatabase.DATA_UPDATES, Context.MODE_PRIVATE)
         if (!prefs.getBoolean(AppDatabase.CONNECTIONS_PENDING, false)) return
+        applyConnectionRule()
+        prefs.edit { remove(AppDatabase.CONNECTIONS_PENDING) }
+    }
+
+    /** The connection rule ([Groups.applyRule]) over the whole logbook as stored; the flights whose flag changes are saved. */
+    private suspend fun applyConnectionRule() {
         val all = repo.getAll()
         val changed = withContext(Dispatchers.Default) {
             val before = all.associateBy { it.id }
             Groups.applyRule(all).filter { it != before[it.id] }
         }
         if (changed.isNotEmpty()) repo.updateAll(changed)
-        prefs.edit { remove(AppDatabase.CONNECTIONS_PENDING) }
     }
 
     /**
@@ -283,18 +298,21 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         for (info in repo.trackList()) {
             val text = repo.trackFile(info.flightId) ?: continue
             val km = withContext(Dispatchers.Default) { Tracks.airLengthKm(Tracks.parse(text)) }
+            if (km <= 0) continue
             val air = Math.round(km * 1000) / 1000.0
-            val flight = repo.getAll().find { it.id == info.flightId } ?: continue
-            if (km > 0 && flight.trackDistance != air) repo.update(Enricher.enrich(flight.copy(trackDistance = air), ref))
+            // The flight read just before it is written, between edits: one made meanwhile is never written over.
+            EditHistory.between {
+                repo.get(info.flightId)?.takeIf { it.trackDistance != air }?.let { repo.update(Enricher.enrich(it.copy(trackDistance = air), ref)) }
+            }
         }
         prefs.edit { putBoolean(TRACKS_IN_THE_AIR, true) }
     }
 
     /**
      * Converts local times kept while an airport's time zone was unknown (and all times after the v2 migration) to
-     * UTC, now that the reference data may know the zone, brings distances up to date (WGS-84 geodesic since app
-     * 0.1.1), and airport names and cities to the ones the reference data has for each flight's date (see
-     * [Enricher.refreshDerived]). A no-op for flights that are already up to date.
+     * UTC, now that the reference data may know the zone, and brings distances (WGS-84 geodesic since app 0.1.1) and
+     * durations estimated without the taxiing up to date; names stay as stored (see [Enricher.refreshDerived]). A no-op
+     * for flights that are already up to date.
      */
     private suspend fun resolvePendingTimes(ref: ReferenceData) {
         val changed = withContext(Dispatchers.Default) {
@@ -535,7 +553,7 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         val ref = ensureRef()
         val saved = Enricher.enrich(sourced(merge.saved), ref)
         if (changed) EditHistory.record(repo, "Updated ${short(stored)} from Flightera", setOf(flightId)) { repo.update(saved) }
-        val filled = FlightFields.differing(stored, merge.saved).map { it.label }
+        val filled = Flightera.filled(stored, merge.saved)
         val review = if (merge.proposed != merge.saved) FlightMerge.Conflict(saved, Enricher.enrich(sourced(merge.proposed), ref)) else null
         OnlineUpdate(filled, found.notes, review)
     }.await()
@@ -614,18 +632,26 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
 
     fun clearAll() {
         viewModelScope.launch {
-            repo.clear()
-            EditHistory.clear() // a new logbook
+            EditHistory.startingAfresh { repo.clear() } // a new logbook
         }
     }
 
     /**
      * Flight problems shown as markers (error/⚠️) in My Flights: overlaps, impossible connections and flight speeds
-     * (see [Connections]), recomputed whenever the logbook or the reference data change.
+     * (see [Connections]), recomputed whenever the logbook or the reference data change, and with the minute ([now])
+     * while an actual time recorded is still to come ([Connections.Kind.FUTURE_TIME]), so that error clears in time.
      */
-    val flightIssues: StateFlow<Map<String, List<Connections.Issue>>> = combine(flights, refData) { list, ref ->
-        if (ref == null) emptyMap() else Connections.check(list, ref)
-    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+    val flightIssues: StateFlow<Map<String, List<Connections.Issue>>> = combine(flights, refData, now) { list, ref, t ->
+        // Only actual times after now depend on the time: once the latest one recorded is at most FUTURE_MINUTES ahead,
+        // every later minute gives the same issues, so the time checked stops there and the check isn't run again.
+        val latest = list.maxOfOrNull { f ->
+            maxOf(maxOf(f.actualDepUtc ?: Long.MIN_VALUE, f.takeoffUtc ?: Long.MIN_VALUE), maxOf(f.landingUtc ?: Long.MIN_VALUE, f.actualArrUtc ?: Long.MIN_VALUE))
+        } ?: Long.MIN_VALUE
+        val checkedAt = if (latest == Long.MIN_VALUE) 0L else minOf(t, latest - Connections.FUTURE_MINUTES * 60_000L)
+        Triple(list, ref, checkedAt)
+    }.distinctUntilChanged { a, b -> a.first === b.first && a.second === b.second && a.third == b.third }
+        .map { (list, ref, t) -> if (ref == null) emptyMap() else Connections.check(list, ref, t) }
+        .flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
     /** Milestones of the flights taken, oldest first (see [Milestones]); again when the codeshare setting changes. */
     val milestones: StateFlow<List<Milestones.Milestone>> =
@@ -660,12 +686,16 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
             // Their payments refer to the user's payment methods and payees from now on, made where the user has none.
             val parsed = repo.adopt(file.flights, file.book)
             if (replace) {
-                importNow(parsed, replace = true, ref, connectionsKnown).first.also { EditHistory.clear() } // a new logbook
+                EditHistory.startingAfresh { importNow(parsed, replace = true, ref, connectionsKnown).first } // a new logbook
             } else {
                 val count = if (parsed.size == 1) "1 flight" else "${parsed.size} flights"
                 var queued = emptyList<FlightMerge.Conflict>()
                 val (report, change) = EditHistory.record(repo, "Imported $count") {
-                    importNow(parsed, replace = false, ref, connectionsKnown).let { (report, plan) -> queued = plan.conflicts; report }
+                    importNow(parsed, replace = false, ref, connectionsKnown).let { (report, plan) ->
+                        ImportQueue.add(plan.conflicts)
+                        queued = plan.conflicts
+                        report
+                    }
                 }
                 change?.queued = queued // undone, the import's questions go too
                 report
@@ -673,18 +703,31 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         }.await()
 
     /**
+     * A CSV file's [text] (times in UTC when [utc]) read and imported ([importFlights]), all in the view model's scope,
+     * so leaving the screen doesn't stop it halfway.
+     */
+    suspend fun importCsv(text: String, utc: Boolean, replace: Boolean): ImportCheck.Report = viewModelScope.async {
+        val (file, connections) = withContext(Dispatchers.Default) { Csv.read(text, utc) to Csv.declaresConnections(text) }
+        importFlights(file, replace, connectionsKnown = connections)
+    }.await()
+
+    /**
      * [importFlights], also giving the merge plan (for a backup's tracks). Call in the view model's scope. Unless the
      * file says which flights are connections ([connectionsKnown]), the added flights get [Flight.grouped] by the
-     * connection rule ([Groups]), judged against the whole logbook; flights already logged keep theirs.
+     * connection rule ([Groups]), judged against the whole logbook; flights already logged keep theirs. Conflicts are
+     * left for the caller to queue ([ImportQueue.add]): a backup's with their tracks. A backup's flights ([stored]) are
+     * flights as stored, brought up to date as the logbook's own are ([Enricher.refreshDerived]: names kept, as a
+     * Replace restore keeps them), so that a logbook's own backup finds its flights already there; a file's are enriched.
      */
     private suspend fun importNow(
-        parsed: List<Flight>, replace: Boolean, ref: ReferenceData, connectionsKnown: Boolean,
+        parsed: List<Flight>, replace: Boolean, ref: ReferenceData, connectionsKnown: Boolean, stored: Boolean = false,
     ): Pair<ImportCheck.Report, FlightMerge.Plan> {
-        val enriched = withContext(Dispatchers.Default) { parsed.map { Enricher.enrich(it, ref) } }
+        val prepare: (Flight) -> Flight = { f -> if (stored) Enricher.refreshDerived(f, ref) else Enricher.enrich(f, ref) }
+        val enriched = withContext(Dispatchers.Default) { parsed.map(prepare) }
         val existing = if (replace) emptyList() else repo.getAll()
         val plan = withContext(Dispatchers.Default) {
             val p = if (replace) FlightMerge.Plan(emptyList(), emptyList(), enriched)
-            else FlightMerge.plan(existing, enriched).let { p -> p.copy(merged = p.merged.map { Enricher.enrich(it, ref) }) }
+            else FlightMerge.planAdd(existing, enriched, prepare)
             if (connectionsKnown) p
             else {
                 val mergedIds = p.merged.map { it.id }.toSet()
@@ -698,16 +741,15 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         } else {
             repo.updateAll(plan.merged)
             repo.addAll(plan.added)
-            ImportQueue.add(plan.conflicts)
         }
         return withContext(Dispatchers.Default) {
             val mergedIds = plan.merged.map { it.id }.toSet()
             val logbook = existing.filter { it.id !in mergedIds } + plan.merged + plan.added
             val issues = Connections.check(logbook, ref)
-            val touched = mergedIds + plan.added.map { it.id } + plan.conflicts.map { it.existing.id }
+            val touched = mergedIds + plan.unchanged.map { it.id } + plan.added.map { it.id } + plan.conflicts.map { it.existing.id }
             val marked = logbook.count { it.id in touched && Connections.marker(it, issues[it.id]) != null }
             ImportCheck.Report(enriched.size, plan.merged.size, plan.conflicts.size,
-                ImportCheck.durationMismatches(parsed, enriched), marked) to plan
+                ImportCheck.durationMismatches(parsed, enriched), marked, unchanged = plan.unchanged.size) to plan
         }
     }
 
@@ -767,7 +809,7 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
      * Restores a backup, an airline icon pack or a seat map package. [replace] replaces what the file holds: a backup's
      * flights and tracks (and the airline icons, if it has some), an icon pack's icons only, the user's seat maps that a
      * package has by name ([SeatMaps.planPack]). Otherwise a backup's flights are added like a CSV import
-     * ([importFlights]) and each track follows its flight: onto a matching existing entry only if that has no track, and
+     * ([importFlights]), though as the stored flights they are ([importNow]), and each track follows its flight: onto a matching existing entry only if that has no track, and
      * for a flight in conflict once the user decides; icons go to airlines without one of the user's, a package's maps
      * only where the user has none of their names.
      */
@@ -795,10 +837,18 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         val icons = restoreIcons(archive, replace)
         // An icon pack holds only icons: even "Replace all" replaces only the icons.
         if (archive.iconsOnly) return ImportCheck.Report(0, 0, 0, emptyList(), 0, icons = icons)
-        EditHistory.clear() // flights, tracks and settings come in at once: the edit history starts afresh
+        // Flights, tracks and settings come in at once: edits wait for the restore, and the edit history starts afresh
+        // after it.
+        return EditHistory.startingAfresh { restoreLogbook(archive, replace, ref, icons) }
+    }
+
+    /** [restore] of a backup's flights, tracks, aircraft, seat maps, notes and (with [replace]) settings. */
+    private suspend fun restoreLogbook(archive: Backup.Archive, replace: Boolean, ref: ReferenceData, icons: Int): ImportCheck.Report {
         _restoreProgress.value = RestoreProgress(archive.flights.size, archive.tracks.size, settings = replace && archive.settings != null)
         if (replace) {
-            val flights = if (archive.connectionsKnown) archive.flights else Groups.applyRule(archive.flights)
+            // Stored as the backup has them; the connection rule, for a backup without the flags, once their times are
+            // resolved (below).
+            val flights = archive.flights
             // A backup from before 0.1.4 has prices but no payment methods or aircraft: those of the user's are kept.
             val maps = if (!archive.hasBook) {
                 repo.replaceAll(repo.adopt(flights, archive.book))
@@ -810,14 +860,17 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
                 stored
             }
             resolvePendingTimes(ref) // codes, names and times brought up to date now, not at the next start
+            // Judged on UTC times: a backup from before 0.1.1 holds local ones, which only now are converted.
+            if (!archive.connectionsKnown) applyConnectionRule()
             DashboardNotes.replace(getApplication(), archive.dashboard) // the flights' ids are kept
             restoreStep { copy(flightsDone = true) }
             archive.settings?.let {
                 restoreSettings(it) // on the main thread: they are Compose state
                 // The passport's photo goes with its settings: the backup's, or none.
                 if (it.has("passport")) {
-                    val photo = withContext(Dispatchers.IO) { archive.passportPhoto() }
-                    PassportSettings.setPhoto(getApplication(), photo)
+                    val app = getApplication<Application>()
+                    withContext(Dispatchers.IO) { writePassportPhoto(app, archive.passportPhoto()) }
+                    PassportSettings.photoVersion++ // Compose state, so on the main thread
                 }
                 restoreStep { copy(settingsDone = true) }
             }
@@ -826,44 +879,52 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
                 if (restoreTrack(t.flightId, t.name, read(t), onlyIfNone = false, ref)) restored++
                 restoreStep { copy(tracksDone = tracksDone + 1) }
             }
-            val issues = withContext(Dispatchers.Default) { Connections.check(flights, ref) }
-            val marked = flights.count { Connections.marker(it, issues[it.id]) != null }
+            val logbook = repo.getAll()
+            val issues = withContext(Dispatchers.Default) { Connections.check(logbook, ref) }
+            val marked = logbook.count { Connections.marker(it, issues[it.id]) != null }
             return ImportCheck.Report(flights.size, 0, 0, emptyList(), marked, restored, icons, seatMaps = maps)
         }
         // The backup's ids may be in use already (restored before, or the flight edited since): those get new ones.
         val used = repo.getAll().map { it.id }.toSet()
         val newIds = archive.flights.associate { it.id to if (it.id in used) UUID.randomUUID().toString() else it.id }
         val adopted = repo.adopt(archive.flights.map { it.copy(id = newIds.getValue(it.id)) }, archive.book)
-        val (report, plan) = importNow(adopted, replace = false, ref, archive.connectionsKnown)
-        val (mapsAdded, mapsHad) = repo.addAircraft(archive.aircraft, archive.seatMaps) { a -> withContext(Dispatchers.IO) { archive.photo(a) } }
-        val conflicted = plan.conflicts.map { it.imported.id }.toSet()
-        // The Dashboard's notes follow their flights, onto a matching one only when it has none; a flight in conflict's go.
-        val notes = DashboardNotes.notes.toMutableMap()
-        archive.dashboard.forEach { (old, n) ->
-            val id = newIds[old] ?: return@forEach
-            val to = when (id) {
-                in conflicted -> null
-                in plan.matched -> plan.matched.getValue(id)
-                else -> id
-            }
-            if (to != null && to !in notes) notes[to] = n
-        }
-        DashboardNotes.replace(getApplication(), notes)
-        restoreStep { copy(flightsDone = true) }
-        var restored = 0
-        for (t in archive.tracks) {
-            val id = newIds.getValue(t.flightId)
-            val text = read(t)
-            if (text != null) {
-                when (id) {
-                    in conflicted -> ImportQueue.addTrack(id, ImportQueue.Track(t.name, text))
-                    in plan.matched -> if (restoreTrack(plan.matched.getValue(id), t.name, text, onlyIfNone = true, ref)) restored++
-                    else -> if (restoreTrack(id, t.name, text, onlyIfNone = false, ref)) restored++
+        val (report, plan) = importNow(adopted, replace = false, ref, archive.connectionsKnown, stored = true)
+        val waiting = HashMap<String, ImportQueue.Track>() // the tracks of flights in conflict, by flight id
+        try {
+            val (mapsAdded, mapsHad) = repo.addAircraft(archive.aircraft, archive.seatMaps) { a -> withContext(Dispatchers.IO) { archive.photo(a) } }
+            val conflicted = plan.conflicts.map { it.imported.id }.toSet()
+            // The Dashboard's notes follow their flights, onto a matching one only when it has none; a flight in conflict's go.
+            val notes = DashboardNotes.notes.toMutableMap()
+            archive.dashboard.forEach { (old, n) ->
+                val id = newIds[old] ?: return@forEach
+                val to = when (id) {
+                    in conflicted -> null
+                    in plan.matched -> plan.matched.getValue(id)
+                    else -> id
                 }
+                if (to != null && to !in notes) notes[to] = n
             }
-            restoreStep { copy(tracksDone = tracksDone + 1) }
+            DashboardNotes.replace(getApplication(), notes)
+            restoreStep { copy(flightsDone = true) }
+            var restored = 0
+            for (t in archive.tracks) {
+                val id = newIds.getValue(t.flightId)
+                val text = read(t)
+                if (text != null) {
+                    when (id) {
+                        in conflicted -> waiting[id] = ImportQueue.Track(t.name, text)
+                        in plan.matched -> if (restoreTrack(plan.matched.getValue(id), t.name, text, onlyIfNone = true, ref)) restored++
+                        else -> if (restoreTrack(id, t.name, text, onlyIfNone = false, ref)) restored++
+                    }
+                }
+                restoreStep { copy(tracksDone = tracksDone + 1) }
+            }
+            return report.copy(tracks = restored, icons = icons, seatMaps = mapsAdded, seatMapsHad = mapsHad)
+        } finally {
+            // Only now, each with its track: a conflict settled while the tracks were still being read would lose its
+            // track. Also when the rest failed (storage full, say): the flights are in, and their conflicts mustn't go.
+            ImportQueue.add(plan.conflicts, waiting)
         }
-        return report.copy(tracks = restored, icons = icons, seatMaps = mapsAdded, seatMapsHad = mapsHad)
     }
 
     /** A seat map package's maps added to the user's ([SeatMaps.planPack]); flights, icons and the edit history stay. */
@@ -923,7 +984,7 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         val points = withContext(Dispatchers.Default) { Tracks.parse(text) }
         if (points.size < 2) return false
         repo.putTrack(FlightTrack(flightId, name, Tracks.encode(points)), text, TrackPreview.of(points))
-        val flight = repo.getAll().find { it.id == flightId } ?: return true
+        val flight = repo.get(flightId) ?: return true
         // Worked out from the file: a backup from before 0.1.2 holds the whole length, with the taxiing.
         val km = withContext(Dispatchers.Default) { Tracks.airLengthKm(points) }
         val air = Math.round(km * 1000) / 1000.0
@@ -981,8 +1042,50 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
             val enriched = withContext(Dispatchers.Default) {
                 Groups.applyRule(flights.map { Enricher.enrich(it, ref) })
             }
-            repo.replaceAll(enriched)
-            EditHistory.clear() // a new logbook
+            EditHistory.startingAfresh { repo.replaceAll(enriched) } // a new logbook
         }
     }
+}
+
+/** The passport's photo at most this many pixels on its longer side, as an aircraft photo is made. */
+private const val PASSPORT_PHOTO_MAX_PX = 2048
+
+/**
+ * Makes [jpeg] (a backup's; null: none) the passport's photo, written whole or not at all: one that can't be written
+ * (storage full, say) leaves the photo as it was. Blocking: call off the main thread.
+ */
+private fun writePassportPhoto(context: Context, jpeg: ByteArray?) {
+    val file = PassportSettings.photoFile(context)
+    if (jpeg == null) {
+        file.delete()
+        return
+    }
+    val part = File(file.path + ".part")
+    try {
+        part.writeBytes(scaledPhoto(jpeg))
+        if (!part.renameTo(file)) part.delete()
+    } catch (e: java.io.IOException) {
+        part.delete()
+    }
+}
+
+/** [jpeg] scaled down to [PASSPORT_PHOTO_MAX_PX] when larger; as it is when it isn't, or can't be decoded. */
+private fun scaledPhoto(jpeg: ByteArray): ByteArray = try {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, bounds)
+    val longer = max(bounds.outWidth, bounds.outHeight)
+    var sample = 1
+    while (longer / (sample * 2) >= PASSPORT_PHOTO_MAX_PX) sample *= 2
+    val decoded = if (longer <= PASSPORT_PHOTO_MAX_PX) null
+    else BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, BitmapFactory.Options().apply { inSampleSize = sample })
+    if (decoded == null) jpeg
+    else {
+        val scale = PASSPORT_PHOTO_MAX_PX.toDouble() / max(decoded.width, decoded.height)
+        val bitmap = if (scale < 1) decoded.scale((decoded.width * scale).roundToInt(), (decoded.height * scale).roundToInt()) else decoded
+        ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
+    }
+} catch (e: Exception) {
+    jpeg
+} catch (e: OutOfMemoryError) {
+    jpeg // too large to decode even sampled: kept as it is
 }

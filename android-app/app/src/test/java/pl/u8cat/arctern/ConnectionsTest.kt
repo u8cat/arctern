@@ -89,13 +89,14 @@ class ConnectionsTest {
     }
 
     @Test
-    fun aFlightUnderWay_withOnlyItsPlannedArrival_isTimedByItsPlannedTimes() {
-        // Planned 10:00–12:00 over 1,500 km, left at 11:30, not arrived yet: 750 km/h, not 3,000.
+    fun aFlightThatLeft_withOnlyItsPlannedArrival_isTimedByItsPlannedTimes() {
+        // Planned 10:00–12:00 over 1,500 km, left at 11:30, no arrival recorded: 750 km/h, not 3,000.
         val f = flight("u", "ORD", "EWR", "2025-01-01T10:00:00Z", "2025-01-01T12:00:00Z", km = 1500.0).copy(actualDepUtc = utc("2025-01-01T11:30:00Z"))
         assertNull(Connections.check(listOf(f), ref, now = utc("2025-01-01T12:30:00Z"))["u"])
         assertNull(Connections.check(listOf(f), ref, now = utc("2025-01-02T11:00:00Z"))["u"]) // 23.5 hours on
-        // A day after it left it should have an arrival: as before, departed late against the planned arrival.
-        assertEquals(Level.ERROR, only(Connections.check(listOf(f), ref, now = utc("2025-01-02T12:00:00Z")), "u").level)
+        // A day on, and a year on, still its planned times: an actual departure never goes with a planned arrival.
+        assertNull(Connections.check(listOf(f), ref, now = utc("2025-01-02T12:00:00Z"))["u"])
+        assertNull(Connections.check(listOf(f), ref, now = utc("2026-01-01T12:00:00Z"))["u"])
         // With its actual arrival, its actual times.
         val landed = f.copy(actualArrUtc = utc("2025-01-01T13:40:00Z"))
         assertNull(Connections.check(listOf(landed), ref, now = utc("2025-01-01T14:00:00Z"))["u"])

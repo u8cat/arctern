@@ -163,8 +163,11 @@ internal fun DrawScope.drawArt(
             val path = Path().apply { addRoundRect(RoundRect(s.x, s.y, s.x + s.w, s.y + s.h, CornerRadius(s.radius))) }
             paint(s.ink, alpha) { b, a, style -> drawPath(path, b, alpha = a, style = style) }
         }
+        // Its center scaled both ways, its radius by sx; drawn in the part's units so a gradient's center is the circle's.
         is PassportDesigns.Circle -> translate(s.cx * sx, s.cy * sy) {
-            scale(sx, sx, pivot = Offset.Zero) { paint(s.ink, alpha) { b, a, style -> drawCircle(b, s.r, Offset.Zero, a, style) } }
+            scale(sx, sx, pivot = Offset.Zero) {
+                translate(-s.cx, -s.cy) { paint(s.ink, alpha) { b, a, style -> drawCircle(b, s.r, Offset(s.cx, s.cy), a, style) } }
+            }
         }
         is PassportDesigns.Use -> symbols[s.symbol]?.let { sym ->
             val width = s.width * sx

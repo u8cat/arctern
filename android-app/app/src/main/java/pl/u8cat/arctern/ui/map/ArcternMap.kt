@@ -1,8 +1,13 @@
 package pl.u8cat.arctern.ui.map
 
+import android.app.ActivityManager
 import android.content.Context
 import android.graphics.PointF
 import android.view.Gravity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -12,10 +17,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -36,6 +44,22 @@ internal object MapEngine {
         // Offline, the map draws the bundled world map and the tiles it keeps from earlier visits.
         MapLibre.setConnected(Online.isOn(Online.Service.MAP_TILES))
     }
+
+    /** Whether this phone can draw maps: MapLibre needs OpenGL ES 3.0, and without it a map would crash the app. */
+    fun supported(context: Context): Boolean = known ?: run {
+        val am = context.applicationContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        // Unknown counts as able, as before this check.
+        (am?.deviceConfigurationInfo?.reqGlEsVersion?.let { drawsMaps(it) } ?: true).also { known = it }
+    }
+
+    /** [supported], once asked. */
+    private var known: Boolean? = null
+
+    /** Whether a phone with OpenGL ES [glEsVersion] (major in the upper 16 bits, minor in the lower) can draw maps. */
+    fun drawsMaps(glEsVersion: Int): Boolean = glEsVersion >= 0x30000
+
+    /** What shows in place of a map on a phone that can't draw one. */
+    const val UNSUPPORTED = "This phone can't draw maps: they need OpenGL ES 3.0."
 }
 
 /**
@@ -61,6 +85,15 @@ internal fun ArcternMap(
     onCamera: ((CameraPosition) -> Unit)? = null,
     onClick: ((MapLibreMap, PointF) -> Unit)? = null,
 ) {
+    if (!MapEngine.supported(LocalContext.current)) {
+        Box(modifier, contentAlignment = Alignment.Center) {
+            Text(
+                MapEngine.UNSUPPORTED, Modifier.padding(24.dp), textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        return
+    }
     // MapLibre fixes a map's surface when the map is made.
     key(transparent) { MapHost(style, data, modifier, interactive, transparent, cameraKey, placeCamera, onCamera, onClick) }
 }

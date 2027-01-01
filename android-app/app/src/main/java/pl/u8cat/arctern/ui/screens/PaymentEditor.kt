@@ -3,9 +3,11 @@ package pl.u8cat.arctern.ui.screens
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -34,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,6 +80,39 @@ internal data class PaymentDraft(
     companion object {
         fun of(p: Payment) = PaymentDraft(Format.fieldAmount(p.amount), p.currency, p.method, percentText(p.adjustment), p.payee, p.item, p.date)
     }
+}
+
+/** [drafts] as plain values, each draft's fields in order one after the other: what saved state takes, and compares. */
+internal fun draftValues(drafts: List<PaymentDraft>): ArrayList<Any?> =
+    drafts.flatMapTo(ArrayList<Any?>()) { listOf(it.amount, it.currency, it.method, it.adjustment, it.payee, it.item, it.date) }
+
+/** How many values [draftValues] gives per draft. */
+private const val DRAFT_VALUES = 7
+
+/**
+ * Keeps payment drafts in saved state ([draftValues]), so that a tab switch, a configuration change or the app being
+ * ended in the background doesn't lose them.
+ */
+internal val PaymentDraftsSaver = Saver<List<PaymentDraft>, ArrayList<Any?>>(
+    save = { draftValues(it) },
+    restore = { values ->
+        values.chunked(DRAFT_VALUES) { v ->
+            PaymentDraft(v[0] as String, v[1] as String, v[2] as Long?, v[3] as String, v[4] as Long?, v[5] as String, v[6] as Long?)
+        }
+    },
+)
+
+/**
+ * The payments a single price opens "Advanced" with: the price as typed, read or not (its field there says so), in the
+ * [currency] field's code, else the one typed with the amount, else the currency as typed; with its [date]. None when
+ * neither a price nor a date was given.
+ */
+internal fun draftsFromPrice(price: String, currency: String, date: Long?): List<PaymentDraft> {
+    if (price.isBlank() && date == null) return emptyList()
+    val code = currency.trim().uppercase(Locale.ROOT).takeIf { it.matches(Regex("[A-Z]{3}")) }
+        ?: parseAmount(price)?.second?.takeIf { it.isNotEmpty() }
+        ?: currency.trim()
+    return listOf(PaymentDraft(price.trim(), code, date = date))
 }
 
 /** A fraction as a percentage to type: 0.03 → "3", -0.015 → "-1.5", 0 → "". */
@@ -224,7 +260,8 @@ internal fun PaymentsEditor(
                     Icon(Icons.Outlined.Delete, contentDescription = "Remove this payment")
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            // Tops in line: centered, the amount's note under it would push the currency field half its height down.
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
                 OutlinedTextField(
                     value = d.amount,
                     onValueChange = { set(i, d.copy(amount = it)) },
@@ -236,7 +273,10 @@ internal fun PaymentsEditor(
                     modifier = Modifier.weight(1.3f),
                 )
                 if (points != null) {
-                    Text(points.pointsUnit, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f).padding(start = 8.dp))
+                    // Level with the amount typed: beside the field's box (under its label's room), not its note.
+                    Box(Modifier.weight(1f).padding(start = 8.dp, top = 8.dp).heightIn(min = 56.dp), contentAlignment = Alignment.CenterStart) {
+                        Text(points.pointsUnit, style = MaterialTheme.typography.bodyLarge)
+                    }
                 } else {
                     AutoCompleteField(
                         "Currency", d.currency, { set(i, d.copy(currency = it.substringBefore(" · "))) }, currencyOpts, Modifier.weight(1f),
@@ -510,6 +550,16 @@ private sealed class Removal(val id: Long, val name: String, val kind: String) {
     class Payee(val p: pl.u8cat.arctern.data.Payee) : Removal(p.id, p.name, "payee")
 }
 
+/**
+ * Why a [kind] (a payment method or payee) that [n] payments use can't be removed while there's no other [other] (its
+ * own kind, or a points program for one) to move them to, and what can be done instead.
+ */
+internal fun removalBlocked(n: Int, kind: String, other: String): String {
+    val one = n == 1
+    return "$n payment${if (one) " uses" else "s use"} this $kind, and there's no other $other to move ${if (one) "it" else "them"} to. " +
+        "To remove it, add another $other first, or change ${if (one) "that payment in its flight" else "those payments in their flights"}."
+}
+
 /** Deletes an entry nothing uses; one in use can only be merged into another of its kind, which takes over its uses. */
 @Composable
 private fun RemoveDialog(r: Removal, vm: ArcternViewModel, book: PaymentBook, onDismiss: () -> Unit) {
@@ -529,17 +579,25 @@ private fun RemoveDialog(r: Removal, vm: ArcternViewModel, book: PaymentBook, on
     }
     val n = uses ?: return
     val usedBy = "payment"
+    if (n > 0 && others.isEmpty()) {
+        // Points go only into points, money only into money: with no other of its kind, nothing to merge into, so no
+        // Merge to tap, only what can be done instead.
+        val kind = if (r is Removal.Method && book.method(r.id)?.isPoints == true) "points program" else r.kind
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text("${r.name} is in use") },
+            text = { Text(removalBlocked(n, r.kind, kind)) },
+            confirmButton = { TextButton(onClick = onDismiss) { Text("OK") } },
+        )
+        return
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Remove ${r.name}?") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (n == 0) Text("No $usedBy uses this ${r.kind}.")
-                else if (others.isEmpty()) {
-                    // Points go only into points, money only into money: with no other of its kind, nothing to merge into.
-                    val kind = if (r is Removal.Method && book.method(r.id)?.isPoints == true) "points program" else r.kind
-                    Text("$n $usedBy${if (n == 1) " uses" else "s use"} this ${r.kind}, and there's no other $kind to move ${if (n == 1) "it" else "them"} to: add one first, or change ${if (n == 1) "that payment" else "those payments"}.")
-                } else {
+                else {
                     Text("$n $usedBy${if (n == 1) " uses" else "s use"} this ${r.kind}. Choose another to move ${if (n == 1) "it" else "them"} to.")
                     ChoiceMenu("Move to", others.firstOrNull { it.first == into }?.second ?: "—", others, { into = it }, Modifier.fillMaxWidth())
                 }

@@ -11,15 +11,18 @@ import kotlin.math.roundToInt
  * Checks the logbook for flights and connections that can't have happened (flights not cancelled, with departure and
  * arrival known; gate times, actual when known):
  * - error (red circle with a white cross): flights that overlap; a change of airport that would need over [IMPOSSIBLE_KMH] in the gap; a flight
- *   averaging [FLIGHT_ERROR_KMH] or more (or arriving before it leaves);
+ *   averaging [FLIGHT_ERROR_KMH] or more (or arriving before it leaves), gate to gate as durations pair the times
+ *   ([FlightTimes.gates]: both actual or both planned);
  * - warning (⚠️): a gap shorter than a realistic connection — [CHECK_IN_MINUTES] plus ground travel at [GROUND_KMH]
  *   when the airports differ, [MIN_CONNECTION_MINUTES] at the same airport; a flight averaging [FLIGHT_WARNING_KMH]
- *   or more. Warnings can be silenced per flight (Flight.confirmed); errors can't. What can't happen is an error
- *   even when it comes from estimated times: an estimate that describes it is wrong;
+ *   or more; the same flight entered twice (same flight number, date and airports, neither cancelled; see
+ *   [duplicateIssues]). Warnings can be silenced per flight (Flight.confirmed); errors can't. What can't happen is an
+ *   error even when it comes from estimated times: an estimate that describes it is wrong;
  * - connected flights (Flight.grouped, see [Groups]): an error when the flight before doesn't land where the connected
  *   one leaves (or there is none), or when a connected flight has its own price; a warning when it has its own booking
  *   reference. Both belong to the trip's first flight;
- * - each flight on its own ([flightIssues]): errors for times out of order (gate out, takeoff, landing, gate in;
+ * - each flight on its own ([flightIssues]): errors for an actual time (gate out, takeoff, landing, gate in) over
+ *   [FUTURE_MINUTES] after now, cancelled or not; times out of order (gate out, takeoff, landing, gate in;
  *   planned departure and arrival), a flight both cancelled and diverted, a diversion to its own destination, a
  *   payment over [PAID_AFTER_DAYS] days after the flight date (for a trip's payments, its last flight's) and cashback
  *   over 100 %; warnings for a taxi over [MAX_TAXI_OUT_MINUTES] or [MAX_TAXI_IN_MINUTES], leaving [EARLY_MINUTES] early
@@ -41,6 +44,9 @@ object Connections {
     const val LATE_MINUTES = 24 * 60
     const val LONG_FLIGHT_MINUTES = 20 * 60
 
+    /** An actual time may be this many minutes after now (clocks differ a little); later, it hasn't happened yet. */
+    const val FUTURE_MINUTES = 5
+
     /**
      * A payment can be dated this many days after the flight date when the payer's time zone is far ahead of the
      * departure airport's (UTC+14 and UTC−12 are 26 hours apart); later than that, it can't be.
@@ -54,6 +60,7 @@ object Connections {
         FLIGHT_SPEED, OVERLAP, TOO_FAST, TOO_SHORT, TRIP_PAYMENT, TRIP_BREAK,
         TIME_ORDER, TAXI, OFF_SCHEDULE, FLIGHT_LONG, FLIGHT_SLOW,
         CANCELLED_FLOWN, CANCELLED_DIVERTED, DIVERTED_HOME, SAME_AIRPORT, PAID_AFTER, CASHBACK_OVER, SEAT_TYPE,
+        FUTURE_TIME, DUPLICATE,
     }
 
     /**
@@ -62,7 +69,9 @@ object Connections {
      * [Kind.TOO_SHORT]). For [Kind.FLIGHT_SPEED], [other] is null and [gapMinutes] is the flight's own duration. For
      * [Kind.PAID_AFTER], [from] is what was paid for, [to] the payment's date (yyyy-MM-dd), [gapMinutes] how long after
      * the flight date, and [other] the trip's last flight when that is another; for [Kind.CASHBACK_OVER], [from] is
-     * what was paid for and [to] the adjustment ("-120%").
+     * what was paid for and [to] the adjustment ("-120%"). For [Kind.FUTURE_TIME], [from] is the time's name ("gate
+     * out", "takeoff", "landing", "gate in") and [gapMinutes] how long after now it was when checked; for
+     * [Kind.DUPLICATE], [other] is another entry of the same flight and [from] and [to] its airports.
      */
     data class Issue(
         val level: Level,
@@ -96,13 +105,14 @@ object Connections {
         for (trip in Groups.trips(flights)) {
             trip.maxBy { it.flightDate }.takeIf { it.id != trip.first().id }?.let { tripLast[trip.first().id] = it }
         }
-        for (f in flights) flightIssues(f, tripLast[f.id]).takeIf { it.isNotEmpty() }?.let { out.getOrPut(f.id) { mutableListOf() } += it }
+        for (f in flights) flightIssues(f, tripLast[f.id], now).takeIf { it.isNotEmpty() }?.let { out.getOrPut(f.id) { mutableListOf() } += it }
         for (f in timed) {
             // Times out of order already say why a flight would arrive before it leaves.
             if (out[f.id].orEmpty().any { it.kind == Kind.TIME_ORDER }) continue
-            (flightSpeedIssue(f, now) ?: slowIssue(f, ref.taxiTimes))?.let { out.getOrPut(f.id) { mutableListOf() } += it }
+            (flightSpeedIssue(f) ?: slowIssue(f, ref.taxiTimes))?.let { out.getOrPut(f.id) { mutableListOf() } += it }
         }
         groupIssues(flights, out)
+        duplicateIssues(flights, out)
         var last: Flight? = null // the flight seen so far that lands last
         for (f in timed) {
             val l = last
@@ -141,18 +151,47 @@ object Connections {
     }
 
     /**
+     * The same flight entered twice: neither cancelled, the same flight number (spaces and case aside; one without an
+     * airline code also with the same airline name) on the same date, from and to the same airports. A warning, not an
+     * error: a flight that turned back may be flown again the same day under its number. Each such flight gets one,
+     * naming another entry, as both flights of a pair do.
+     */
+    private fun duplicateIssues(flights: List<Flight>, out: MutableMap<String, MutableList<Issue>>) {
+        fun number(f: Flight) = f.flightNumber.filterNot { it.isWhitespace() }.uppercase(java.util.Locale.ROOT)
+        fun same(a: Flight, b: Flight) =
+            FlightMerge.sameAirport(a.departureIata, a.departureIcao, b.departureIata, b.departureIcao) &&
+                FlightMerge.sameAirport(a.arrivalIata, a.arrivalIcao, b.arrivalIata, b.arrivalIcao) &&
+                (Enricher.designator(a.flightNumber) != null || a.airlineName.trim().equals(b.airlineName.trim(), ignoreCase = true))
+        val candidates = flights.filter { !it.cancelled && number(it).isNotEmpty() }.groupBy { number(it) to it.flightDate }
+        for (group in candidates.values) {
+            if (group.size < 2) continue
+            group.forEachIndexed { i, f ->
+                val j = group.indices.firstOrNull { it != i && same(f, group[it]) } ?: return@forEachIndexed
+                val from = Format.code(f.departureIata, f.departureIcao)
+                val to = Format.code(f.arrivalIata, f.arrivalIcao)
+                out.getOrPut(f.id) { mutableListOf() } += Issue(Level.WARNING, Kind.DUPLICATE, group[j], j < i, from, to, 0, 0.0, 0)
+            }
+        }
+    }
+
+    /**
      * One flight's own problems, whatever the rest of the logbook. A [Kind.TIME_ORDER] issue has the two times' names
      * in [Issue.from] (the earlier one) and [Issue.to], and how much earlier the later one is in [Issue.gapMinutes];
      * [Kind.TAXI] has "out" or "in" and the minutes; [Kind.OFF_SCHEDULE] the minutes late (early: negative). [tripLast]
-     * is the last flight of the trip [f] starts, when it has others: its payments may be for that one.
+     * is the last flight of the trip [f] starts, when it has others: its payments may be for that one. [Kind.FUTURE_TIME]
+     * is measured against [now].
      */
-    fun flightIssues(f: Flight, tripLast: Flight? = null): List<Issue> {
+    fun flightIssues(f: Flight, tripLast: Flight? = null, now: Long = System.currentTimeMillis()): List<Issue> {
         val out = mutableListOf<Issue>()
         fun add(level: Level, kind: Kind, from: String = "", to: String = "", minutes: Long = 0, km: Double = 0.0) {
             out += Issue(level, kind, null, false, from, to, minutes, km, 0)
         }
         val depCode = Format.code(f.departureIata, f.departureIcao)
         val arrCode = Format.code(f.arrivalIata, f.arrivalIcao)
+        // An actual time still to come hasn't happened: impossible, cancelled or not (UTC times only, as everywhere).
+        for ((name, t) in listOf("gate out" to f.actualDepUtc, "takeoff" to f.takeoffUtc, "landing" to f.landingUtc, "gate in" to f.actualArrUtc)) {
+            if (t != null && t - now > FUTURE_MINUTES * 60_000L) add(Level.ERROR, Kind.FUTURE_TIME, from = name, minutes = (t - now) / 60_000)
+        }
         if (f.cancelled) {
             val actual = listOf(f.actualDepUtc, f.takeoffUtc, f.landingUtc, f.actualArrUtc, f.actualDepLocal,
                 f.takeoffLocal, f.landingLocal, f.actualArrLocal).any { it != null }
@@ -190,8 +229,10 @@ object Connections {
                 val late = (left - plannedDep) / 60_000
                 if (late > LATE_MINUTES || late < -EARLY_MINUTES) add(Level.WARNING, Kind.OFF_SCHEDULE, minutes = late)
             }
-            val start = dep(f)
-            val end = arr(f)
+            // Gate to gate as durations are (FlightTimes.gates): an actual departure never against a planned arrival.
+            val gates = FlightTimes.gates(f)
+            val start = gates.departure
+            val end = gates.arrival
             if (start != null && end != null && end > start) {
                 val minutes = (end - start) / 60_000
                 if (minutes > LONG_FLIGHT_MINUTES) add(Level.WARNING, Kind.FLIGHT_LONG, minutes = minutes)
@@ -226,15 +267,15 @@ object Connections {
     private data class Found(val level: Level, val kind: Kind, val km: Double, val needed: Int)
 
     /**
-     * The flight's own average speed over the great-circle distance. One under way ([FlightTimes.underWay]: it left within a day of [now]
-     * (its actual departure known) with only its planned arrival is timed by its planned departure and arrival (not
-     * checked without a planned departure): its arrival may just not be known yet.
+     * The flight's own average speed over the great-circle distance, gate to gate as durations are ([FlightTimes.gates]):
+     * both actual, else both planned, whatever the flight's age. An actual departure never goes with a planned arrival:
+     * a flight that left late, its arrival not recorded, is timed by its planned times (not checked without both).
      */
-    private fun flightSpeedIssue(f: Flight, now: Long): Issue? {
+    private fun flightSpeedIssue(f: Flight): Issue? {
         if (f.distance <= 0) return null
-        val underWay = FlightTimes.underWay(f, now)
-        val left = if (underWay) f.depUtc ?: return null else dep(f)!!
-        val arrives = if (underWay) f.arrUtc!! else arr(f)!!
+        val gates = FlightTimes.gates(f)
+        val left = gates.departure ?: return null
+        val arrives = gates.arrival ?: return null
         val minutes = (arrives - left) / 60_000
         val kmh = if (minutes <= 0) Double.POSITIVE_INFINITY else f.distance / (minutes / 60.0)
         val level = when {
@@ -249,7 +290,8 @@ object Connections {
 
     /**
      * Too slow: a flight of at least [SLOW_MIN_KM] averaging below [SLOW_KMH] in the air (takeoff to landing, else the
-     * gate or planned times less the taxi times; see [TimeStats.speed]). [Issue.gapMinutes] is the time in the air.
+     * gate times, both actual or both planned, less the taxi times; see [TimeStats.speed]). [Issue.gapMinutes] is the
+     * time in the air.
      */
     private fun slowIssue(f: Flight, taxi: TaxiTimes): Issue? {
         if (f.distance < SLOW_MIN_KM) return null

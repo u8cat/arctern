@@ -2,7 +2,6 @@ package pl.u8cat.arctern.ui.screens
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -54,6 +53,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -94,6 +94,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.io.File
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -158,10 +159,17 @@ internal fun PassportScreen(vm: ArcternViewModel, year: Int?, onBack: () -> Unit
     fun fileName(page: Int) = "arctern-passport-" + (year?.let { "$it-" } ?: "") + pageName(page).lowercase().replace(' ', '-') + ".png"
     // The page drawn now, shown in a sheet first; from there it is shared, or saved from the share sheet.
     var picture by remember { mutableStateOf<PagePicture?>(null) }
+    // Read where the pages are drawn: changed before a picture is taken, so the page is drawn (recorded) afresh first.
+    var redraw by remember { mutableIntStateOf(0) }
     fun open() {
         val page = pager.currentPage
         val layer = layers[page] ?: return
-        scope.launch { picture = PagePicture(page, layer.toImageBitmap(), dark) }
+        scope.launch {
+            redraw++
+            withFrameNanos {}
+            withFrameNanos {}
+            picture = PagePicture(page, layer.toImageBitmap(), dark)
+        }
     }
     // For a picture in the other look, the page is drawn off screen ([offLayer]), the one shown staying as it is.
     var offPage by remember { mutableStateOf<Pair<Int, Boolean>?>(null) }
@@ -182,12 +190,18 @@ internal fun PassportScreen(vm: ArcternViewModel, year: Int?, onBack: () -> Unit
     }
     fun share(p: PagePicture) {
         scope.launch {
-            val file = withContext(Dispatchers.IO) {
-                File(exportsDir(context), fileName(p.page)).apply {
-                    outputStream().use { p.image.asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
+            try {
+                val file = withContext(Dispatchers.IO) {
+                    File(exportsDir(context), fileName(p.page)).apply {
+                        outputStream().use { p.image.asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
+                    }
                 }
+                shareFile(context, file, "image/png", "Share the page")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.widget.Toast.makeText(context, "Couldn't share the page: ${e.message}", android.widget.Toast.LENGTH_LONG).show()
             }
-            shareFile(context, file, "image/png", "Share the page")
         }
     }
     picture?.let { p ->
@@ -235,13 +249,14 @@ internal fun PassportScreen(vm: ArcternViewModel, year: Int?, onBack: () -> Unit
                 val layer = rememberGraphicsLayer()
                 SideEffect { layers[i] = layer }
                 Box(
-                    Modifier.fillMaxSize().padding(top = 4.dp),
+                    // The cover lower down, outside its picture.
+                    Modifier.fillMaxSize().padding(top = if (i == 0) 28.dp else 4.dp),
                     contentAlignment = Alignment.TopCenter,
                 ) {
                     // Recorded inside the scroll, so a page shared as a picture is whole, not just the part on screen.
                     Box(
                         Modifier.widthIn(max = 480.dp).verticalScroll(rememberScrollState())
-                            .drawWithContent { layer.record { this@drawWithContent.drawContent() }; drawLayer(layer) },
+                            .drawWithContent { redraw; layer.record { this@drawWithContent.drawContent() }; drawLayer(layer) },
                     ) {
                         PassportPage(i, book, look, year, dark)
                     }
@@ -249,7 +264,8 @@ internal fun PassportScreen(vm: ArcternViewModel, year: Int?, onBack: () -> Unit
             }
             val page = pager.currentPage
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedIconButton(onClick = { scope.launch { pager.animateScrollToPage(page - 1) } }, enabled = page > 0) {
+                // From the page being scrolled to, so quick taps each count.
+                OutlinedIconButton(onClick = { scope.launch { pager.animateScrollToPage((pager.targetPage - 1).coerceAtLeast(0)) } }, enabled = page > 0) {
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous page")
                 }
                 Text(
@@ -257,7 +273,7 @@ internal fun PassportScreen(vm: ArcternViewModel, year: Int?, onBack: () -> Unit
                     Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                OutlinedIconButton(onClick = { scope.launch { pager.animateScrollToPage(page + 1) } }, enabled = page < PAGES.size) {
+                OutlinedIconButton(onClick = { scope.launch { pager.animateScrollToPage((pager.targetPage + 1).coerceAtMost(PAGES.size)) } }, enabled = page < PAGES.size) {
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next page")
                 }
             }
@@ -269,7 +285,7 @@ internal fun PassportScreen(vm: ArcternViewModel, year: Int?, onBack: () -> Unit
 @Composable
 private fun PassportPage(i: Int, book: Passport.Book, look: PassportLook, year: Int?, dark: Boolean) {
     when (i) {
-        0 -> PassportCover(Modifier.fillMaxWidth(0.8f).padding(top = 24.dp), year, dark)
+        0 -> PassportCover(Modifier.fillMaxWidth(0.8f), year, dark)
         1 -> DataPage(book, look)
         else -> InnerPage(i, book, look)
     }
@@ -305,7 +321,9 @@ private fun DataPage(book: Passport.Book, look: PassportLook) {
             val stats = listOf(
                 Triple("FLIGHTS", "%,d".format(Format.numberLocale, book.flights.size), ""),
                 Triple("DISTANCE", Format.distance(book.km), ""),
-                Triple("IN THE AIR", "%,d".format(Format.numberLocale, hours), " h"),
+                // Minutes under an hour: "0 h" would say the flights never flew.
+                if (book.airMinutes in 1L..59L) Triple("IN THE AIR", book.airMinutes.toString(), " m")
+                else Triple("IN THE AIR", "%,d".format(Format.numberLocale, hours), " h"),
                 Triple("COUNTRIES", book.countries.size.toString(), ""),
                 Triple("AIRPORTS", book.airports.size.toString(), ""),
                 Triple("AIRLINES", book.airlines.size.toString(), ""),
@@ -349,7 +367,8 @@ private fun Personal(book: Passport.Book, look: PassportLook) {
     // From the last read when it is that version still, so a page drawn again shows it at once.
     val photo by produceState(PassportPhoto.read?.takeIf { it.first == version }?.second, version) {
         value = withContext(Dispatchers.IO) {
-            PassportSettings.photoFile(context).takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path)?.asImageBitmap() }
+            // Scaled down: the page needs no more, and a huge photo can't run the phone out of memory.
+            PassportSettings.readPhoto(context, 1024)?.asImageBitmap()
         }.also { PassportPhoto.read = version to it }
     }
     val details = buildList {
@@ -516,21 +535,31 @@ private fun BarRow(left: String, right: String, share: Float, look: PassportLook
 /** Parts of a whole as one bar, with a legend. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Parts(parts: List<Pair<String, Double>>, look: PassportLook, value: (Double) -> String) {
+private fun Parts(parts: List<Pair<String, Double>>, look: PassportLook, color: (Int, String) -> Int = { i, _ -> i }, value: (Double) -> String) {
     val total = parts.sumOf { it.second }.takeIf { it > 0 } ?: return
     Row(Modifier.fillMaxWidth().height(12.dp).clip(RoundedCornerShape(6.dp)), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        parts.forEachIndexed { i, (_, v) ->
-            Box(Modifier.weight((v / total).toFloat().coerceAtLeast(0.005f)).fillMaxHeight().background(look.parts[i % look.parts.size]))
+        parts.forEachIndexed { i, (k, v) ->
+            Box(Modifier.weight((v / total).toFloat().coerceAtLeast(0.005f)).fillMaxHeight().background(look.parts[color(i, k) % look.parts.size]))
         }
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         parts.forEachIndexed { i, (k, v) ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                Box(Modifier.size(10.dp).clip(RoundedCornerShape(2.dp)).background(look.parts[i % look.parts.size]))
+                Box(Modifier.size(10.dp).clip(RoundedCornerShape(2.dp)).background(look.parts[color(i, k) % look.parts.size]))
                 Text("$k ${value(v)}", color = look.text, fontSize = 12.sp)
             }
         }
     }
+}
+
+/** A cabin's color, the same on every page: first, business, premium economy, economy, then any other. */
+@Suppress("UNUSED_PARAMETER") // the shape Parts asks for; a cabin's place in the list doesn't matter
+private fun cabinColor(index: Int, cabin: String): Int = when (cabin.trim().lowercase()) {
+    "first" -> 0
+    "business" -> 1
+    "premium economy" -> 2
+    "economy" -> 3
+    else -> 4
 }
 
 /** Bars by year or month, the [highlight]ed one red; the first and last [label]ed under them. */
@@ -569,7 +598,8 @@ private fun CountriesPage(book: Passport.Book, look: PassportLook) {
         },
         look,
     )
-    book.continents.forEach { c ->
+    // All of them in the all-time passport (how far there is to go); a year's only those it reached.
+    book.continents.filter { book.year == null || it.countries.isNotEmpty() }.forEach { c ->
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row {
                 Text(c.name, Modifier.weight(1f), color = look.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
@@ -590,7 +620,6 @@ private fun CountriesPage(book: Passport.Book, look: PassportLook) {
 private fun place(a: Airport?): String = a?.let { listOf(it.city.ifBlank { it.name }, it.iata.ifBlank { it.icao }).filter { s -> s.isNotBlank() }.joinToString(" · ") }.orEmpty()
 
 private fun latitude(lat: Double) = "%.1f° %s".format(Format.numberLocale, abs(lat), if (lat >= 0) "N" else "S")
-private fun longitude(lon: Double) = "%.1f° %s".format(Format.numberLocale, abs(lon), if (lon >= 0) "E" else "W")
 
 @Composable
 private fun AirportsPage(book: Passport.Book, look: PassportLook) {
@@ -604,13 +633,8 @@ private fun AirportsPage(book: Passport.Book, look: PassportLook) {
     }
     Facts(
         look,
-        book.north?.let { Triple("FARTHEST NORTH", place(it), latitude(it.lat)) },
-        book.south?.let { Triple("FARTHEST SOUTH", place(it), latitude(it.lat)) },
-    )
-    Facts(
-        look,
-        book.east?.let { Triple("FARTHEST EAST", place(it), longitude(it.lon)) },
-        book.west?.let { Triple("FARTHEST WEST", place(it), longitude(it.lon)) },
+        book.north?.let { Triple("NORTHERNMOST", place(it), latitude(it.lat)) },
+        book.south?.let { Triple("SOUTHERNMOST", place(it), latitude(it.lat)) },
     )
 }
 
@@ -619,29 +643,40 @@ private fun AirlinesPage(book: Passport.Book, look: PassportLook) {
     val rest = book.airlines.drop(5)
     Big(
         book.airlines.size.toString(), if (book.airlines.size == 1) " airline" else " airlines",
-        if (rest.isEmpty()) "" else "and ${rest.sumOf { it.flights }} flights with ${rest.size} more", look,
+        if (rest.isEmpty()) "" else "and ${count(rest.size, "other airline")} (${count(rest.sumOf { it.flights }, "flight")})", look,
     )
     val top = book.airlines.take(5)
     val most = top.firstOrNull()?.flights ?: 1
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         top.forEach { a ->
-            // Each logo in a slot of one width, centered, so the names and bars line up whatever its shape.
+            // Each logo in a slot of one width, centered, so the names and bars line up whatever its shape. In a dark
+            // look the slot is a light tile and the logo is drawn as on a light page: a dark one (BA's wordmark,
+            // Lufthansa's crane) would all but vanish on the dark page.
             BarRow(a.name, if (a.flights == 1) "1 flight" else "${a.flights} flights", a.flights.toFloat() / most, look) {
-                Box(Modifier.width(64.dp).height(36.dp).clipToBounds(), contentAlignment = Alignment.Center) { AirlineIcon(a.sample, size = 28.dp) }
+                Box(
+                    Modifier.width(64.dp).height(36.dp)
+                        .then(if (look.dark) Modifier.clip(RoundedCornerShape(8.dp)).background(Color.White) else Modifier.clipToBounds()),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (look.dark) ArcternTheme(dark = false) { AirlineIcon(a.sample, size = 28.dp) } else AirlineIcon(a.sample, size = 28.dp)
+                }
             }
         }
     }
     val longest = book.airlines.maxByOrNull { it.lastYear - it.firstYear }?.takeIf { it.lastYear > it.firstYear }
     val newest = book.airlines.maxByOrNull { it.firstDate }?.takeIf { book.airlines.size > 1 }
-    Facts(
-        look,
-        longest?.let { Triple("LONGEST TOGETHER", it.name, "since ${it.firstYear}, ${it.lastYear - it.firstYear} years") },
+    // Two by two, without a gap for one that's missing (as on the calendar).
+    listOfNotNull(
+        longest?.let { Triple("LONGEST TOGETHER", it.name, "since ${it.firstYear}, ${count(it.lastYear - it.firstYear, "year")}") },
         newest?.let { Triple("NEWEST", it.name, "first flown in ${it.firstYear}") },
-    )
+    ).chunked(2).forEach { Facts(look, it[0], it.getOrNull(1)) }
 }
 
+/** "3 months", "24 years": months below 24 months, whole years from then on. */
+private fun span(months: Int): String = if (months < 24) count(months, "month") else "${months / 12} years"
+
 /** "3 months old", "24 years old". */
-private fun age(months: Int): String = if (months < 24) "$months month${if (months == 1) "" else "s"} old" else "${months / 12} years old"
+private fun age(months: Int): String = span(months) + " old"
 
 @Composable
 private fun AircraftPage(book: Passport.Book, look: PassportLook) {
@@ -658,6 +693,8 @@ private fun AircraftPage(book: Passport.Book, look: PassportLook) {
             }
             Icon(Icons.Filled.Flight, contentDescription = null, tint = look.accent.copy(alpha = 0.85f), modifier = Modifier.size(84.dp))
         }
+    } else {
+        Text("Flights with an aircraft type show here.", color = look.label, fontSize = 14.sp)
     }
     if (book.makers.isNotEmpty()) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -693,11 +730,11 @@ private fun AircraftPage(book: Passport.Book, look: PassportLook) {
 
 @Composable
 private fun SeatsPage(book: Passport.Book, look: PassportLook) {
-    book.favoriteSeat?.let { seat ->
+    book.favoriteSeat?.takeIf { book.favoriteSeatTimes > 1 }?.let { seat ->
         Column {
             Label("FAVORITE SEAT", look)
             Text(seat, color = look.accent, fontFamily = FontFamily.Monospace, fontSize = 44.sp, fontWeight = FontWeight.Medium)
-            Text(if (book.favoriteSeatTimes == 1) "once" else "${book.favoriteSeatTimes} times", color = look.label, fontSize = 13.sp)
+            Text("${book.favoriteSeatTimes} times", color = look.label, fontSize = 13.sp)
         }
     }
     val positions = book.positions.filter { it.label.isNotBlank() }
@@ -709,13 +746,32 @@ private fun SeatsPage(book: Passport.Book, look: PassportLook) {
     }
     if (book.withoutSeat > 0) Text("${count(book.withoutSeat, "flight")} without a seat", color = look.label, fontSize = 12.sp)
     val cabins = book.cabins.filter { it.label.isNotBlank() }
+    if (book.favoriteSeatTimes <= 1 && positions.isEmpty() && cabins.isEmpty()) {
+        Text("Flights with a seat by the window, in the middle or on the aisle, or a cabin, show here.", color = look.label, fontSize = 14.sp)
+    }
     if (cabins.isNotEmpty()) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Label("CABIN", look)
-            Parts(cabins.map { it.label to it.count.toDouble() }, look) { it.toInt().toString() }
+            Parts(cabins.map { it.label to it.count.toDouble() }, look, ::cabinColor) { it.toInt().toString() }
         }
     }
 }
+
+/**
+ * What the delay report says under the time lost, in Stats' terms: that time is every minute late added up (Stats' total
+ * delay); late flights are those not on time, [TimeStats.ON_TIME_MINUTES] or more late.
+ */
+internal fun delayLines(d: TimeStats.Delays): List<String> {
+    val late = d.count - d.onTimeCount
+    return listOf(
+        "All delays of ${count(d.count, "flight")} added up",
+        "$late of ${d.count} arrived ${TimeStats.ON_TIME_MINUTES} minutes or more late",
+    )
+}
+
+/** Stats' average delay: per flight, early arrivals as none ("0 m" without any delay). */
+internal fun averageDelay(d: TimeStats.Delays): String =
+    Format.duration(d.averageLateMinutes.roundToInt()).let { if (it == "—") "0${Format.UNIT_SPACE}m" else it }
 
 @Composable
 private fun DelaysPage(book: Passport.Book, look: PassportLook) {
@@ -733,18 +789,17 @@ private fun DelaysPage(book: Passport.Book, look: PassportLook) {
             "%02d".format(lost % 60).forEach { Flap(it, look) }
             Text("m", color = look.label, fontSize = 15.sp, modifier = Modifier.padding(start = 2.dp, bottom = 4.dp))
         }
-        val late = d.count - d.onTimeCount
-        Text("$late of ${d.count} flights arrived late", color = look.label, fontSize = 13.sp)
+        for (line in delayLines(d)) Text(line, color = look.label, fontSize = 13.sp)
     }
     Row(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         if (d.onTimeCount > 0) Box(Modifier.weight(d.onTimeCount.toFloat()).fillMaxHeight().background(look.bar))
         if (d.count > d.onTimeCount) Box(Modifier.weight((d.count - d.onTimeCount).toFloat()).fillMaxHeight().background(look.highlight))
     }
-    val lateOnes = d.delays.filter { it.minutes >= TimeStats.ON_TIME_MINUTES }
     Facts(
         look,
-        Triple("ON TIME", "${(d.onTimeShare * 100).toInt()}%", "within ${TimeStats.ON_TIME_MINUTES} min"),
-        lateOnes.takeIf { it.isNotEmpty() }?.let { l -> Triple("AVERAGE DELAY", Format.duration(l.sumOf { it.minutes } / l.size), "of the late flights") },
+        // Rounded and spaced as on Stats.
+        Triple("ON TIME", Format.percent(d.onTimeShare), "less than ${TimeStats.ON_TIME_MINUTES} minutes late"),
+        Triple("AVERAGE DELAY", averageDelay(d), "per flight, early ones as none"),
     )
     d.worst?.let { w ->
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -764,8 +819,8 @@ private fun DelaysPage(book: Passport.Book, look: PassportLook) {
     val worst = book.punctual.minByOrNull { it.delays.onTimeShare }?.takeIf { it != best }
     Facts(
         look,
-        best?.let { Triple("MOST PUNCTUAL", it.label, "${(it.delays.onTimeShare * 100).toInt()}% on time") },
-        worst?.let { Triple("LEAST PUNCTUAL", it.label, "${(it.delays.onTimeShare * 100).toInt()}% on time") },
+        best?.let { Triple("MOST PUNCTUAL", it.label, "${Format.percent(it.delays.onTimeShare)} on time") },
+        worst?.let { Triple("LEAST PUNCTUAL", it.label, "${Format.percent(it.delays.onTimeShare)} on time") },
     )
 }
 
@@ -809,13 +864,13 @@ private fun EmissionsPage(book: Passport.Book, look: PassportLook) {
     if (book.emissionsByCabin.size > 1) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Label("BY CABIN", look)
-            Parts(book.emissionsByCabin, look) { Format.mass(it) }
+            Parts(book.emissionsByCabin, look, ::cabinColor) { Format.mass(it) }
         }
     }
     Facts(
         look,
         book.mostEmissions?.let { (f, kg) ->
-            Triple("THE MOST IN ONE FLIGHT", Format.mass(kg) + " CO₂", "${Format.code(f.departureIata, f.departureIcao)} → ${Format.code(f.arrivalIata, f.arrivalIcao)}" + if (f.cabinClass.isNotBlank()) ", ${f.cabinClass.lowercase()}" else "")
+            Triple("THE MOST IN ONE FLIGHT", Format.mass(kg) + " CO₂", "${Format.code(f.departureIata, f.departureIcao)} → ${Format.code(f.arrivalIata, f.arrivalIcao)}" + if (f.cabinClass.isNotBlank()) ", ${Milestones.cabinInText(f.cabinClass)}" else "")
         },
         Triple("METHANE · NITROUS OXIDE", Format.mass(e.ch4Mass, significant = 2) + " · " + Format.mass(e.n2oMass, significant = 3), "as gases, not CO₂e"),
     )
@@ -871,7 +926,8 @@ private fun CalendarPage(book: Passport.Book, look: PassportLook) {
         }
     }
     val bars = book.flightsOverTime.map { it.first to it.second.toDouble() }
-    val busiest = book.flightsOverTime.maxByOrNull { it.second }
+    // The busiest bar as the busiest month is: ties to the latest.
+    val busiest = Passport.busiest(book.flightsOverTime)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (book.year == null) {
             Label("FLIGHTS PER YEAR", look)
@@ -883,16 +939,16 @@ private fun CalendarPage(book: Passport.Book, look: PassportLook) {
     }
     val month = book.busiestMonth?.let { Triple("BUSIEST MONTH", it.label, count(it.flights, "flight")) }
     val day = book.busiestDay?.let { Triple("BUSIEST DAY", count(it.flights, "flight"), it.label) }
-    val gap = book.longestGap?.let { (a, b) -> ((b.flightDate - a.flightDate) / 86_400_000L).toInt() to (a to b) }?.let { (days, pair) ->
-        Triple("LONGEST ON THE GROUND", if (days >= 60) "${days / 30} months" else count(days, "day"), Format.date(pair.first.flightDate) + " – " + Format.date(pair.second.flightDate))
+    val gap = book.longestGap?.let { (a, b) ->
+        val days = ((b.flightDate - a.flightDate) / 86_400_000L).toInt()
+        val months = Passport.monthsBetween(a.flightDate, b.flightDate)
+        // Days below two months, then months, then years (as an aircraft's age).
+        Triple("LONGEST ON THE GROUND", if (months >= 2) span(months) else count(days, "day"), Format.date(a.flightDate) + " – " + Format.date(b.flightDate))
     }
-    if (book.year == null) {
-        Facts(look, busiest?.let { Triple("BUSIEST YEAR", it.first.toString(), count(it.second, "flight")) }, month)
-        Facts(look, day, gap)
-    } else {
-        Facts(look, month, day)
-        Facts(look, gap, null)
-    }
+    // As the busiest month and day: only with 2 flights or more.
+    val year = busiest?.takeIf { book.year == null && it.second > 1 }?.let { Triple("BUSIEST YEAR", it.first.toString(), count(it.second, "flight")) }
+    // Two by two, without a gap for one that's missing.
+    listOfNotNull(year, month, day, gap).chunked(2).forEach { Facts(look, it[0], it.getOrNull(1)) }
 }
 
 @Composable
@@ -903,10 +959,15 @@ private fun MilestonesPage(book: Passport.Book, look: PassportLook) {
     // A year's opens with its first flight and ends with its last ("Latest" while the year lasts), numbered among all.
     val year = book.year
     val current = year == null || year >= java.time.LocalDate.now().year
+    // A flight already there with a milestone isn't listed again as the first or last.
+    val reached = book.milestones.filter { it.kind in kinds }
+    val listed = reached.map { it.flight.id }.toSet()
     val picked = buildList {
-        if (year != null && book.flights.size > 1) book.flights.firstOrNull()?.let { add("First of $year, the ${Milestones.ordinal(book.number - book.flights.size + 1)}" to it) }
-        book.milestones.forEach { m -> if (m.kind in kinds) add(m.text to m.flight) }
-        book.flights.lastOrNull()?.let { add((if (current) "Latest" else "Last of $year") + ", the ${Milestones.ordinal(book.number)}" to it) }
+        if (year != null && book.flights.size > 1) {
+            book.flights.firstOrNull()?.takeIf { it.id !in listed }?.let { add("First of $year, the ${Milestones.ordinal(book.number - book.flights.size + 1)}" to it) }
+        }
+        reached.forEach { m -> add(m.text to m.flight) }
+        book.flights.lastOrNull()?.takeIf { it.id !in listed }?.let { add((if (current) "Latest" else "Last of $year") + ", the ${Milestones.ordinal(book.number)}" to it) }
     }.distinctBy { it.second.id to it.first }
     Column {
         picked.forEachIndexed { i, (text, f) ->

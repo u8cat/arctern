@@ -41,6 +41,9 @@ object Tracks {
      * in order), with times from GPX <time> or KML <when>. Empty when the file has none or isn't GPX/KML.
      */
     fun parse(text: String): List<Point> {
+        // Android's parser can't be told to refuse a DOCTYPE (disallow-doctype-decl isn't supported there), so entities
+        // declared in one would still be expanded, a few lines of them into gigabytes. No GPX or KML needs one.
+        if (text.contains("<!DOCTYPE", ignoreCase = true) || text.contains("<!ENTITY", ignoreCase = true)) return emptyList()
         val handler = Handler()
         try {
             val factory = SAXParserFactory.newInstance()
@@ -53,17 +56,19 @@ object Tracks {
                 try { factory.setFeature(feature, on) } catch (e: Exception) { /* not supported by this parser */ }
             }
             factory.newSAXParser().parse(InputSource(StringReader(text)), handler)
+            val best = when {
+                handler.trackPoints.isNotEmpty() -> handler.trackPoints
+                handler.routePoints.isNotEmpty() -> handler.routePoints
+                handler.gxPoints.isNotEmpty() -> handler.gxPoints
+                handler.linePoints.isNotEmpty() -> handler.linePoints
+                else -> handler.placemarkPoints
+            }
+            return best.filterIndexed { i, p -> i == 0 || p.lat != best[i - 1].lat || p.lon != best[i - 1].lon }
         } catch (e: Exception) {
             return emptyList()
+        } catch (e: OutOfMemoryError) {
+            return emptyList() // more points than the app has memory for: no track, rather than a crash
         }
-        val best = when {
-            handler.trackPoints.isNotEmpty() -> handler.trackPoints
-            handler.routePoints.isNotEmpty() -> handler.routePoints
-            handler.gxPoints.isNotEmpty() -> handler.gxPoints
-            handler.linePoints.isNotEmpty() -> handler.linePoints
-            else -> handler.placemarkPoints
-        }
-        return best.filterIndexed { i, p -> i == 0 || p.lat != best[i - 1].lat || p.lon != best[i - 1].lon }
     }
 
     /** Length in km along the points, as geodesics on the WGS-84 ellipsoid. */

@@ -209,14 +209,19 @@ object SeatMaps {
     }
 
     /**
-     * Whether a seat map file's [file] is the user's map [mine] ([sameMap]), also when [mine] has no type and the file
-     * has that of an aircraft using it, one of [users] ([typeCode]), as sharing [mine] gives it one ([typeOf], [fileText]).
+     * Whether a seat map file's [file] is the user's map [mine] ([sameMap]), also when [mine] has no type or no airline
+     * and the file has that of an aircraft using it, one of [users] (its type, [typeCode]; its airline, else its airline
+     * code), as sharing [mine] gives it them ([typeOf], [fileText]).
      */
     fun sameAsShared(mine: SeatMap, file: SeatMap, users: List<Aircraft>, flights: List<Flight>, ref: ReferenceData?): Boolean {
         if (sameMap(mine, file)) return true
         val type = file.typeCode.trim()
-        return mine.typeCode.isBlank() && type.isNotEmpty() && users.any { typeCode(it, flights, ref).trim().equals(type, ignoreCase = true) } &&
-            sameMap(mine.copy(typeCode = type), file)
+        val airline = file.airline.trim()
+        val typed = mine.typeCode.isBlank() && type.isNotEmpty() && users.any { typeCode(it, flights, ref).trim().equals(type, ignoreCase = true) }
+        val named = mine.airline.isBlank() && airline.isNotEmpty() &&
+            users.any { it.airline.ifBlank { it.airlineCode }.trim().equals(airline, ignoreCase = true) }
+        return (typed || named) &&
+            sameMap(mine.copy(typeCode = if (typed) type else mine.typeCode, airline = if (named) file.airline else mine.airline), file)
     }
 
     /** A new map's airline for [a]: its own, else that of its latest flight with one ([Flight.airlineName]), else its code. */

@@ -767,19 +767,24 @@ private fun DrawScope.drawThumbnail(map: SeatMap, w: Float, h: Float, p: SeatPal
     }
 }
 
+/** The most pixels a picture of a seat map has ([seatMapPicture]), 64 MB in memory: only a very large map is drawn smaller for it. */
+internal const val PICTURE_PIXELS = 16_000_000f
+
 /**
- * [plans] (a deck each) as a picture side by side, [scale] pixels per dp, on the palette's background with a [title]
- * above and, for two decks, each deck's name: for sharing. [text] measures its labels.
+ * [plans] (a deck each) as a picture side by side, [scale] pixels per dp (fewer for a very large map, to stay within
+ * [PICTURE_PIXELS]), on the palette's background with a [title] above and, for two decks, each deck's name: for sharing.
+ * [text] measures its labels.
  */
 internal fun seatMapPicture(plans: List<SeatPlan>, title: String, p: SeatPalette, text: TextMeasurer, marks: SeatPlanMarks, scale: Float = 3f): ImageBitmap {
     val named = plans.size > 1
     val head = if (named) 70f else 44f
     val w = plans.sumOf { it.width.toDouble() }.toFloat()
     val h = plans.maxOf { it.height } + head
-    val bitmap = ImageBitmap((w * scale).toInt(), (h * scale).toInt())
-    CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, BitmapCanvas(bitmap), Size(w * scale, h * scale)) {
+    val px = pictureScale(w, h, scale)
+    val bitmap = ImageBitmap((w * px).toInt().coerceAtLeast(1), (h * px).toInt().coerceAtLeast(1))
+    CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, BitmapCanvas(bitmap), Size(w * px, h * px)) {
         drawRect(p.background)
-        withTransform({ scale(scale, scale, pivot = Offset.Zero) }) {
+        withTransform({ scale(px, px, pivot = Offset.Zero) }) {
             val t = measure(text, title, w - 24f, p.label, 14f)
             drawText(t, topLeft = Offset(12f, (44f - t.size.height) / 2f))
             var x = 0f
@@ -795,6 +800,13 @@ internal fun seatMapPicture(plans: List<SeatPlan>, title: String, p: SeatPalette
     }
     return bitmap
 }
+
+/**
+ * Pixels per dp for a picture [w] × [h] dp: [scale], or fewer when that would take more than [PICTURE_PIXELS]: a very
+ * large map's picture would take memory a phone may not have, and long to write.
+ */
+internal fun pictureScale(w: Float, h: Float, scale: Float): Float =
+    if (w * h * scale * scale <= PICTURE_PIXELS) scale else kotlin.math.sqrt(PICTURE_PIXELS / (w * h))
 
 private fun measure(text: TextMeasurer, s: String, width: Float, color: Color, size: Float): TextLayoutResult =
     text.measure(

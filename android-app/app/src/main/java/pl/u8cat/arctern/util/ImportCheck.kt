@@ -27,8 +27,10 @@ object ImportCheck {
         val seatMapsHad: Int = 0,
         /** What adding a seat map package did. */
         val seatMapPack: SeatMapPack? = null,
+        /** Imported flights already in the logbook with nothing to add to them ([merged] counts those filled in). */
+        val unchanged: Int = 0,
     ) {
-        val added: Int get() = imported - merged - conflicts
+        val added: Int get() = imported - merged - conflicts - unchanged
     }
 
     /**
@@ -68,12 +70,14 @@ object ImportCheck {
             report.imported == 0 -> append(if (replace) "Replaced logbook with no flights" else "No flights were imported")
             replace && backup -> append("Restored $flights" + if (report.seatMaps > 0) " and $maps" else "")
             replace -> append("Replaced logbook with $flights")
+            report.unchanged == report.imported -> append(if (report.imported == 1) "The flight was already here" else "All $flights were already here")
             else -> {
                 append("Imported $flights: ")
                 append(
                     listOfNotNull(
                         "${report.added} new".takeIf { report.added > 0 },
                         "${report.merged} merged with existing entries".takeIf { report.merged > 0 },
+                        "${report.unchanged} already here".takeIf { report.unchanged > 0 },
                         "${report.conflicts} to decide".takeIf { report.conflicts > 0 },
                     ).joinToString(", "),
                 )

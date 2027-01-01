@@ -2,6 +2,8 @@ package pl.u8cat.arctern.data
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -153,9 +155,12 @@ class ReferenceData(
         /** The reference data once read ([get]), else null. */
         fun loaded(): ReferenceData? = instance
 
+        /** Taken while the assets are read, so view models starting together read them once. */
+        private val loading = Mutex()
+
         suspend fun get(context: Context): ReferenceData =
-            instance ?: withContext(Dispatchers.IO) {
-                instance ?: load(context).also { instance = it }
+            instance ?: loading.withLock {
+                instance ?: withContext(Dispatchers.IO) { load(context) }.also { instance = it }
             }
 
         /**

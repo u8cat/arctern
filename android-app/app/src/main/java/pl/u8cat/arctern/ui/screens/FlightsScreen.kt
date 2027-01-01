@@ -52,6 +52,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -59,6 +60,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.AlertDialog
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -160,13 +162,18 @@ fun FlightsScreen(
     val ref by vm.refData.collectAsStateWithLifecycle()
     val issues by vm.flightIssues.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
-    var showForm by remember { mutableStateOf(openForm) } // opened at once when the welcome screen asks for it
+    // The form and the flights open over the list are kept over a tab switch, a configuration change or the app being
+    // ended in the background: in saved state by id ([editingId], [pileIds]), found again among the flights once they
+    // are read.
+    var showForm by rememberSaveable { mutableStateOf(openForm) } // opened at once when the welcome screen asks for it
     LaunchedEffect(Unit) { if (openForm) onFormOpened() }
     var editing by remember { mutableStateOf<Flight?>(null) }
+    var editingId by rememberSaveable { mutableStateOf<String?>(null) }
     var detail by remember { mutableStateOf<Flight?>(null) }
     // The flights under it, each left for a flight opened from its aircraft page: Back goes to them in turn, each as it
     // was left (its screen's state kept under its place in the pile, [detailStates]), before the list.
     var below by remember { mutableStateOf(emptyList<Flight>()) }
+    val pileIds = rememberSaveable(saver = TextListSaver) { mutableStateListOf<String>() } // [below], then [detail]
     val detailStates = rememberSaveableStateHolder()
     // The order, the year, the search and the place in the list are kept while another tab is open.
     var sortKey by rememberSaveable { mutableStateOf("date") }
@@ -273,28 +280,70 @@ fun FlightsScreen(
     BackHandler(enabled = selection.isNotEmpty() && !showForm && detail == null) { selected = emptySet() }
     BackHandler(enabled = searchFocused && !showForm && detail == null) { focusManager.clearFocus() }
 
+    fun setPile(under: List<Flight>, shown: Flight?) {
+        below = under
+        detail = shown
+        pileIds.clear()
+        pileIds.addAll((under + listOfNotNull(shown)).map { it.id })
+    }
+
     // A flight opened from the list, or over the one shown (from its aircraft page): its screen starts afresh, nothing
-    // kept from before (a tab left and come back to keeps the states, not the flights).
+    // kept from a flight that was in its place before.
     fun openDetail(f: Flight) {
-        detail?.let { below = below + it }
-        detailStates.removeState(below.size)
-        detail = f
+        val under = below + listOfNotNull(detail)
+        detailStates.removeState(under.size)
+        setPile(under, f)
     }
 
     // Back from a flight: to the one it was opened over, as it was left, else to the list.
     fun closeDetail() {
         detailStates.removeState(below.size)
-        detail = below.lastOrNull()
-        below = below.dropLast(1)
+        setPile(below.dropLast(1), below.lastOrNull())
+    }
+
+    fun startForm(f: Flight?) {
+        editing = f
+        editingId = f?.id
+        showForm = true
+    }
+
+    fun closeForm() {
+        showForm = false
+        editing = null
+        editingId = null
     }
 
     // System back gesture behaves like the in-app back arrow.
     BackHandler(enabled = showForm || detail != null) {
-        if (showForm) {
-            showForm = false
-            editing = null
-        } else {
-            closeDetail()
+        if (showForm) closeForm() else closeDetail()
+    }
+
+    // Come back to (or the app started again after Android ended it), the flights open and the one in the form are
+    // found again by id once the flights are read: nothing shows meanwhile. Those deleted since are left out, and the
+    // form of a deleted flight closes.
+    val pileLost = detail == null && pileIds.isNotEmpty()
+    val formLost = showForm && editingId != null && editing == null
+    // The list can come a moment after the flag saying the flights are read: an empty one is given a second before
+    // the flights sought count as gone (the logbook emptied meanwhile), so that the form isn't closed for nothing.
+    val emptyAtStart = (pileLost || formLost) && loaded && flights.isEmpty()
+    var emptyWaited by remember { mutableStateOf(false) }
+    LaunchedEffect(emptyAtStart) {
+        emptyWaited = false
+        if (emptyAtStart) {
+            delay(1_000)
+            emptyWaited = true
+        }
+    }
+    if (pileLost || formLost) {
+        if (!loaded || (flights.isEmpty() && !emptyWaited)) return
+        val byId = flights.associateBy { it.id }
+        if (pileLost) {
+            val pile = pileIds.mapNotNull { byId[it] }
+            setPile(pile.dropLast(1), pile.lastOrNull())
+        }
+        if (formLost) {
+            val found = editingId?.let { byId[it] }
+            if (found == null) closeForm() else editing = found
         }
     }
 
@@ -311,14 +360,10 @@ fun FlightsScreen(
             },
             onSave = { f ->
                 if (editing == null) vm.addFlight(f) else vm.updateFlight(f)
-                showForm = false
-                editing = null
+                closeForm()
                 while (detail != null) closeDetail()
             },
-            onCancel = {
-                showForm = false
-                editing = null
-            },
+            onCancel = ::closeForm,
         )
         return
     }
@@ -344,13 +389,10 @@ fun FlightsScreen(
                     onAttachTrack = actions.attach,
                     onRemoveTrack = { vm.removeTrack(flight.id) },
                     onUpdateOnline = actions.updateOnline,
-                    onOpenFlight = { detail = it },
+                    onOpenFlight = { setPile(below, it) },
                     onAircraftFlight = ::openDetail,
                     onBack = ::closeDetail,
-                    onEdit = {
-                        editing = flight
-                        showForm = true
-                    },
+                    onEdit = { startForm(flight) },
                     onDelete = {
                         vm.deleteFlight(flight.id)
                         // Back past it, wherever it was opened.
@@ -427,9 +469,8 @@ fun FlightsScreen(
         snackbarHost = { snackbar?.let { SnackbarHost(it) } },
         floatingActionButton = {
             if (selection.isEmpty()) FloatingActionButton(onClick = {
-                editing = null
-                detail = null
-                showForm = true
+                setPile(emptyList(), null)
+                startForm(null)
             }) {
                 Icon(Icons.Default.Add, contentDescription = "Add flight")
             }
@@ -540,7 +581,7 @@ fun FlightsScreen(
                     Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
                         Text(
                             when {
-                                query.isNotBlank() -> "No matches for \"${query.trim()}\""
+                                query.isNotBlank() -> "No matches for “${query.trim()}”"
                                 view == ATTENTION -> "Nothing needs attention"
                                 else -> "No flights here"
                             },
@@ -685,6 +726,8 @@ internal fun issueText(i: Connections.Issue): String {
         Connections.Kind.TRIP_BREAK ->
             if (i.other == null) "Marked as a connection flight, but there is no flight before it."
             else "Marked as a connection flight, but the flight before it (${flightLabel(i.other)}) lands at ${i.from}, not ${i.to}."
+        Connections.Kind.FUTURE_TIME -> "${i.from.replaceFirstChar { it.uppercase() }} is in the future: check its date and time."
+        Connections.Kind.DUPLICATE -> "The same flight twice: another flight has the same number, date and airports."
     }
     return text
 }

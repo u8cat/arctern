@@ -17,13 +17,13 @@ object Online {
     enum class Service(internal val key: String, val title: String, val description: String, val needsKey: Boolean = false) {
         MAP_TILES(
             "tiles", "Map detail",
-            "Roads, towns and airport runways as you zoom in, from OpenFreeMap (tiles.openfreemap.org), which sees the " +
-                "map area you view. What you have seen stays on the phone for later. When off, the globe and the map " +
-                "show the world map that comes with the app, and places you viewed before.",
+            "Roads, towns and airport runways on zooming in, from OpenFreeMap (tiles.openfreemap.org), which sees the " +
+                "map area you view. Areas seen stay on the phone for later. When off, the globe and the map show the " +
+                "world map that comes with the app, and places viewed before.",
         ),
         OSM_LOOKUPS(
             "osm", "Runways and gates from OpenStreetMap",
-            "Finds the runway and gate of a flight recording you attach. Only its positions near the airports are sent, " +
+            "Finds the runway and gate of an attached flight recording. Only its positions near the airports are sent, " +
                 "to OpenStreetMap's servers (overpass-api.de, or maps.vk.com when that one is busy).",
         ),
         EXCHANGE_RATES(
@@ -33,18 +33,18 @@ object Online {
         ),
         AIRCRAFT_PHOTOS(
             "photos", "Aircraft photos",
-            "Shows a photo of an aircraft you flew on, from Planespotters.net (api.planespotters.net), when you open its " +
-                "page and haven't added your own. Its registration is sent. The photos are shown, not saved.",
+            "Shows a photo of an aircraft flown on, from Planespotters.net (api.planespotters.net), when its page opens " +
+                "without a photo added. Its registration is sent. The photos are shown, not saved.",
         ),
         ADSBDB(
             "adsbdb", "Aircraft details from adsbdb",
-            "Fills in an aircraft's model, type code, Mode S, airline and country when you look it up, from adsbdb.com. " +
+            "Fills in an aircraft's model, type code, Mode S, airline and country when it is looked up, from adsbdb.com. " +
                 "Its registration is sent.",
         ),
         FLIGHTERA(
             "flightera", "Flight and aircraft data from Flightera",
-            "Updates a flight's times, gates, terminals and aircraft when you ask, and fills in an aircraft's details " +
-                "when you look it up, from Flightera (flightera.net) with your own API key. The flight number and date, " +
+            "Updates a flight's times, gates, terminals and aircraft on request, and fills in an aircraft's details " +
+                "when it is looked up, from Flightera (flightera.net) with your own API key. The flight number and date, " +
                 "or the registration, are sent with your key.",
             needsKey = true,
         ),

@@ -63,6 +63,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -105,6 +106,7 @@ import pl.u8cat.arctern.util.SeatMaps
 import pl.u8cat.arctern.util.SeatPlan
 import kotlinx.coroutines.delay
 import java.util.Locale
+import java.util.UUID
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
@@ -237,6 +239,36 @@ internal fun discardNote(initial: SeatMap): String =
     if (initial.id == 0L) "This seat map won't be saved." else "The seat map stays as it was."
 
 /**
+ * The seat map editor's changes not yet saved, each editing's by its key ([SeatMapEditor]'s, in the state Android keeps
+ * of an app it ends: the map itself can be too large for that): the map as edited and the states undo and redo go to.
+ * Held in memory while the app runs, so that another tab or screen and back, or the screen made anew, finds the editor
+ * as it was; gone with the app. Forgotten on Save, on Discard and when the editor is left unchanged; of editings ended
+ * otherwise (their screen closed some other way), the least recently used go beyond [KEPT].
+ */
+internal object SeatMapDrafts {
+    /** The changes to map [id] (0: a new one): the map as edited, and the states to go back to and forward to again, newest last. */
+    class Draft(val id: Long, val map: SeatMap, val earlier: List<SeatMap>, val later: List<SeatMap>)
+
+    /** How many editings' changes are held at most: more than can be open at once, one in each tab. */
+    const val KEPT = 8
+
+    // In the order last used, the least recently first.
+    private val drafts = LinkedHashMap<String, Draft>(16, 0.75f, true)
+
+    /** Editing [key]'s changes when they are to map [id]: never another map's. */
+    fun get(key: String, id: Long): Draft? = drafts[key]?.takeIf { it.id == id }
+
+    fun put(key: String, draft: Draft) {
+        drafts[key] = draft
+        while (drafts.size > KEPT) drafts.remove(drafts.keys.first())
+    }
+
+    fun drop(key: String) {
+        drafts.remove(key)
+    }
+}
+
+/**
  * What the editor's panel below the drawing shows, in kind, for [tool] on [deck] of [map] (its walls a [type]'s): how
  * many seats are [picked], whether a cell was tapped ([first]) or cells picked ([cells]), the [facility] picked, whether
  * a door is picked ([door]) or a wall tapped ([doorAt]), whether the deck has a wing, a nose and a tail of its own and
@@ -270,19 +302,30 @@ internal fun pressesFocused(key: Key): Boolean = key == Key.Enter || key == Key.
  * seats on it; [title] is what it is called without a name ([SeatMaps.title]). It opens on [firstDeck] (the deck the map's
  * view shows), the main deck when the map hasn't that one. Save hands the map to [onSave], or says why
  * it can't ([SeatMap.problem]); back with something picked unpicks it; the cross or back leaves it as it was (asking
- * first when it changed). Why a change couldn't be made shows for a few seconds, away from what is picked. When what
- * has the focus in the panel below the drawing goes away with what the panel shows, the panel itself takes the focus,
- * keeping it until it is moved: Enter does nothing there.
+ * first when it changed). Until then, its changes and undo steps outlive it in memory ([SeatMapDrafts]): composed again
+ * (after another tab or screen), it goes on from them. Why a change couldn't be made shows for a few seconds, away from
+ * what is picked. When what has the focus in the panel below the drawing goes away with what the panel shows, the panel
+ * itself takes the focus, keeping it until it is moved: Enter does nothing there.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SeatMapEditor(a: Aircraft, initial: SeatMap, mine: List<MySeat>, onSave: (SeatMap) -> Unit, onClose: () -> Unit, title: String = "", firstDeck: Int = SeatMap.MAIN) {
+    // This editing's key, in saved state: by it, its changes not yet saved and its undo steps are found again in memory
+    // ([SeatMapDrafts]) after another tab or screen, or the screen made anew. Random, so that a key kept over the app being
+    // ended is never a later editing's.
+    val draftKey = rememberSaveable { UUID.randomUUID().toString() }
+    // They are held as changes to the map edited as this began (its id), never found again for another.
+    val mapId = remember { initial.id }
+    val kept = remember { SeatMapDrafts.get(draftKey, mapId) }
     // The map as edited, with the states to go back to (undo) and forward to again (redo), newest last.
-    var map by remember { mutableStateOf(initial) }
-    val earlier = remember { mutableStateListOf<SeatMap>() }
-    val later = remember { mutableStateListOf<SeatMap>() }
-    var deck by remember { mutableIntStateOf(firstDeck.takeIf { it in initial.decks } ?: SeatMap.MAIN) }
-    var tool by remember { mutableStateOf(Tool.SEATS) }
+    var map by remember { mutableStateOf(kept?.map ?: initial) }
+    val earlier = remember { mutableStateListOf<SeatMap>().apply { kept?.let { addAll(it.earlier) } } }
+    val later = remember { mutableStateListOf<SeatMap>().apply { kept?.let { addAll(it.later) } } }
+    // Each change held as this editing's until it is saved or left.
+    fun keep() = SeatMapDrafts.put(draftKey, SeatMapDrafts.Draft(mapId, map, earlier.toList(), later.toList()))
+    // The deck and tool (and below, the zoom and step) in saved state, as small as they are: as they were, with the changes.
+    var deck by rememberSaveable { mutableIntStateOf(firstDeck.takeIf { it in initial.decks } ?: SeatMap.MAIN) }
+    var tool by rememberSaveable { mutableStateOf(Tool.SEATS) }
     // Seats picked, and the one tapped first (a second tap picks all between); the first cell tapped, the cells picked
     // for something new, the facility picked; the door picked, or the wall and cell tapped for a new one.
     var picked by remember { mutableStateOf(setOf<String>()) }
@@ -337,6 +380,7 @@ internal fun SeatMapEditor(a: Aircraft, initial: SeatMap, mine: List<MySeat>, on
         if (earlier.size > UNDO_STEPS) earlier.removeAt(0)
         later.clear()
         map = next
+        keep()
     }
     val d = map.deck(deck) ?: SeatMap.Deck()
     fun editDeck(next: SeatMap.Deck?, why: String = "There's no room for that: something stands there, or it would reach past the walls.") =
@@ -345,6 +389,7 @@ internal fun SeatMapEditor(a: Aircraft, initial: SeatMap, mine: List<MySeat>, on
         val back = earlier.removeLastOrNull() ?: return
         later.add(map)
         map = back
+        keep()
         unpick()
         refusal = null
     }
@@ -352,17 +397,23 @@ internal fun SeatMapEditor(a: Aircraft, initial: SeatMap, mine: List<MySeat>, on
         val again = later.removeLastOrNull() ?: return
         earlier.add(map)
         map = again
+        keep()
         unpick()
         refusal = null
     }
     if (deck !in map.decks) deck = SeatMap.MAIN
-    var close by remember { mutableStateOf(false) }
+    var close by rememberSaveable { mutableStateOf(false) }
     // How far a step of the arrows and steppers goes, in cm; taps on cells snap to it.
-    var step by remember { mutableIntStateOf(10) }
+    var step by rememberSaveable { mutableIntStateOf(10) }
     var discarding by remember { mutableStateOf(false) }
     var unsaved by remember { mutableStateOf<String?>(null) }
+    // Left without saving: the changes held for this editing are forgotten.
+    fun quit() {
+        SeatMapDrafts.drop(draftKey)
+        onClose()
+    }
     fun leave() {
-        if (map != initial) discarding = true else onClose()
+        if (map != initial) discarding = true else quit()
     }
     BackHandler(onBack = ::leave)
     // Back with something picked unpicks it first; the next Back leaves.
@@ -466,7 +517,12 @@ internal fun SeatMapEditor(a: Aircraft, initial: SeatMap, mine: List<MySeat>, on
                     Button(
                         onClick = {
                             val why = map.problem()
-                            if (why == null) onSave(map.normalized()) else unsaved = why
+                            if (why == null) {
+                                SeatMapDrafts.drop(draftKey)
+                                onSave(map.normalized())
+                            } else {
+                                unsaved = why
+                            }
                         },
                         modifier = Modifier.padding(end = 8.dp),
                     ) { Text("Save") }
@@ -630,7 +686,7 @@ internal fun SeatMapEditor(a: Aircraft, initial: SeatMap, mine: List<MySeat>, on
             onDismissRequest = { discarding = false },
             title = { Text("Discard the changes?") },
             text = { Text(discardNote(initial)) },
-            confirmButton = { TextButton(onClick = { discarding = false; onClose() }) { Text("Discard") } },
+            confirmButton = { TextButton(onClick = { discarding = false; quit() }) { Text("Discard") } },
             dismissButton = { TextButton(onClick = { discarding = false }) { Text("Keep editing") } },
         )
     }
@@ -646,7 +702,7 @@ internal fun SeatMapEditor(a: Aircraft, initial: SeatMap, mine: List<MySeat>, on
 
 /**
  * − value +; [shown] in place of the value when given. With [onEnter], the value can be typed in too ([NumberField]),
- * kept within [range].
+ * kept within [range]; not when that range is empty (as for a wing's edge outside its deck), with nothing to keep to.
  */
 @Composable
 private fun Stepper(
@@ -666,7 +722,7 @@ private fun Stepper(
         IconButton(onClick = { onMinus?.invoke() }, enabled = onMinus != null, modifier = Modifier.size(36.dp)) {
             Icon(Icons.Default.Remove, contentDescription = less, modifier = Modifier.size(18.dp))
         }
-        if (onEnter != null && range != null) NumberField(shown ?: value.toString(), label, range, onEnter)
+        if (onEnter != null && range != null && !range.isEmpty()) NumberField(shown ?: value.toString(), label, range, onEnter)
         else Text(shown ?: value.toString(), fontSize = 16.sp, fontWeight = FontWeight.Medium, modifier = Modifier.widthIn(min = 30.dp), textAlign = TextAlign.Center)
         IconButton(onClick = { onPlus?.invoke() }, enabled = onPlus != null, modifier = Modifier.size(36.dp)) {
             Icon(Icons.Default.Add, contentDescription = more, modifier = Modifier.size(18.dp))
@@ -708,7 +764,8 @@ private fun NumberField(shown: String, label: String, range: IntRange, onEnter: 
     var typed by remember { mutableStateOf("") }
     val signed = range.first < 0
     fun take() {
-        typed.toIntOrNull()?.let { onEnter(it.coerceIn(range)) }
+        // An empty range has no number to keep to (coerceIn would throw).
+        typed.toIntOrNull()?.takeIf { !range.isEmpty() }?.let { onEnter(it.coerceIn(range)) }
         parked = true
         parking.requestFocus()
     }
@@ -910,12 +967,14 @@ private fun PickedSeatsPanel(
             range = 1..SeatMap.MAX_SEAT, onEnter = { onDeck(SeatEdits.resized(d, picked, null, it, deck, type), noRoom) },
         )
         val sameA = seats.all { it.angle == s.angle }
+        // Turned, a seat may come over another or a box, or into the walls: refused as a move would be.
+        fun turn(angle: Int) = onDeck(SeatEdits.turned(d, picked, deck, type) { it.copy(angle = angle) }, noRoom)
         Stepper(
             "Turned, °", s.angle, shown = if (sameA) null else "–",
-            onMinus = if (s.angle > -60) ({ onDeck(SeatEdits.changed(d, picked) { it.copy(angle = (s.angle - 5).coerceAtLeast(-60)) }, "") }) else null,
-            onPlus = if (s.angle < 60) ({ onDeck(SeatEdits.changed(d, picked) { it.copy(angle = (s.angle + 5).coerceAtMost(60)) }, "") }) else null,
+            onMinus = if (s.angle > -60) ({ turn((s.angle - 5).coerceAtLeast(-60)) }) else null,
+            onPlus = if (s.angle < 60) ({ turn((s.angle + 5).coerceAtMost(60)) }) else null,
             less = "Turned less clockwise", more = "Turned more clockwise",
-            range = -60..60, onEnter = { a -> onDeck(SeatEdits.changed(d, picked) { it.copy(angle = a) }, "") },
+            range = -60..60, onEnter = { turn(it) },
         )
         val rows = seats.map { it.row }.distinct().sorted()
         // Renumbered, the seats stay picked (as what they are now), and so does this panel with the focus in it.
@@ -943,6 +1002,8 @@ private fun PickedSeatsPanel(
                 letter.firstOrNull()?.takeIf { it in 'A'..'Z' && it != one.letter }?.let { l ->
                     // Relettered, the seat stays picked (as what it is now).
                     val next = SeatEdits.relettered(map, deck, one.label, l)
+                    // Refused, the field shows the seat's letter again, as a number field shows its number.
+                    if (next == null) letter = one.letter.toString()
                     onMap(next, "Seat ${one.row}$l is on the map already.")
                     if (next != null) onPick(setOf(SeatMap.seat(one.row, l)))
                 }
@@ -951,7 +1012,8 @@ private fun PickedSeatsPanel(
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         val back = seats.all { it.facesBack }
-        FilterChip(selected = back, onClick = { onDeck(SeatEdits.changed(d, picked) { it.copy(facesBack = !back) }, "") }, label = { Text("Faces backward") })
+        // Turned round, a seat's solid part moves to the other end of its cells: checked as a turn.
+        FilterChip(selected = back, onClick = { onDeck(SeatEdits.turned(d, picked, deck, type) { it.copy(facesBack = !back) }, noRoom) }, label = { Text("Faces backward") })
         for (m in SeatMap.Mark.entries) {
             val on = seats.all { m in it.marks }
             FilterChip(selected = on, onClick = { onDeck(SeatEdits.changed(d, picked) { it.copy(marks = if (on) it.marks - m else it.marks + m) }, "") }, label = { Text(m.label) })

@@ -18,7 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -277,7 +277,8 @@ private fun SpendingPanel(spend: Money.Spend) {
     PanelCard {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SectionHeader("Spending")
-            // Each row names its currency, so the amounts show its sign ("¥1,000.00") and its usual decimals.
+            // Every amount names its currency, by a sign no other currency has ("NZ$412.00", "€344.00"), else its code
+            // ("CHF 120.00"), with its usual decimals; per trip and per km in the total's.
             for ((code, sum) in spend.byCurrency) InfoRow(if (code == "?") "No currency given" else code, Format.money(sum, if (code == "?") "" else code, sign = true))
             for ((label, points) in spend.byPoints) {
                 InfoRow(label, java.text.NumberFormat.getNumberInstance(Format.numberLocale).apply { maximumFractionDigits = 0 }.format(points))
@@ -295,7 +296,7 @@ private fun SpendingPanel(spend: Money.Spend) {
                 //     append(" Other currencies are converted at the exchange rate of the day each payment was made (for one without a date, the trip's earliest payment date, else its flight date); points at the value set for them.")
                 // }
                 if (spend.unvalued.isNotEmpty()) append(" ${spend.unvalued.joinToString()} ${if (spend.unvalued.size == 1) "has" else "have"} no value: set one in Settings → Payments.")
-                if (spend.noCurrency) append(" Payments without a currency aren't counted: give them one.")
+                if (spend.noCurrency) append(" A trip with a payment without a currency is left out of the totals in ${spend.target}: give the payment one.")
                 if (spend.unconverted.isNotEmpty()) {
                     if (spend.target !in ExchangeRates.CURRENCIES) {
                         append(" There are no exchange rates for ${spend.target}: choose another currency in Settings → Format & Units to see totals.")
@@ -366,6 +367,17 @@ private fun RecordsPanel(r: Records.All, onFlightClick: (Flight) -> Unit) {
 private fun latitude(lat: Double): String = "%.1f° %s".format(Format.numberLocale, kotlin.math.abs(lat), if (lat >= 0) "N" else "S")
 
 private val WEEKDAYS = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+/**
+ * The month (0 = January) of [flights] with the most of them, and how many, for one year's flights: 2 flights or more,
+ * ties to the latest, as the passport's busiest month. Null when no month has more than one.
+ */
+internal fun busiestMonth(flights: List<Flight>): Pair<Int, Int>? =
+    Stats.monthlyCountsAll(flights).withIndex().filter { it.value > 1 }
+        .maxWithOrNull(compareBy({ it.value }, { it.index }))?.let { it.index to it.value }
+
+/** The route Most Flown shows: the top one, only when it was flown more than once (else none is most flown). */
+internal fun mostFlownRoute(routes: List<Stats.Ranked>): Stats.Ranked? = routes.firstOrNull()?.takeIf { it.count > 1 }
+
 private val MONTHS = listOf("J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D")
 private val MONTH_NAMES = listOf("January", "February", "March", "April", "May", "June", "July", "August", "September",
     "October", "November", "December")
@@ -374,6 +386,7 @@ private val WEEKDAY_NAMES = listOf("Mondays", "Tuesdays", "Wednesdays", "Thursda
 @Composable
 fun StatsScreen(vm: ArcternViewModel = viewModel()) {
     val taken by vm.pastFlights.collectAsStateWithLifecycle() // flights that have left, not cancelled
+    val all by vm.flights.collectAsStateWithLifecycle() // any flight a page opened from here may show
     val loaded by vm.flightsLoaded.collectAsStateWithLifecycle()
     val ref by vm.refData.collectAsStateWithLifecycle()
     val issues by vm.flightIssues.collectAsStateWithLifecycle()
@@ -400,6 +413,7 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
     val night = remember(flights) { Stats.nightFlightList(flights) }
     val wideBody = remember(flights) { Stats.wideBodyFlights(flights) }
     val busiestYear = remember(flights) { Stats.busiestYear(flights) }
+    val topMonth = remember(flights) { busiestMonth(flights) }
     val delays = remember(flights, taxi) { TimeStats.delays(flights, taxi) }
     val records = remember(flights, ref) { Records.of(flights, ref) }
     val seatPositions = remember(flights) { Stats.seatPositions(flights) }
@@ -410,14 +424,18 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
     val spend = remember(flights, Units.currency, ExchangeRates.current, Payments.book) { Money.spend(flights, Units.currency, ExchangeRates.current, Payments.book) }
 
     var detail by remember { mutableStateOf<Pair<String, List<Flight>>?>(null) }
-    var flightDetail by remember { mutableStateOf<Flight?>(null) }
-    var aircraftPage by remember { mutableStateOf<String?>(null) } // a registration's aircraft page
+    // The pages opened from here, kept in saved state (a flight by id, found again once the flights are read), so a tab
+    // switch or Android ending the app comes back to them, with an aircraft editor's unsaved changes.
+    var flightDetailId by rememberSaveable { mutableStateOf<String?>(null) }
+    val flightDetail = flightDetailId?.let { id -> all.firstOrNull { it.id == id } }
+    var aircraftPage by rememberSaveable { mutableStateOf<String?>(null) } // a registration's aircraft page
     // The aircraft page's state while a flight opened from it shows, so Back finds the page as it was left.
     val aircraftStates = rememberSaveableStateHolder()
     // The statistics' state (lists opened with "See all") while a list, a flight or an aircraft page opened from them
     // shows, so Back finds them as they were left.
     val statsStates = rememberSaveableStateHolder()
-    val rankingListState = rememberLazyListState()
+    // Each list opened from the statistics starts at its top, and keeps its place while a flight opened from it shows.
+    val rankingListState = rememberSaveable(detail?.first, saver = LazyListState.Saver) { LazyListState() }
     val scrollState = rememberScrollState()
     // The year picker slides away while scrolling down and comes back on a little scroll up, as the tab bar does.
     var pickerShown by remember { mutableStateOf(true) }
@@ -443,7 +461,7 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
         }
     }
 
-    // A registration's aircraft page starts afresh (a tab left and come back to keeps the states, not the page).
+    // A registration's aircraft page opened afresh starts at its top; one come back to keeps its state.
     fun openAircraft(registration: String) {
         aircraftStates.removeState(registration)
         aircraftPage = registration
@@ -457,7 +475,7 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
     // System back gesture behaves like the in-app back arrow.
     BackHandler(enabled = flightDetail != null || aircraftPage != null || detail != null) {
         when {
-            flightDetail != null -> flightDetail = null
+            flightDetail != null -> flightDetailId = null
             aircraftPage != null -> closeAircraft()
             else -> detail = null
         }
@@ -471,14 +489,14 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
             ref = ref,
             issues = issues[f.id].orEmpty(),
             milestones = milestones.filter { it.flight.id == f.id }.map { it.text },
-            onBack = { flightDetail = null },
+            onBack = { flightDetailId = null },
         )
         return
     }
 
     aircraftPage?.let { registration ->
         aircraftStates.SaveableStateProvider(registration) {
-            AircraftScreen(registration, onBack = ::closeAircraft, onFlight = { flightDetail = it })
+            AircraftScreen(registration, onBack = ::closeAircraft, onFlight = { flightDetailId = it.id })
         }
         return
     }
@@ -487,7 +505,7 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
         // As the flights are now: one changed or gone meanwhile shows so on the way back.
         val current = remember(taken) { taken.associateBy { it.id } }
         // The early and night flights: what matters is when they left and landed.
-        RankingDetailScreen(title, list.mapNotNull { current[it.id] }, rankingListState, onBack = { detail = null }, onFlightClick = { flightDetail = it },
+        RankingDetailScreen(title, list.mapNotNull { current[it.id] }, rankingListState, onBack = { detail = null }, onFlightClick = { flightDetailId = it.id },
             times = list === early || list === night)
         return
     }
@@ -534,7 +552,7 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
                 // Most-flown highlights (tap to drill in)
                 val topAircraft = aircraft.firstOrNull()
                 val topAirline = airlines.firstOrNull()
-                val topRoute = routes.firstOrNull()
+                val topRoute = mostFlownRoute(routes)
                 PanelCard {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         SectionHeader("Most Flown")
@@ -557,28 +575,28 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
                                 { detail = "Airline · ${topAirline.label}" to Stats.flightsForAirline(flights, topAirline.label) }
                             } else null,
                         )
-                        HighlightTile(
-                            Icons.Default.Route, topRoute?.label ?: "—",
-                            "Route · " + count(topRoute?.count ?: 0, "flight"),
-                            MaterialTheme.colorScheme.secondary,
-                            Modifier.fillMaxWidth(),
-                            onClick = if (topRoute != null) {
-                                { detail = "Route · ${topRoute.label}" to Stats.flightsForRoute(flights, topRoute.label) }
-                            } else null,
-                        )
+                        topRoute?.let { r ->
+                            HighlightTile(
+                                Icons.Default.Route, r.label,
+                                "Route · " + count(r.count, "flight"),
+                                MaterialTheme.colorScheme.secondary,
+                                Modifier.fillMaxWidth(),
+                                onClick = { detail = "Route · ${r.label}" to Stats.flightsForRoute(flights, r.label) },
+                            )
+                        }
                     }
                 }
 
                 // The totals, as on the dashboard, for the year picked.
                 TotalsTiles(flights, taxi)
 
-                DelayPanel(delays, onFlightClick = { flightDetail = it }, detailed = true, onFlightsClick = { title, list -> detail = title to list })
+                DelayPanel(delays, onFlightClick = { flightDetailId = it.id }, detailed = true, onFlightsClick = { title, list -> detail = title to list })
                 if (delays.mostDelayed.isNotEmpty()) {
                     PanelCard {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             SectionHeader("Most delayed")
                             for (d in delays.mostDelayed.take(5)) {
-                                InfoRow(flightLabel(d.flight), (if (d.estimated) "~" else "") + Format.duration(d.minutes), onClick = { flightDetail = d.flight })
+                                InfoRow(flightLabel(d.flight), (if (d.estimated) "~" else "") + Format.duration(d.minutes), onClick = { flightDetailId = d.flight.id })
                             }
                         }
                     }
@@ -588,7 +606,7 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
                 DelayGroupPanel("Delays by route", remember(delays, airportNames) { TimeStats.delaysBy(delays) { airportNames.route(it) } }, groupClick("Delays"))
                 DelayGroupPanel("Delays by departure airport", remember(delays, airportNames) { TimeStats.delaysBy(delays) { airportNames.departure(it) } }, groupClick("Delays"))
 
-                RecordsPanel(records, onFlightClick = { flightDetail = it })
+                RecordsPanel(records, onFlightClick = { flightDetailId = it.id })
 
                 BreakdownPanel("Seat", seatPositions, onItemClick = { r -> detail = "Seat · ${r.label}" to Stats.flightsForSeatType(flights, r.label) })
                 BreakdownPanel("Class", classes, onItemClick = { r -> detail = "${r.label} class" to Stats.flightsForCabinClass(flights, r.label) })
@@ -626,24 +644,34 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
 
                 spend?.let { SpendingPanel(it) }
 
-                // Highlights (early/night, wide-body, busiest year) — tap to see the flights
+                // Highlights (early/night, wide-body, busiest year or, for one year, month) — tap to see the flights
                 PanelCard {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         SectionHeader("Highlights")
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             StatTile("${early.size}", if (Units.clock == ClockStyle.H24) "Early (05–08)" else "Early (5–8am)", Icons.Default.Schedule, MaterialTheme.colorScheme.primary, Modifier.weight(1f),
-                                onClick = { detail = "Early flights (leaving 5–8am)" to early })
+                                onClick = { detail = (if (Units.clock == ClockStyle.H24) "Early flights (leaving 05–08)" else "Early flights (leaving 5–8am)") to early })
                             StatTile("${night.size}", if (Units.clock == ClockStyle.H24) "Night (22–05)" else "Night (10pm–5am)", Icons.Default.Schedule, MaterialTheme.colorScheme.tertiary, Modifier.weight(1f),
-                                onClick = { detail = "Night flights (leaving 10pm–5am)" to night })
+                                onClick = { detail = (if (Units.clock == ClockStyle.H24) "Night flights (leaving 22–05)" else "Night flights (leaving 10pm–5am)") to night })
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             StatTile("${wideBody.size}", "Wide-body", Icons.Default.FlightTakeoff, MaterialTheme.colorScheme.secondary, Modifier.weight(1f),
                                 onClick = { detail = "Wide-body flights" to wideBody })
-                            busiestYear?.let { (y, n) ->
-                                // Short: "Busiest year (23 flights)" would shrink to half size on a narrow phone.
-                                StatTile("$y", "Busiest: ${count(n, "flight")}", Icons.Default.EmojiEvents, MaterialTheme.colorScheme.primary, Modifier.weight(1f),
-                                    onClick = { detail = "Flights in $y" to Stats.flightsForYear(flights, y) })
-                            } ?: StatTile("—", "Busiest year", Icons.Default.EmojiEvents, MaterialTheme.colorScheme.primary, Modifier.weight(1f))
+                            // One year's flights (a year picked, or all in one) have that year as the busiest: their
+                            // busiest month instead.
+                            val oneYear = if (year != 0) year else years.singleOrNull()
+                            if (oneYear != null) {
+                                topMonth?.let { (m, n) ->
+                                    StatTile(MONTH_NAMES[m].take(3), "Busiest: ${count(n, "flight")}", Icons.Default.EmojiEvents, MaterialTheme.colorScheme.primary, Modifier.weight(1f),
+                                        onClick = { detail = "Flights in ${MONTH_NAMES[m]} $oneYear" to Stats.flightsForMonth(flights, m) })
+                                } ?: StatTile("—", "Busiest month", Icons.Default.EmojiEvents, MaterialTheme.colorScheme.primary, Modifier.weight(1f))
+                            } else {
+                                busiestYear?.let { (y, n) ->
+                                    // Short: "Busiest year (23 flights)" would shrink to half size on a narrow phone.
+                                    StatTile("$y", "Busiest: ${count(n, "flight")}", Icons.Default.EmojiEvents, MaterialTheme.colorScheme.primary, Modifier.weight(1f),
+                                        onClick = { detail = "Flights in $y" to Stats.flightsForYear(flights, y) })
+                                } ?: StatTile("—", "Busiest year", Icons.Default.EmojiEvents, MaterialTheme.colorScheme.primary, Modifier.weight(1f))
+                            }
                         }
                     }
                 }

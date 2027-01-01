@@ -55,7 +55,10 @@ object Backup {
     const val CSV = "flights.csv"
     const val PASSPORT_PHOTO = "passport-photo.jpg"
 
-    /** Largest file read from a backup, against damaged or hostile archives (a 15 h GPX track is ~10 MB). */
+    /**
+     * Largest file read from a backup, against damaged or hostile archives: its manifest. A track is read only up to
+     * [Tracks.MAX_FILE_BYTES], as large as a track file attached can be (a 15 h GPX track is ~10 MB).
+     */
     const val MAX_ENTRY_BYTES = 256L shl 20
 
     /**
@@ -125,7 +128,7 @@ object Backup {
             "seatMaps" to seatMaps.asSequence().map { SeatMaps.toJson(it).put("id", it.id) },
             settings?.let { "settings" to it },
         )
-        val zip = ZipOutputStream(out.buffered())
+        val zip = Zip(out.buffered())
         try {
             val text = zip.bufferedWriter() // flushed at the end of each entry; closing it would close the ZIP
             fun entry(name: String, write: (Writer) -> Unit) {
@@ -157,10 +160,18 @@ object Backup {
             }
             zip.close()
         } catch (e: Throwable) {
-            // Without the ZIP's directory at its end, what was written can't be opened as a backup.
+            // Without the ZIP's directory at its end, what was written can't be opened as a backup: the ZIP is let go
+            // unfinished (closing it would write its directory), its compressor's memory freed.
+            runCatching { zip.abandon() }
             runCatching { out.close() }
             throw e
         }
+    }
+
+    /** A ZIP being written that can be let go unfinished ([abandon]), without its directory. */
+    private class Zip(out: OutputStream) : ZipOutputStream(out) {
+        /** Frees the compressor, which only [close] would, after writing the directory. Nothing is written after this. */
+        fun abandon() = def.end()
     }
 
     /**
@@ -302,7 +313,8 @@ object Backup {
                 val trackEntry = zip.getEntry(path)?.takeIf { !it.isDirectory }
                 if (flightId !in ids || trackEntry == null) return@mapNotNull null
                 val name = t.optString("name").ifBlank { path.substringAfterLast('/') }
-                Track(flightId, name, path.substringAfterLast('/')) { read(zip, trackEntry, maxEntryBytes) }
+                // No larger than a track file can be attached: a bigger one is skipped unread.
+                Track(flightId, name, path.substringAfterLast('/')) { read(zip, trackEntry, minOf(maxEntryBytes, Tracks.MAX_FILE_BYTES)) }
             }
             val icons = list("airlineIcons").mapNotNull { o ->
                 val path = o.optString("file")
@@ -346,9 +358,14 @@ object Backup {
                 dashboard = dashboard,
                 passportPhotoEntry = zip.getEntry(PASSPORT_PHOTO)?.takeIf { !it.isDirectory },
             )
-        } catch (e: Exception) {
-            zip.close()
-            throw e as? Invalid ?: Invalid("This backup is damaged: ${e.message}")
+        } catch (e: Throwable) {
+            // Whatever went wrong, running out of memory too, the file is let go.
+            runCatching { zip.close() }
+            throw when (e) {
+                is Invalid -> e
+                is Exception -> Invalid("This backup is damaged: ${e.message}")
+                else -> e
+            }
         }
     }
 

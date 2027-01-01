@@ -65,12 +65,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.SeatMap
 import pl.u8cat.arctern.ui.Appearance
 import pl.u8cat.arctern.ui.ThemeMode
@@ -112,6 +114,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.BufferedInputStream
 import java.io.File
+import java.io.IOException
 import java.io.OutputStream
 import java.time.LocalDate
 import androidx.compose.foundation.text.KeyboardOptions
@@ -129,11 +132,11 @@ private data class PendingImport(val text: String, val count: Int, val utc: Bool
  * An Arctern backup, airline icon pack ([iconsOnly]) or seat map package ([seatMapsOnly], of [seatMaps] files) waiting
  * for the user to choose Add or Replace; [file] is a copy in the app's cache; [icons] counts airlines; [settings]: it
  * holds the app's settings; [seatMaps] counts a backup's maps too; [book]: a backup whose aircraft and seat maps replace
- * the user's (from 0.1.4 on).
+ * the user's (from 0.1.4 on); [passport]: its settings hold the passport's, whose photo then replaces the user's.
  */
 internal data class PendingBackup(
     val file: File, val flights: Int, val tracks: Int, val icons: Int, val iconsOnly: Boolean, val settings: Boolean,
-    val seatMapsOnly: Boolean = false, val seatMaps: Int = 0, val book: Boolean = false,
+    val seatMapsOnly: Boolean = false, val seatMaps: Int = 0, val book: Boolean = false, val passport: Boolean = false,
 )
 
 /** What a picked file turned out to be. */
@@ -165,6 +168,7 @@ internal fun readPicked(context: Context, uri: Uri): Picked? {
                     PendingBackup(
                         file, it.flights.size, it.tracks.size, it.iconAirlines, it.iconsOnly, it.settings != null, it.seatMapsOnly,
                         if (it.seatMapsOnly) it.seatMapFiles else it.seatMaps.size, it.hasBook,
+                        passport = it.settings?.has("passport") == true,
                     ),
                 )
             }
@@ -180,6 +184,32 @@ internal fun readPicked(context: Context, uri: Uri): Picked? {
  * taken is let go with it, so the app goes on as it was.
  */
 private const val OUT_OF_MEMORY = "there wasn't enough memory. Close Arctern and try again"
+
+/** A reason a file couldn't be written, already in words for the user. */
+private class WriteProblem(why: String) : Exception(why)
+
+/**
+ * Why writing a file failed, for the user: Arctern's own reasons ([WriteProblem]) as they are, a failure to write
+ * ([IOException]) as [io], anything else plainly; never the system's message, with its paths and error codes.
+ */
+private fun writeFailure(e: Exception, io: String): String = when (e) {
+    is WriteProblem -> e.message ?: io
+    is IOException -> io
+    else -> "something went wrong. Try again"
+}
+
+/** Why a file for sharing, in the exports folder, couldn't be written: what usually fails there. */
+private const val STORAGE_FULL = "the phone's storage may be full"
+
+/** Why a file saved where the user chose couldn't be written: what usually fails there. */
+private const val PLACE_FULL = "the place chosen may be full or unavailable"
+
+/** The exports folder ([exportsDir]); when the phone's storage for it can't be had, a [WriteProblem] saying so. */
+private fun exportsFolder(context: Context): File = try {
+    exportsDir(context)
+} catch (e: IOException) {
+    throw WriteProblem(e.message ?: "the phone's storage isn't available")
+}
 
 /** Removes the file at [uri] that a save began; whether it is gone (not where the place doesn't allow removing it). */
 private fun removeDocument(context: Context, uri: Uri): Boolean =
@@ -203,11 +233,60 @@ private enum class SettingsPage(val title: String, val icon: ImageVector) {
 internal fun deletePhrase(n: Int) = "Delete $n flight${if (n == 1) "" else "s"}!"
 
 /**
+ * What the dialog for a [backup] (not an icon pack or seat map package) asks: what it holds, everything "Replace all"
+ * replaces, and how adding goes.
+ */
+internal fun restoreQuestion(backup: PendingBackup): String {
+    // A comma before the last of three or more keeps it apart from the one before: the items and clauses hold "and".
+    fun list(items: List<String>) = when (items.size) {
+        0, 1 -> items.joinToString()
+        2 -> items.joinToString(" and ")
+        else -> items.dropLast(1).joinToString(", ") + ", and " + items.last()
+    }
+    val icons = backup.icons > 0
+    val holds = ImportCheck.contents(backup.flights, backup.tracks, backup.seatMaps, backup.settings, backup.icons)
+    // "Replace all" replaces the flights with their tracks and the Dashboard's estimates; from 0.1.4 on, the aircraft,
+    // payment methods, payees and seat maps (even with none in the backup); the settings, the passport's photo (with the
+    // passport's settings) and the airline icons only if the backup has them.
+    val replaced = listOfNotNull(
+        "flights",
+        "tracks",
+        "aircraft details and photos".takeIf { backup.book },
+        "payment methods and payees".takeIf { backup.book },
+        "seat maps".takeIf { backup.book },
+        "the Dashboard's estimated times",
+        "settings".takeIf { backup.settings },
+        "the passport photo".takeIf { backup.passport },
+        "airline icons".takeIf { icons },
+    )
+    val adding = listOfNotNull(
+        "matching flights are merged",
+        "a track goes onto a flight only if it has none".takeIf { backup.tracks > 0 },
+        "a seat map already here isn't added again".takeIf { backup.seatMaps > 0 },
+        "an icon goes only to an airline without an added one".takeIf { icons },
+    )
+    return "It holds $holds. Replace the current ${list(replaced)} with it, or add to them? " +
+        (if (icons) "" else "Airline icons stay as they are. ") +
+        "When adding, ${list(adding)}" + (if (backup.settings) "; settings stay as they are." else ".")
+}
+
+/**
  * Settings → Backup & Restore → Danger zone: deleting all [total] flights (past and upcoming) takes typing
- * [deletePhrase] for them, so it can't happen by a slip. [onBackup] saves a full backup first.
+ * [deletePhrase] for them, so it can't happen by a slip. [onBackup] saves a full backup first, and [message] says how
+ * that goes. Delete waits while a save is [saving], and after a backup [failed] until the failure is acknowledged
+ * ([onAcknowledge]), so the flights can't go before a backup of them is safe.
  */
 @Composable
-private fun DangerZoneScreen(total: Int, onBack: () -> Unit, onBackup: () -> Unit, onDelete: () -> Unit) {
+private fun DangerZoneScreen(
+    total: Int,
+    message: String?,
+    saving: Boolean,
+    failed: Boolean,
+    onBack: () -> Unit,
+    onBackup: () -> Unit,
+    onAcknowledge: () -> Unit,
+    onDelete: () -> Unit,
+) {
     BackHandler(onBack = onBack)
     val colors = MaterialTheme.colorScheme
     val phrase = deletePhrase(total)
@@ -221,7 +300,10 @@ private fun DangerZoneScreen(total: Int, onBack: () -> Unit, onBackup: () -> Uni
         },
         contentWindowInsets = WindowInsets(0),
     ) { pad ->
-        Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(16.dp)) {
+        Column(
+            Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             PanelCard {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Delete all flights", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = colors.error)
@@ -233,20 +315,35 @@ private fun DangerZoneScreen(total: Int, onBack: () -> Unit, onBackup: () -> Uni
                                 "It can't be undone. Aircraft details, seat maps and settings stay.",
                             style = MaterialTheme.typography.bodyMedium,
                         )
-                        OutlinedButton(onClick = onBackup, modifier = Modifier.fillMaxWidth()) { Text("Save a full backup first") }
+                        OutlinedButton(onClick = onBackup, enabled = !saving, modifier = Modifier.fillMaxWidth()) { Text("Save a full backup first") }
                         Text("To delete them, type “$phrase”", style = MaterialTheme.typography.bodyMedium)
                         OutlinedTextField(
                             value = typed, onValueChange = { typed = it }, singleLine = true, placeholder = { Text(phrase) },
                             modifier = Modifier.fillMaxWidth(),
                         )
                         Button(
-                            onClick = onDelete, enabled = typed.trim() == phrase, modifier = Modifier.fillMaxWidth(),
+                            onClick = onDelete, enabled = typed.trim() == phrase && !saving && !failed, modifier = Modifier.fillMaxWidth(),
                             colors = ButtonDefaults.buttonColors(containerColor = colors.error, contentColor = colors.onError),
                         ) { Text("Delete ${count(total, "flight")}") }
                     }
                 }
             }
+            // Below the buttons, so its coming and going doesn't move them.
+            message?.let { MessageCard(it, error = failed, onAcknowledge = onAcknowledge.takeIf { failed }) }
         }
+    }
+}
+
+/**
+ * What a save, share or import says, as wide as the other cards. [onAcknowledge] adds an OK that puts it away. Shown
+ * below the buttons that start these, so its coming, changing and going never moves them under a finger.
+ */
+@Composable
+private fun MessageCard(text: String, error: Boolean = false, onAcknowledge: (() -> Unit)? = null) {
+    val colors = MaterialTheme.colorScheme
+    PanelCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(14.dp)) {
+        Text(text, color = if (error) colors.error else colors.primary, fontWeight = FontWeight.Medium)
+        if (onAcknowledge != null) TextButton(onClick = onAcknowledge, modifier = Modifier.align(Alignment.End)) { Text("OK") }
     }
 }
 
@@ -296,6 +393,12 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
     var importReport by remember { mutableStateOf<ImportCheck.Report?>(null) }
     var confirmSample by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
+    // Saves to a file on the phone still running, and whether the last full backup saved failed: the Danger zone's
+    // Delete waits for them, and for such a failure to be acknowledged.
+    var saving by remember { mutableIntStateOf(0) }
+    var backupFailed by remember { mutableStateOf(false) }
+    // Shares still writing their file; the export buttons wait for them as for saves.
+    var writing by remember { mutableIntStateOf(0) }
     // A picked file being read until it is known what it holds (seconds for a large backup), and a backup from the
     // moment Add or Replace is tapped until the restore says how far it is: a sheet shows each at once.
     var reading by remember { mutableStateOf(false) }
@@ -344,70 +447,112 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
 
     fun share(file: File, mime: String) = shareFile(context, file, mime, "Export Arctern data")
 
-    fun exportsDir() = File(context.getExternalFilesDir(null), "exports").apply { mkdirs() }
-
-    fun export(fileName: String, content: String, mime: String) {
-        val file = File(exportsDir(), fileName)
-        file.writeText(content)
-        share(file, mime)
+    /**
+     * Writes all flights, as [content] makes them into [what] (a CSV or JSON file), and offers to send it; all of them,
+     * from the database, even before this screen has them.
+     */
+    fun export(fileName: String, what: String, mime: String, content: (List<Flight>) -> String) {
+        writing++
+        scope.launch {
+            try {
+                val file = try {
+                    withContext(Dispatchers.IO) {
+                        val text = content(vm.allFlights())
+                        File(exportsFolder(context), fileName).also { f ->
+                            try {
+                                f.writeText(text)
+                            } catch (e: Throwable) {
+                                f.delete() // what was written of it is no export
+                                throw e
+                            }
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    message = "Couldn't write the $what: ${writeFailure(e, STORAGE_FULL)}"
+                    return@launch
+                } catch (e: OutOfMemoryError) {
+                    message = "Couldn't write the $what: $OUT_OF_MEMORY"
+                    return@launch
+                }
+                message = null
+                share(file, mime)
+            } finally {
+                writing--
+            }
+        }
     }
 
     /** Writes the full backup (flights and tracks) and offers to send it. */
     fun exportBackup() {
+        writing++
         scope.launch {
-            message = "Writing the backup…" // seconds with many seat maps
-            val file = try {
-                withContext(Dispatchers.IO) {
-                    val dir = exportsDir()
-                    dir.listFiles { f -> f.name.startsWith("arctern-backup") }?.forEach { it.delete() } // keep only the latest here
-                    File(dir, "arctern-backup-${LocalDate.now()}.zip").also { f ->
-                        try {
-                            f.outputStream().use { vm.writeBackup(it) }
-                        } catch (e: Throwable) {
-                            f.delete() // what was written of it is no backup
-                            throw e
+            try {
+                message = "Writing the backup…" // seconds with many seat maps
+                val file = try {
+                    withContext(Dispatchers.IO) {
+                        val dir = exportsFolder(context)
+                        dir.listFiles { f -> f.name.startsWith("arctern-backup") }?.forEach { it.delete() } // keep only the latest here
+                        File(dir, "arctern-backup-${LocalDate.now()}.zip").also { f ->
+                            try {
+                                f.outputStream().use { vm.writeBackup(it) }
+                            } catch (e: Throwable) {
+                                f.delete() // what was written of it is no backup
+                                throw e
+                            }
                         }
                     }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    message = "Couldn't write the backup: ${writeFailure(e, STORAGE_FULL)}"
+                    return@launch
+                } catch (e: OutOfMemoryError) {
+                    message = "Couldn't write the backup: $OUT_OF_MEMORY"
+                    return@launch
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                message = "Couldn't write the backup: ${e.message}"
-                return@launch
-            } catch (e: OutOfMemoryError) {
-                message = "Couldn't write the backup: $OUT_OF_MEMORY"
-                return@launch
+                message = null
+                share(file, "application/zip")
+            } finally {
+                writing--
             }
-            message = null
-            share(file, "application/zip")
         }
     }
 
     // Saving to a file on the phone: Android asks where (Downloads, a folder, a cloud drive) and under what name. A save
-    // that fails (or is stopped) removes the file it began, where the place allows that, and says why.
-    fun save(uri: Uri?, what: String, write: suspend (OutputStream) -> Unit) {
+    // that fails (or is stopped) removes the file it began, where the place allows that, and says why. Whether a full
+    // backup failed is kept for the Danger zone.
+    fun save(uri: Uri?, what: String, backup: Boolean = false, write: suspend (OutputStream) -> Unit) {
         if (uri == null) return
+        saving++
+        if (backup) backupFailed = false
         scope.launch {
-            message = "Saving the $what…" // a backup with many seat maps takes seconds
-            var saved = false
-            val failure = try {
-                withContext(Dispatchers.IO) {
-                    val out = context.contentResolver.openOutputStream(uri) ?: error("the file can't be opened")
-                    out.use { write(it) }
-                    saved = true
+            try {
+                message = "Saving the $what…" // a backup with many seat maps takes seconds
+                var saved = false
+                val failure = try {
+                    withContext(Dispatchers.IO) {
+                        val out = context.contentResolver.openOutputStream(uri) ?: throw WriteProblem("the file can't be opened")
+                        out.use { write(it) }
+                        saved = true
+                    }
+                    null
+                } catch (e: CancellationException) {
+                    if (!saved) withContext(NonCancellable + Dispatchers.IO) { removeDocument(context, uri) }
+                    throw e
+                } catch (e: Exception) {
+                    writeFailure(e, PLACE_FULL)
+                } catch (e: OutOfMemoryError) {
+                    OUT_OF_MEMORY
                 }
-                null
-            } catch (e: CancellationException) {
-                if (!saved) withContext(NonCancellable + Dispatchers.IO) { removeDocument(context, uri) }
-                throw e
-            } catch (e: Exception) {
-                "${e.message}"
-            } catch (e: OutOfMemoryError) {
-                OUT_OF_MEMORY
-            }
-            message = if (failure == null) "Saved the $what." else {
-                val removed = withContext(Dispatchers.IO) { removeDocument(context, uri) }
-                "Couldn't save the $what: $failure" + if (removed) "" else ". The unfinished file is still there: delete it."
+                if (backup) backupFailed = failure != null
+                message = if (failure == null) "Saved the $what." else {
+                    val removed = withContext(Dispatchers.IO) { removeDocument(context, uri) }
+                    "Couldn't save the $what: $failure" + if (removed) "" else ". The unfinished file is still there: delete it."
+                }
+            } finally {
+                saving--
             }
         }
     }
@@ -418,11 +563,11 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
         save(uri, "JSON file") { it.write(Csv.toJson(vm.allFlights()).toByteArray(Charsets.UTF_8)) }
     }
     val saveBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
-        save(uri, "backup") { vm.writeBackup(it) }
+        save(uri, "backup", backup = true) { vm.writeBackup(it) }
     }
 
 
-    // "Edit Flight Info" on a conflict: compare the two versions field by field.
+    // "Edit flight info" on a conflict: compare the two versions field by field.
     val conflict = conflicts.firstOrNull()
     BackHandler(enabled = resolvingConflict && conflict != null) { resolvingConflict = false }
     if (resolvingConflict && conflict != null) {
@@ -441,8 +586,15 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
     if (dangerZone) {
         DangerZoneScreen(
             total = flights.size,
+            message = message,
+            saving = saving > 0,
+            failed = backupFailed,
             onBack = { dangerZone = false },
             onBackup = { saveBackup.launch("arctern-backup-${LocalDate.now()}.zip") },
+            onAcknowledge = {
+                backupFailed = false
+                message = null
+            },
             onDelete = {
                 val n = flights.size
                 vm.clearAll()
@@ -493,16 +645,6 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            message?.let {
-                PanelCard(contentPadding = PaddingValues(14.dp)) {
-                    Text(
-                        it,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Medium,
-                    )
-                }
-            }
-
             when (shown) {
                 null -> PanelCard(contentPadding = PaddingValues(0.dp)) {
                     SettingsPage.entries.forEachIndexed { i, group ->
@@ -683,6 +825,8 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                                             role = Role.Switch,
                                         ),
                                     verticalAlignment = Alignment.CenterVertically,
+                                    // Long descriptions would otherwise run up to the switch.
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
                                     Column(Modifier.weight(1f)) {
                                         Text(service.title)
@@ -718,17 +862,23 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             val today = LocalDate.now()
-                            ExportRow("Save as CSV", filled = true, onSave = { saveCsv.launch("arctern-export-$today.csv") }, shareLabel = "Share as CSV") {
-                                export("arctern-export-$today.csv", Csv.serialize(flights), "text/csv")
+                            // One file at a time: while one is written, none of them can be started.
+                            val idle = saving == 0 && writing == 0
+                            ExportRow("Save as CSV", filled = true, enabled = idle, onSave = { saveCsv.launch("arctern-export-$today.csv") }, shareLabel = "Share as CSV") {
+                                export("arctern-export-$today.csv", "CSV file", "text/csv") { Csv.serialize(it) }
                             }
-                            ExportRow("Save as JSON", filled = false, onSave = { saveJson.launch("arctern-export-$today.json") }, shareLabel = "Share as JSON") {
-                                export("arctern-export-$today.json", Csv.toJson(flights), "application/json")
+                            ExportRow("Save as JSON", filled = false, enabled = idle, onSave = { saveJson.launch("arctern-export-$today.json") }, shareLabel = "Share as JSON") {
+                                export("arctern-export-$today.json", "JSON file", "application/json") { Csv.toJson(it) }
                             }
-                            ExportRow("Save full backup (ZIP)", filled = false, onSave = { saveBackup.launch("arctern-backup-$today.zip") }, shareLabel = "Share full backup") {
+                            ExportRow("Save full backup (ZIP)", filled = false, enabled = idle, onSave = { saveBackup.launch("arctern-backup-$today.zip") }, shareLabel = "Share full backup") {
                                 exportBackup()
                             }
                         }
                     }
+
+                    // Under the export buttons, above the import one (it tells of both): when it shows at a tap on
+                    // Share ("Writing the backup…"), it moves no button that finger could be on.
+                    message?.let { MessageCard(it) }
 
                     PanelCard {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -765,7 +915,12 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                     }
 
                     PanelCard(contentPadding = PaddingValues(0.dp)) {
-                        GroupLine(Icons.Outlined.DeleteForever, "Danger zone", "Delete all flights", danger = true) { dangerZone = true }
+                        GroupLine(Icons.Outlined.DeleteForever, "Danger zone", "Delete all flights", danger = true) {
+                            dangerZone = true
+                            // What the page says from here on is about its own backup.
+                            message = null
+                            backupFailed = false
+                        }
                     }
 
                 }
@@ -811,6 +966,8 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                     }
                 }
             }
+            // What an export or import still under way says once done, after Back to the groups: below them.
+            if (shown == null) message?.let { MessageCard(it) }
         }
     }
 
@@ -839,8 +996,7 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
         fun startImport(replace: Boolean) {
             pendingImport = null
             scope.launch {
-                val flights = withContext(Dispatchers.Default) { Csv.read(pending.text, pending.utc) }
-                val report = vm.importFlights(flights, replace, connectionsKnown = Csv.declaresConnections(pending.text))
+                val report = vm.importCsv(pending.text, pending.utc, replace) // read and imported in the view model's scope
                 message = ImportCheck.summary(report, replace, backup = false)
                 if (report.durationMismatches.isNotEmpty()) importReport = report
             }
@@ -850,7 +1006,8 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
             title = { Text("Import ${pending.count} flight${if (pending.count == 1) "" else "s"}?") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Add them to the current logbook, or replace everything with the contents of this file?")
+                    // Replace replaces only the flights (with their payments and tracks): what isn't in a CSV file stays.
+                    Text("Add them to the current logbook, or replace all its flights, with their payments and tracks, with the file's? Aircraft details, seat maps and settings stay.")
                     Text("Times in this file are", style = MaterialTheme.typography.labelLarge)
                     Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         for (mode in TimeMode.entries) {
@@ -958,24 +1115,7 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                             "airlines that have no icon added yet, or replace all added airline icons with them? " +
                             "Flights stay as they are."
                     } else {
-                        // "Replace all" replaces what the backup holds: flights, seat maps from backups that have them (from
-                        // 0.1.4 on, even none), and settings and airline icons only if it has them.
-                        fun list(items: List<String>) =
-                            if (items.size < 2) items.joinToString() else items.dropLast(1).joinToString(", ") + " and " + items.last()
-                        val icons = backup.icons > 0
-                        val holds = ImportCheck.contents(backup.flights, backup.tracks, backup.seatMaps, backup.settings, backup.icons)
-                        val replaced = listOfNotNull("flights", "seat maps".takeIf { backup.book }, "settings".takeIf { backup.settings }, "airline icons".takeIf { icons })
-                        val adding = listOfNotNull(
-                            "matching flights are merged",
-                            "a track goes onto a flight only if it has none".takeIf { backup.tracks > 0 },
-                            "a seat map already here isn't added again".takeIf { backup.seatMaps > 0 },
-                            "an icon goes only to an airline without an added one".takeIf { icons },
-                        )
-                        "It holds $holds. Replace the current ${list(replaced)} with it, or add to them? " +
-                            (if (icons) "" else "Airline icons stay as they are. ") +
-                            // Clauses, so a comma before the last of three or more keeps it apart from the one before.
-                            "When adding, ${if (adding.size > 2) adding.dropLast(1).joinToString(", ") + ", and " + adding.last() else list(adding)}" +
-                            (if (backup.settings) "; settings stay as they are." else ".")
+                        restoreQuestion(backup)
                     },
                 )
             },
@@ -1010,7 +1150,7 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
         AlertDialog(
             onDismissRequest = { confirmSample = false },
             title = { Text("Load sample flights?") },
-            text = { Text("Caution: this will replace all your current flights with the bundled sample data. Export your logbook first if you want to keep it.") },
+            text = { Text("This adds a bundled set of sample flights to explore Arctern with. They are deleted as any other flights are: one by one, or with all flights in the Danger zone.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmSample = false
@@ -1025,7 +1165,7 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                             message = "Failed to load sample data"
                         }
                     }
-                }) { Text("Replace") }
+                }) { Text("Load") }
             },
             dismissButton = {
                 TextButton(onClick = { confirmSample = false }) { Text("Cancel") }
@@ -1048,6 +1188,7 @@ private fun SwitchRow(title: String, text: String, checked: Boolean, onChange: (
     Row(
         Modifier.fillMaxWidth().toggleable(value = checked, onValueChange = onChange, role = Role.Switch),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp), // a gap however long the text
     ) {
         Column(Modifier.weight(1f)) {
             Text(title)
@@ -1057,13 +1198,16 @@ private fun SwitchRow(title: String, text: String, checked: Boolean, onChange: (
     }
 }
 
-/** An export: saved to a file on the phone with the button, or sent elsewhere with the share button beside it. */
+/**
+ * An export: saved to a file on the phone with the button, or sent elsewhere with the share button beside it; neither
+ * unless [enabled].
+ */
 @Composable
-private fun ExportRow(text: String, filled: Boolean, onSave: () -> Unit, shareLabel: String, onShare: () -> Unit) {
+private fun ExportRow(text: String, filled: Boolean, enabled: Boolean, onSave: () -> Unit, shareLabel: String, onShare: () -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (filled) Button(onClick = onSave, modifier = Modifier.weight(1f)) { Text(text) }
-        else OutlinedButton(onClick = onSave, modifier = Modifier.weight(1f)) { Text(text) }
-        OutlinedIconButton(onClick = onShare) { Icon(Icons.Default.Share, contentDescription = shareLabel) }
+        if (filled) Button(onClick = onSave, enabled = enabled, modifier = Modifier.weight(1f)) { Text(text) }
+        else OutlinedButton(onClick = onSave, enabled = enabled, modifier = Modifier.weight(1f)) { Text(text) }
+        OutlinedIconButton(onClick = onShare, enabled = enabled) { Icon(Icons.Default.Share, contentDescription = shareLabel) }
     }
 }
 
@@ -1178,7 +1322,7 @@ private fun FlighteraKeyField() {
     OutlinedTextField(
         value = key,
         onValueChange = { key = it; Online.setFlighteraKey(context, it) },
-        label = { Text("Your Flightera API key") },
+        label = { Text("Flightera API key") },
         singleLine = true,
         visualTransformation = if (shown) VisualTransformation.None else PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
@@ -1188,7 +1332,7 @@ private fun FlighteraKeyField() {
             }
         },
         supportingText = {
-            Text(if (key.isBlank()) "Get one at flightera.net/en/data. A free key covers the last 7 days." else "Saved in your backups with your settings.")
+            Text(if (key.isBlank()) "Get one at flightera.net/en/data. A free key covers the last 7 days." else "Kept in backups, with the settings.")
         },
         modifier = Modifier.fillMaxWidth(),
     )

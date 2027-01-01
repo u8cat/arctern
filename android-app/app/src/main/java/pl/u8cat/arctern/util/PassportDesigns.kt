@@ -151,9 +151,11 @@ object PassportDesigns {
                 val sym = s.getJSONObject(k)
                 val size = sym.getJSONArray("size")
                 Symbol(size.getDouble(0).toFloat(), size.getDouble(1).toFloat(), shapes(sym.optJSONArray("shapes")))
+                    .also { require(it.width > 0 && it.height > 0) { "Symbol $k needs a size" } }
             }
         }.orEmpty()
         val terrain = o.optJSONObject("terrain")?.let { Terrain(it.getInt("spots"), it.getInt("turns")) }
+            ?.also { require(it.spots > 0 && it.turns > 0) { "Terrain needs spots and turns" } }
         val design = Design(o.getString("id"), o.optString("name"), symbols, look(o.getJSONObject("light")), look(o.getJSONObject("dark")), terrain)
         for (l in listOf(design.light, design.dark)) {
             (l.cover + l.band + l.head + l.paper + symbols.values.flatMap { it.shapes }).filterIsInstance<Use>().forEach {
@@ -202,7 +204,8 @@ object PassportDesigns {
     private fun shape(o: JSONObject): Shape {
         fun ink() = Ink(
             o.opt("fill")?.let(::paint), o.opt("stroke")?.let(::paint), o.optDouble("strokeWidth", 1.0).toFloat(),
-            o.optJSONArray("dash")?.floats(), o.optString("cap", "butt"), o.optDouble("opacity", 1.0).toFloat(),
+            o.optJSONArray("dash")?.floats()?.also { d -> require(d.isNotEmpty() && d.size % 2 == 0 && d.all { it >= 0 } && d.any { it > 0 }) { "A dash needs on and off lengths" } },
+            o.optString("cap", "butt"), o.optDouble("opacity", 1.0).toFloat(),
         )
         return when {
             o.has("path") -> PathShape(o.getString("path"), ink(), terrain = o.optBoolean("terrain"))
@@ -222,6 +225,7 @@ object PassportDesigns {
         is String -> Solid(color(v))
         is JSONObject -> {
             val stops = v.getJSONArray("stops").let { a -> (0 until a.length()).map { a.getJSONArray(it).let { s -> s.getDouble(0).toFloat() to color(s.getString(1)) } } }
+            require(stops.size >= 2 && stops.all { it.first in 0f..1f }) { "A gradient needs two stops or more, at 0 to 1" }
             when {
                 v.has("linear") -> v.getJSONArray("linear").floats().let { Linear(it[0], it[1], it[2], it[3], stops) }
                 v.has("radial") -> v.getJSONArray("radial").floats().let { Radial(it[0], it[1], it[2], stops) }

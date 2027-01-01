@@ -306,10 +306,16 @@ object AirlineIcons {
     fun restore(context: Context, key: String, bytes: ByteArray, overwrite: Boolean, ext: String = "png"): Boolean {
         val k = key.trim().uppercase(Locale.ROOT)
         if (!validKey(k) || (!overwrite && hasOwn(k))) return false
-        return when (val icon = read(ext, bytes)) {
-            null -> false
-            is Own.Picture -> save(context, k, shaped(icon.bitmap))
-            else -> keep(context, k, icon.ext, bytes, icon)
+        return try {
+            when (val icon = read(ext, bytes)) {
+                null -> false
+                is Own.Picture -> save(context, k, shaped(icon.bitmap))
+                else -> keep(context, k, icon.ext, bytes, icon)
+            }
+        } catch (e: Exception) {
+            false // storage full, say: the restore goes on with the other icons
+        } catch (e: OutOfMemoryError) {
+            false
         }
     }
 
@@ -332,8 +338,12 @@ object AirlineIcons {
     /** Writes [bytes] to [target] whole or not at all. */
     private fun write(target: File, bytes: ByteArray): Boolean {
         val temp = File(target.path + ".tmp")
-        temp.writeBytes(bytes)
-        if (temp.renameTo(target)) return true
+        try {
+            temp.writeBytes(bytes)
+            if (temp.renameTo(target)) return true
+        } catch (e: java.io.IOException) {
+            // storage full, say: nothing written
+        }
         temp.delete()
         return false
     }

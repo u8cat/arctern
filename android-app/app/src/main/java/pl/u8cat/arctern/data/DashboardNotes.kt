@@ -41,29 +41,42 @@ object DashboardNotes {
 
     // ---------- times and status ----------
 
-    /** When [f] leaves: as it did (off the gate, else take-off), else as the user expects ([n]), else as planned. */
+    /**
+     * When [f] leaves: as it did (off the gate, else take-off), else as the user expects ([n]), else as planned; with only
+     * a date, at the end of it ([FlightTimes.leavesAt]: still to come all that day).
+     */
     fun departs(f: Flight, n: FlightNote?): Long = f.actualDepUtc ?: f.takeoffUtc ?: n?.departs ?: FlightTimes.leavesAt(f)
 
     /**
-     * When [f] gets to the gate: as it did, else as the user expects, else as planned, later by as much as it left the gate
-     * late; never before it landed. Null when nothing tells.
+     * Whether a time of day tells when [f] leaves: recorded or planned ([FlightTimes.hasDepartureTime]), or expected by the
+     * user ([n]). Without one (a flight with only a date) nothing is reckoned from its departure: no arrival by its
+     * duration, no "on the way" or "just landed" but by times recorded.
+     */
+    fun timed(f: Flight, n: FlightNote?): Boolean = n?.departs != null || FlightTimes.hasDepartureTime(f)
+
+    /**
+     * When [f] gets to the gate: as it did, else (once landed) its landing plus the usual taxi to the gate, else as the user
+     * expects, else as planned, later by as much as it left the gate late, else (with a time it leaves, [timed]) its
+     * departure plus its duration; never before it landed. Null when nothing tells.
      */
     fun arrives(f: Flight, n: FlightNote?): Long? {
         f.actualArrUtc?.let { return it }
         val late = f.actualDepUtc?.let { a -> f.depUtc?.let { p -> (a - p).coerceAtLeast(0) } } ?: 0L
-        val expected = n?.arrives ?: f.arrUtc?.plus(late)
-            ?: f.durationMinutes.takeIf { it > 0 }?.let { departs(f, n) + it * 60_000L }
+        // Landed early or late, neither the plan nor an estimate made before tells any more: the landing does.
+        val expected = f.landingUtc?.plus(TaxiTimes.DEFAULT_IN * 60_000L) ?: n?.arrives ?: f.arrUtc?.plus(late)
+            ?: f.durationMinutes.takeIf { it > 0 && timed(f, n) }?.let { departs(f, n) + it * 60_000L }
         return listOfNotNull(expected, f.landingUtc).maxOrNull()
     }
 
     /**
      * On the way at [now]: it has left, and isn't at the gate yet (by [arrives]; without one, for a day at most). A recorded
-     * gate or take-off time means it has left even when [now] is a little behind it (a clock that ticks once a minute).
+     * gate or take-off time means it has left even when [now] is a little behind it (a clock that ticks once a minute);
+     * a flight with only a date ([timed]) has left only by a time recorded.
      */
     fun onTheWay(f: Flight, n: FlightNote?, now: Long): Boolean {
         if (f.cancelled || f.actualArrUtc != null) return false
         val leaves = departs(f, n)
-        if (leaves > now && !hasLeft(f)) return false
+        if (!hasLeft(f) && (leaves > now || !timed(f, n))) return false
         val at = arrives(f, n) ?: return now - leaves < FlightTimes.UNDER_WAY_MS
         return now < at
     }
@@ -71,17 +84,29 @@ object DashboardNotes {
     /** Whether [f] has a time recorded that it can only have when it has left. */
     private fun hasLeft(f: Flight) = f.actualDepUtc != null || f.takeoffUtc != null || f.landingUtc != null || f.actualArrUtc != null
 
-    /** At the gate by [now], when it arrived ([arrives]; a recorded gate time always counts); null when not yet or unknown. */
-    fun arrivedAt(f: Flight, n: FlightNote?, now: Long): Long? =
-        if (f.cancelled) null else f.actualArrUtc ?: arrives(f, n)?.takeIf { it <= now && !onTheWay(f, n, now) }
+    /**
+     * At the gate by [now], when it arrived ([arrives]; a recorded gate time always counts); null when not yet or unknown.
+     * A flight with only a date ([timed]) has arrived only by a time recorded, not by one the user expects.
+     */
+    fun arrivedAt(f: Flight, n: FlightNote?, now: Long): Long? = when {
+        f.cancelled -> null
+        f.actualArrUtc != null -> f.actualArrUtc
+        !timed(f, n) && !hasLeft(f) -> null
+        else -> arrives(f, n)?.takeIf { it <= now && !onTheWay(f, n, now) }
+    }
 
     /** Whether [f]'s "Just landed" card shows at [now]: it arrived within [KEEP_MS], and the card wasn't put away. */
     fun justLanded(f: Flight, n: FlightNote?, now: Long): Boolean =
         n?.dismissed != true && arrivedAt(f, n, now)?.let { now - it <= KEEP_MS } == true
 
-    /** Whether [f] offers the Now buttons at [now]: from [STEPS_BEFORE_MS] before it leaves until it is at the gate. */
-    fun stepsShown(f: Flight, n: FlightNote?, now: Long): Boolean =
-        !f.cancelled && f.actualArrUtc == null && departs(f, n) - now <= STEPS_BEFORE_MS && arrivedAt(f, n, now) == null
+    /**
+     * Whether [f] offers the Now buttons at [now]: from [STEPS_BEFORE_MS] before it leaves (with only a date, before that
+     * date begins, read as UTC: it may leave any time on it) until it is at the gate.
+     */
+    fun stepsShown(f: Flight, n: FlightNote?, now: Long): Boolean {
+        val from = if (timed(f, n)) departs(f, n) else f.depLocalDate ?: f.flightDate
+        return !f.cancelled && f.actualArrUtc == null && from - now <= STEPS_BEFORE_MS && arrivedAt(f, n, now) == null
+    }
 
     /** What the Dashboard shows: the flight on top ([onTheWay] or the next), the others leaving within a week, the one just taken. */
     data class View(val top: Flight?, val topOnTheWay: Boolean, val coming: List<Flight>, val landed: Flight?)
@@ -96,10 +121,13 @@ object DashboardNotes {
         return View(top, onWay != null, coming, landed)
     }
 
-    /** [n] with the user now expecting [f] to leave at [at]: its expected arrival moves by as much. */
+    /**
+     * [n] with the user now expecting [f] to leave at [at]: its expected arrival moves by as much. A flight with only a
+     * date ([timed]) had no time to move from: its arrival stays as it was.
+     */
     fun withDeparture(f: Flight, n: FlightNote?, at: Long): FlightNote {
-        val before = n?.departs ?: f.depUtc ?: departs(f, n)
-        val arrival = (n?.arrives ?: f.arrUtc)?.plus(at - before)
+        val before = n?.departs ?: f.depUtc ?: departs(f, n).takeIf { timed(f, n) }
+        val arrival = if (before == null) n?.arrives else (n?.arrives ?: f.arrUtc)?.plus(at - before)
         return (n ?: FlightNote()).copy(departs = at, arrives = arrival)
     }
 

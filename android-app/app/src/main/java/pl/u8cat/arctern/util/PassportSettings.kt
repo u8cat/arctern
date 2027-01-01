@@ -1,6 +1,8 @@
 package pl.u8cat.arctern.util
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -28,6 +30,9 @@ object PassportSettings {
     const val PREFS = "passport_prefs"
     const val PHOTO = "passport-photo.jpg"
 
+    /** The longest surname or given names kept, in characters: what the data page has room for. */
+    const val MAX_NAME = 40
+
     var personal by mutableStateOf(false)
     var surname by mutableStateOf("")
     var givenNames by mutableStateOf("")
@@ -41,8 +46,8 @@ object PassportSettings {
     fun load(context: Context) {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         personal = p.getBoolean("personal", false)
-        surname = p.getString("surname", "").orEmpty()
-        givenNames = p.getString("givenNames", "").orEmpty()
+        surname = p.getString("surname", "").orEmpty().take(MAX_NAME)
+        givenNames = p.getString("givenNames", "").orEmpty().take(MAX_NAME)
         shown = p.getString("shown", null)?.let(::parseShown) ?: Detail.entries.toSet()
     }
 
@@ -68,9 +73,36 @@ object PassportSettings {
     /** Takes a backup's values; those it lacks stay. */
     fun fromJson(o: JSONObject) {
         if (o.has("personal")) personal = o.optBoolean("personal")
-        if (o.has("surname")) surname = o.optString("surname")
-        if (o.has("givenNames")) givenNames = o.optString("givenNames")
+        if (o.has("surname")) surname = o.optString("surname").take(MAX_NAME)
+        if (o.has("givenNames")) givenNames = o.optString("givenNames").take(MAX_NAME)
         o.optJSONArray("shown")?.let { a -> shown = parseShown((0 until a.length()).joinToString(",") { a.optString(it) }) }
+    }
+
+    /**
+     * The photo, read scaled down (by [sampleSize]) rather than whole, as one from a backup may be of any size. Null when
+     * there is none, or it can't be read or doesn't fit in memory.
+     */
+    fun readPhoto(context: Context, maxPx: Int): Bitmap? {
+        val path = photoFile(context).takeIf { it.exists() }?.path ?: return null
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(path, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sampleSize(maxOf(bounds.outWidth, bounds.outHeight), maxPx) })
+        } catch (e: OutOfMemoryError) {
+            null
+        }
+    }
+
+    /**
+     * The largest power of two to divide a picture [longer] pixels on its longer side by that leaves it at least
+     * [maxPx] long (1 for one no longer than that: read whole).
+     */
+    internal fun sampleSize(longer: Int, maxPx: Int): Int {
+        val target = maxPx.coerceAtLeast(1)
+        var sample = 1
+        while (longer / (sample * 2) >= target) sample *= 2
+        return sample
     }
 
     /** Keeps [jpeg] as the photo (null removes it). */

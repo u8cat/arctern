@@ -119,10 +119,55 @@ object Flightera {
         }
     }
 
-    /** The leg [f] flew: the one between its airports. */
-    fun pick(legs: List<Leg>, f: Flight): Leg? = legs.firstOrNull {
-        FlightMerge.sameAirport(f.departureIata, f.departureIcao, it.departureIata, it.departureIcao) &&
-            FlightMerge.sameAirport(f.arrivalIata, f.arrivalIcao, it.arrivalIata, it.arrivalIcao)
+    /**
+     * The leg [f] flew: the one between its airports, the one leaving nearest its planned departure when several are (a
+     * number flown twice that day). A flight with a stop under one number, logged as one (A → C flown A → B → C), takes
+     * the legs from its departure airport to its arrival airport as one ([through]).
+     */
+    fun pick(legs: List<Leg>, f: Flight): Leg? {
+        fun from(l: Leg) = FlightMerge.sameAirport(f.departureIata, f.departureIcao, l.departureIata, l.departureIcao)
+        fun to(l: Leg) = FlightMerge.sameAirport(f.arrivalIata, f.arrivalIcao, l.arrivalIata, l.arrivalIcao)
+        // Nearest the planned departure first; legs without a time after those with one, in Flightera's order.
+        val planned = f.depUtc
+        fun byPlanned(list: List<Leg>) = if (planned == null) list else list.sortedBy { l -> leaves(l)?.let { abs(it - planned) } ?: Long.MAX_VALUE }
+        byPlanned(legs.filter { from(it) && to(it) }).firstOrNull()?.let { return it }
+        for (first in byPlanned(legs.filter { from(it) })) {
+            val chain = mutableListOf(first)
+            while (!to(chain.last()) && chain.size < legs.size) {
+                val last = chain.last()
+                // The next leg leaves where the last one arrived, not before it got there.
+                chain += legs.firstOrNull { n ->
+                    n !in chain && FlightMerge.sameAirport(last.arrivalIata, last.arrivalIcao, n.departureIata, n.departureIcao) &&
+                        (leaves(n) == null || arrives(last) == null || leaves(n)!! >= arrives(last)!!)
+                } ?: break
+            }
+            if (chain.size > 1 && to(chain.last())) return through(chain)
+        }
+        return null
+    }
+
+    private fun leaves(l: Leg): Long? = l.gateOut ?: l.takeoff ?: l.actualDeparture
+    private fun arrives(l: Leg): Long? = l.gateIn ?: l.landing ?: l.actualArrival
+
+    /**
+     * Legs flown one after another under one number, as one: the first leg's departure (terminal, gate, times), the last
+     * leg's arrival (terminal, gate, belt, times); the aircraft only when every leg that names one names the same; a
+     * cancellation or diversion of any leg.
+     */
+    private fun through(chain: List<Leg>): Leg {
+        val first = chain.first()
+        val last = chain.last()
+        fun same(get: (Leg) -> String) = chain.map(get).filter { it.isNotEmpty() }.distinct().singleOrNull().orEmpty()
+        val off = chain.firstOrNull { it.deviation.isNotEmpty() }
+        return first.copy(
+            arrivalIata = last.arrivalIata, arrivalIcao = last.arrivalIcao,
+            arrivalTerminal = last.arrivalTerminal, arrivalGate = last.arrivalGate, baggageBelt = last.baggageBelt,
+            registration = same { it.registration }, model = same { it.model },
+            status = if (chain.any { it.status == "canc" }) "canc" else last.status,
+            deviation = off?.deviation.orEmpty(), divertedTo = off?.divertedTo.orEmpty(),
+            landing = last.landing, actualArrival = last.actualArrival, actualArrivalEstimated = last.actualArrivalEstimated,
+            gateIn = last.gateIn, gateInQuality = last.gateInQuality,
+        )
     }
 
     /** [flight]: the flight with Flightera's values put in, where it has them; [notes]: what wasn't used, and why. */
@@ -142,8 +187,13 @@ object Flightera {
         val landing = leg.landing ?: leg.actualArrival.takeIf { !leg.actualArrivalEstimated && leg.deviation.isEmpty() }
         val gateOut = leg.gateOut.takeIf { leg.gateOutQuality != "rough" }
         val gateIn = leg.gateIn.takeIf { leg.gateInQuality != "rough" }
-        if ((leg.gateOut != null && gateOut == null) || (leg.gateIn != null && gateIn == null)) {
-            notes += "Flightera's gate times for this flight are rough estimates, so they weren't used."
+        // Named one by one: the other gate time may well have been used.
+        val outLeft = leg.gateOut != null && gateOut == null
+        val inLeft = leg.gateIn != null && gateIn == null
+        when {
+            outLeft && inLeft -> notes += "Flightera's gate times for this flight are rough estimates, so they weren't used."
+            outLeft -> notes += "Flightera's gate-out time is a rough estimate, so it wasn't used."
+            inLeft -> notes += "Flightera's gate-in time is a rough estimate, so it wasn't used."
         }
         val depTerminal = terminal(leg.departureTerminal)
         val arrTerminal = terminal(leg.arrivalTerminal)
@@ -160,7 +210,7 @@ object Flightera {
             registration = leg.registration.ifEmpty { f.registration },
             aircraftType = if (f.aircraftType.isBlank() && f.aircraftName.isBlank()) leg.model else f.aircraftType,
         )
-        if (f.flightNumber.isNotBlank() && leg.flightNumber.isNotEmpty() && code(leg.flightNumber) != code(f.flightNumber)) {
+        if (codeshare(f, leg)) {
             c = c.copy(
                 operatingFlightNumber = leg.flightNumber,
                 operatingAirlineCode = leg.airlineIata.ifEmpty { leg.airlineIcao },
@@ -205,6 +255,21 @@ object Flightera {
         return Merge(saved, proposed)
     }
 
+    /**
+     * What [saved] filled in of [stored], by name: a terminal, gate or runway on its own ("Departure gate"), not the
+     * whole group it is compared in ([FlightFields]'s "Departure terminal, gate, runway").
+     */
+    fun filled(stored: Flight, saved: Flight): List<String> = FlightFields.differing(stored, saved).flatMap { field ->
+        val parts = when (field.key) {
+            FlightFields.Key.DEPARTURE_INFO ->
+                listOf("Departure terminal" to Flight::depTerminal, "Departure gate" to Flight::depGate, "Departure runway" to Flight::depRunway)
+            FlightFields.Key.ARRIVAL_INFO ->
+                listOf("Arrival terminal" to Flight::arrTerminal, "Arrival gate" to Flight::arrGate, "Arrival runway" to Flight::arrRunway)
+            else -> null
+        }
+        parts?.filter { (_, value) -> value(stored).trim() != value(saved).trim() }?.map { it.first } ?: listOf(field.label)
+    }
+
     /** A terminal as Flightera may give it, "Hongqiao(T2)": the part in brackets, else the whole. */
     internal fun terminal(text: String): String =
         Regex("""\(([^()]+)\)\s*$""").find(text.trim())?.groupValues?.get(1)?.trim() ?: text.trim()
@@ -214,6 +279,25 @@ object Flightera {
         val g = text.trim()
         val isTerminal = Regex("""(?i)^(T\d+|terminal\b.*)$""").matches(g) || (terminal.isNotEmpty() && g.equals(terminal, ignoreCase = true))
         return if (isTerminal) "" else g
+    }
+
+    /**
+     * Whether [leg], found under [f]'s number, flew as a codeshare: under another airline's number. A number's airline is
+     * its code, with the other code (IATA or ICAO) the flight, or the leg, gives its airline when one of them is that
+     * code: "DLH400" and "LH400" are both Lufthansa's. Another number of the same airline isn't a codeshare.
+     */
+    internal fun codeshare(f: Flight, leg: Leg): Boolean {
+        val mine = code(f.flightNumber)
+        val theirs = code(leg.flightNumber)
+        if (mine.isEmpty() || theirs.isEmpty() || mine == theirs) return false
+        fun airline(number: String, iata: String, icao: String): Set<String> {
+            val designator = pl.u8cat.arctern.data.Enricher.designator(number) ?: return emptySet()
+            val codes = setOf(iata, icao).map { it.trim().uppercase(Locale.ROOT) }.filter { it.isNotEmpty() }.toSet()
+            return if (designator in codes) codes else setOf(designator)
+        }
+        val a = airline(mine, f.airlineIata, f.airlineIcao)
+        val b = airline(theirs, leg.airlineIata, leg.airlineIcao)
+        return a.isEmpty() || b.isEmpty() || a.none { it in b }
     }
 
     /** A flight number to ask for and compare: no spaces, upper case, no zeros before its number ("LH0400" is "LH400"). */

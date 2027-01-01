@@ -30,6 +30,20 @@ object Milestones {
         else -> "th"
     }
 
+    /** [country] as it reads in a sentence: "the" before the names that take it ("the United States", "the Netherlands"). */
+    fun countryInText(country: String): String {
+        val c = country.trim()
+        val takesThe = c.startsWith("United ") || c.endsWith(" Islands") || c.endsWith(" Republic") || c.startsWith("Republic of") ||
+            c in setOf("Netherlands", "Philippines", "Bahamas", "Maldives", "Gambia", "Comoros", "Seychelles", "Vatican City")
+        return if (takesThe) "the $c" else c
+    }
+
+    /** A cabin as it reads in a sentence: the usual ones with "class" ("First class", "Premium Economy class"). */
+    fun cabinInText(cabin: String): String {
+        val c = cabin.trim()
+        return if (c.lowercase(Locale.ROOT) in setOf("economy", "premium economy", "business", "first")) "$c class" else c
+    }
+
     /** Milestones of [flights] (flights taken: past, not cancelled), oldest first; a codeshare's airline as [codeshare] picks it. */
     fun of(flights: List<Flight>, ref: ReferenceData?, codeshare: Codeshare = CardSettings.codeshare): List<Milestone> {
         val out = mutableListOf<Milestone>()
@@ -54,7 +68,7 @@ object Milestones {
             if (before < MOON_KM && km >= MOON_KM) out += Milestone(f, Kind.DISTANCE, "Flown the distance to the Moon")
 
             for (country in listOf(f.departureCountry, f.arrivalCountry)) {
-                if (country.isNotEmpty() && countries.add(country) && !first) out += Milestone(f, Kind.NEW_COUNTRY, "First time in $country")
+                if (country.isNotEmpty() && countries.add(country) && !first) out += Milestone(f, Kind.NEW_COUNTRY, "First time in ${countryInText(country)}")
             }
             for ((iata, icao, city) in listOf(Triple(f.departureIata, f.departureIcao, f.departureCity), Triple(f.arrivalIata, f.arrivalIcao, f.arrivalCity))) {
                 val code = names.of(iata, icao) // an end without a code is no airport to count
@@ -68,7 +82,7 @@ object Milestones {
             val type = f.aircraftName.ifEmpty { f.aircraftType }
             if (type.isNotEmpty() && aircraft.add(type) && !first) out += Milestone(f, Kind.NEW_AIRCRAFT, "First $type flight")
             val cabin = f.cabinClass.trim()
-            if (cabin.isNotEmpty() && classes.add(cabin.lowercase(Locale.ROOT)) && !first) out += Milestone(f, Kind.NEW_CLASS, "First time in $cabin")
+            if (cabin.isNotEmpty() && classes.add(cabin.lowercase(Locale.ROOT)) && !first) out += Milestone(f, Kind.NEW_CLASS, "First time in ${cabinInText(cabin)}")
             val tail = f.registration.trim().uppercase(Locale.ROOT)
             if (tail.isNotEmpty()) {
                 val times = (tails[tail] ?: 0) + 1

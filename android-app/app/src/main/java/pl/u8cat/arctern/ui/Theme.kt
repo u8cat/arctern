@@ -40,6 +40,16 @@ private val Dark = darkColorScheme(
     outlineVariant = Color(0xFF233248),
     error = Color(0xFFF87171),
     onError = Color(0xFF08101F),
+    // The roles Material's components use on their own (selected segmented buttons, sheets, switches, snackbars),
+    // from this palette: Material's defaults are purple.
+    secondaryContainer = Color(0xFF1E3A8A),
+    onSecondaryContainer = Color(0xFFDBEAFE),
+    surfaceContainerLowest = Color(0xFF0B1220),
+    surfaceContainerLow = Color(0xFF141D2C),
+    surfaceContainerHighest = Color(0xFF1E293B),
+    inverseSurface = Color(0xFFE2E8F0),
+    inverseOnSurface = Color(0xFF141D2C),
+    inversePrimary = Color(0xFF1D4ED8),
 )
 
 // The same palette by day: the accents darkened enough to read on white.
@@ -64,6 +74,14 @@ private val Light = lightColorScheme(
     outlineVariant = Color(0xFFE2E8F0),
     error = Color(0xFFDC2626),
     onError = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFDBEAFE),
+    onSecondaryContainer = Color(0xFF1E3A8A),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFFFFFFF),
+    surfaceContainerHighest = Color(0xFFE2E8F0),
+    inverseSurface = Color(0xFF1E293B),
+    inverseOnSurface = Color(0xFFE2E8F0),
+    inversePrimary = Color(0xFF60A5FA),
 )
 
 /** Light or dark: as the system is set, or always one of them. */

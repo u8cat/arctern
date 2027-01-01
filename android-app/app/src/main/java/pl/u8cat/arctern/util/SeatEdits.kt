@@ -115,9 +115,20 @@ object SeatEdits {
         return if (seats.isEmpty() || !fits(d, picked, seats)) null else replaced(d, picked, seats).takeIf { clear(d, it, deck, type) }
     }
 
-    /** [picked] seats of [d] changed by [change] where they stand (their cabin, angle, facing, marks). */
+    /** [picked] seats of [d] changed by [change] where they stand (their cabin, angle, facing, marks), unchecked. */
     fun changed(d: Deck, picked: Set<String>, change: (Seat) -> Seat): Deck =
         d.copy(seats = d.seats.map { if (it.label in picked) change(it).copy(row = it.row, letter = it.letter, x = it.x, y = it.y, w = it.w, h = it.h) else it })
+
+    /**
+     * [picked] seats of [d] ([deck] of a [type], for its walls) turned or facing the other way by [change] where they
+     * stand ([changed]); null when their solid parts would then stand over another seat's or a box, or the walls would
+     * cut them ([clear]): saving would drop a seat standing over another.
+     */
+    fun turned(d: Deck, picked: Set<String>, deck: Int = SeatMap.MAIN, type: String = "", change: (Seat) -> Seat): Deck? {
+        val next = changed(d, picked, change)
+        val seats = next.seats.filter { it.label in picked }
+        return next.takeIf { seats.isNotEmpty() && fits(d, picked, seats) && clear(d, it, deck, type) }
+    }
 
     /** [picked] seats of [map]'s [deck] in rows [by] further on (back with less than 0); null when a number would be taken or out of bounds. */
     fun renumbered(map: SeatMap, deck: Int, picked: Set<String>, by: Int): SeatMap? {
@@ -266,19 +277,36 @@ object SeatEdits {
 
     /**
      * [d] with [side]'s room (0 left, 1 right, 2 front, 3 back) [by] cells more (less with less than 0), whatever size
-     * that makes it; at the front and left, what is there moves with the wall. On a [bare] deck, whose room is measured
-     * to its middle, the opposite side's room changes as much: the side changed has the room asked for, and the deck
-     * stays centered.
+     * that makes it; at the front and left, what is there moves with the wall, and what then reaches past the front or
+     * back stops there ([clamped]). On a [bare] deck, whose room is measured to its middle, the opposite side's room
+     * changes as much: the side changed has the room asked for, and the deck stays centered.
      */
     fun grownAt(d: Deck, side: Int, by: Int): Deck {
         val both = if (bare(d)) by else 0
-        return when (side) {
-            0 -> shifted(d.copy(width = d.width + by + both), by, 0)
-            1 -> shifted(d.copy(width = d.width + by + both), both, 0)
-            2 -> shifted(d.copy(length = d.length + by + both), 0, by)
-            else -> shifted(d.copy(length = d.length + by + both), 0, both)
-        }
+        return clamped(
+            when (side) {
+                0 -> shifted(d.copy(width = d.width + by + both), by, 0)
+                1 -> shifted(d.copy(width = d.width + by + both), both, 0)
+                2 -> shifted(d.copy(length = d.length + by + both), 0, by)
+                else -> shifted(d.copy(length = d.length + by + both), 0, both)
+            },
+        )
     }
+
+    /**
+     * [d]'s exit doors, wing, nose and tail kept on it after its front or back moved: a door or the wing reaching past
+     * the front or back stops there (gone when none of it is left); walls reaching the full width ahead of the front, or
+     * narrowing into the tail from behind the back, are straight walls; a nose reaching the full width behind the back
+     * does so at its last cell, a narrowing starting ahead of the front at its first. Left as they were, saving would
+     * move or drop them ([SeatMap.normalized]), and with a nose or tail of the map's own dropped (one set to straight
+     * walls too), its type's would come back.
+     */
+    private fun clamped(d: Deck): Deck = d.copy(
+        doors = d.doors.mapNotNull { o -> maxOf(o.y, 0).let { y -> SeatMap.Door(o.right, y, minOf(o.y + o.h, d.length) - y) }.takeIf { it.h > 0 } },
+        wing = d.wing?.let { maxOf(it.first, 0)..minOf(it.last, d.length - 1) }?.takeIf { !it.isEmpty() },
+        nose = d.nose?.let { if (it.to < 1) SeatMap.Nose(1, 1f) else it.copy(to = minOf(it.to, d.length - 1)) },
+        tail = d.tail?.let { if (it.from >= d.length) SeatMap.Taper(d.length - 1, 1f) else it.copy(from = maxOf(it.from, 0)) },
+    )
 
     /**
      * [d] with [side]'s room (0 left, 1 right, 2 front, 3 back) [by] cells more (less with less than 0) ([grownAt]); null

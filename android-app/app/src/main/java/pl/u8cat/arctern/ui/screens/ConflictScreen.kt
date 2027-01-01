@@ -128,10 +128,10 @@ internal fun ConflictDialog(
         },
         confirmButton = {
             Column(horizontalAlignment = Alignment.End) {
-                TextButton(onClick = { onChoice(FlightMerge.Choice.KEEP_EXISTING) }) { Text("Keep Existing") }
+                TextButton(onClick = { onChoice(FlightMerge.Choice.KEEP_EXISTING) }) { Text("Keep existing") }
                 TextButton(onClick = { onChoice(FlightMerge.Choice.OVERRIDE) }) { Text("Override") }
-                TextButton(onClick = onEdit) { Text("Edit Flight Info") }
-                TextButton(onClick = { onChoice(FlightMerge.Choice.KEEP_BOTH) }) { Text("Keep Both") }
+                TextButton(onClick = onEdit) { Text("Edit flight info") }
+                TextButton(onClick = { onChoice(FlightMerge.Choice.KEEP_BOTH) }) { Text("Keep both") }
             }
         },
     )
@@ -161,7 +161,7 @@ internal fun ConflictScreen(
     Scaffold(
         topBar = {
             ScreenTopBar(
-                title = "Resolve Conflict",
+                title = "Resolve conflict",
                 navigationIcon = {
                     IconButton(onClick = onCancel, modifier = Modifier.size(32.dp)) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")

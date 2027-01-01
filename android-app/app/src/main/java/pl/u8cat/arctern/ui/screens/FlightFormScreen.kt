@@ -21,7 +21,9 @@ import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -75,6 +77,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshots.SnapshotStateList
+import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.Modifier
@@ -122,16 +128,25 @@ internal fun AutoCompleteField(
     var expanded by remember { mutableStateOf(false) }
     var fieldWidth by remember { mutableStateOf(0.dp) }
     val density = LocalDensity.current
+    // The text with the cursor where the user puts it; a text set from outside (an entry picked from the list, the
+    // airports swapped) gets the cursor at its end, so that what is typed next goes after it, not into its middle.
+    var typed by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
+    val shown = if (typed.text == value) typed else TextFieldValue(value, TextRange(value.length))
+    // Open while typing, and on a tap on the field or its arrow, whatever its text (a code typed in full as well).
+    val open = expanded && enabled
     ExposedDropdownMenuBox(
-        expanded = expanded && enabled,
+        expanded = open,
         onExpandedChange = { expanded = it && enabled },
         modifier = modifier,
     ) {
         OutlinedTextField(
-            value = value,
+            value = shown,
             onValueChange = {
-                onChange(it)
-                expanded = it.isNotBlank()
+                typed = it
+                if (it.text != value) { // not the cursor moved
+                    onChange(it.text)
+                    expanded = it.text.isNotBlank()
+                }
             },
             label = { Text(label) },
             singleLine = true,
@@ -143,12 +158,12 @@ internal fun AutoCompleteField(
                 .menuAnchor(MenuAnchorType.PrimaryEditable)
                 .onFocusChanged { if (!it.isFocused) expanded = false }
                 .onSizeChanged { fieldWidth = with(density) { it.width.toDp() } },
-            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = open) },
         )
         // As wide as the field, or wider for a suggestion that needs it, up to a menu's widest: a narrow field's
         // ("A332 · Airbus A330-200" under a type code) in full. One longer still takes two lines.
         ExposedDropdownMenu(
-            expanded = expanded && enabled,
+            expanded = open,
             onDismissRequest = { expanded = false },
             modifier = Modifier.widthIn(min = fieldWidth),
             matchTextFieldWidth = false,
@@ -289,11 +304,84 @@ internal fun planeSuggestions(ref: ReferenceData): List<String> =
         .distinctBy { (_, code) -> code }
         .map { (p, code) -> "$code · ${p.name}" }
 
-/** A flight number's digits, without the airline code before them: "400" of "LH400", "8888" of "3U8888". */
+/**
+ * A flight number's digits, and the letter after them if any, without the airline code before them: "400" of "LH400",
+ * "8888" of "3U8888", "400A" of "LH400A".
+ */
 internal fun flightDigitsOf(flightNumber: String): String {
     val n = flightNumber.trim().uppercase(Locale.ROOT)
-    return n.removePrefix(Enricher.designator(n).orEmpty()).filter(Char::isDigit).take(4)
+    return numberPart(n.removePrefix(Enricher.designator(n).orEmpty()))
 }
+
+/**
+ * The airline code before a flight number's digits in the form: the stored number's ([kept]) while the airline field is
+ * as it was ([unchanged]); else the code of the airline in the field (picked, or typed as a code), none for a name
+ * without one. Never the earlier airline's: enriching would take the airline back from the number.
+ */
+internal fun numberDesignator(airline: String, unchanged: Boolean, kept: String): String =
+    if (unchanged) kept else fieldCode(airline, 2, 3)
+
+/**
+ * The flight number field's text while no airline is set, [typed] over [before]: an airline code typed before the
+ * digits ("XX901", "3U8888", "CSN1234", as [Enricher.designator] reads one) comes off as the airline's code, the rest
+ * read as the number ([numberPart]); else letters typed before the digits (a code still being typed: "XX") stay in the
+ * field, up to 3, and the digits are read as the number. Letters typed before digits already there ("X" before "901")
+ * make no code with the first of them ("X9"): such a code is taken once its letters are typed. The code is null when
+ * none was typed.
+ */
+internal fun numberWithCode(typed: String, before: String = ""): Pair<String?, String> {
+    val clean = typed.uppercase(Locale.ROOT).filter { it in 'A'..'Z' || it in '0'..'9' }
+    val letters = clean.takeWhile { it in 'A'..'Z' }.take(3)
+    val t = letters + clean.dropWhile { it in 'A'..'Z' }
+    val inserted = before.firstOrNull()?.isDigit() == true && t.length > before.length && t.endsWith(before)
+    val code = Enricher.designator(t)?.takeUnless { inserted && it.any(Char::isDigit) }
+    if (code != null) return code to numberPart(t.removePrefix(code))
+    return null to letters + numberPart(t.drop(letters.length))
+}
+
+/**
+ * Where the time picker of [kind] starts, in minutes after midnight: at its time, else at its side's planned time, else
+ * at another time of that side, else at one of the other side (the planned one first), else at noon. [clocks]: the
+ * form's times in FlightTimes.Kind order, null where there is none.
+ */
+internal fun pickerStart(kind: FlightTimes.Kind, clocks: List<Int?>): Int {
+    fun sideOrder(departure: Boolean) = FlightTimes.Kind.entries.filter { it.departureSide == departure }
+        .sortedBy { if (it == FlightTimes.Kind.SCHEDULED_DEPARTURE || it == FlightTimes.Kind.SCHEDULED_ARRIVAL) 0 else 1 }
+    return (listOf(kind) + sideOrder(kind.departureSide) + sideOrder(!kind.departureSide))
+        .firstNotNullOfOrNull { clocks.getOrNull(it.ordinal) } ?: (12 * 60)
+}
+
+/**
+ * What a flight number field keeps of the text typed in it: up to four digits, then an optional letter ("400A"), in
+ * capitals; anything else is left out.
+ */
+internal fun numberPart(typed: String): String {
+    val out = StringBuilder()
+    for (c in typed.uppercase(Locale.ROOT)) {
+        if (c in '0'..'9' && out.length < 4) out.append(c)
+        else if (c in 'A'..'Z' && out.isNotEmpty()) return out.append(c).toString() // the letter ends it
+    }
+    return out.toString()
+}
+
+/**
+ * The code a code-and-name field stands for, [minLen] to [maxLen] characters, else "" (a name). An entry picked from
+ * its list ("MCT · Muscat (Oman)", "B73J · Boeing BBJ (737)", "AU · Aigle Azur (1946)") by the code before " · ", never
+ * the country, type or year in brackets after it; other text as an import reads it ([Csv.extractCode]). Airline codes
+ * have 2 (IATA) or 3 (ICAO) characters: a longer word typed ("Wizz", "Jet2") is a name.
+ */
+internal fun fieldCode(text: String, minLen: Int = 3, maxLen: Int = 4): String {
+    fun isCode(s: String) = s.length in minLen..maxLen && s.all { it.isLetterOrDigit() }
+    val head = text.trim().substringBefore(" · ", missingDelimiterValue = "").trim()
+    if (isCode(head)) return head.uppercase(Locale.ROOT)
+    return Csv.extractCode(text, minLen, maxLen)
+}
+
+/** A list of texts kept in saved state: over a tab switch, a configuration change or the app being ended in the background. */
+internal val TextListSaver = listSaver<SnapshotStateList<String>, String>(save = { it.toList() }, restore = { it.toMutableStateList() })
+
+/** The same for dates, null where there is none. */
+private val DateListSaver = listSaver<SnapshotStateList<Long?>, Long?>(save = { it.toList() }, restore = { it.toMutableStateList() })
 
 /**
  * Every currency as "CNY · Chinese Yuan": those in [used] first (the logbook's, most used first), then the major ones
@@ -331,103 +419,114 @@ fun FlightFormScreen(
     // A new flight is on today's date where the user is.
     val today = java.time.LocalDate.now()
 
-    var flightDate by remember { mutableLongStateOf(editing?.flightDate ?: utcDateMillis(today.year, today.monthValue - 1, today.dayOfMonth)) }
-    // The flight number as typed: its digits only. The airline's code goes before them (see `designator`).
-    var flightDigits by remember { mutableStateOf(editing?.flightNumber?.let { flightDigitsOf(it) } ?: "") }
+    // Everything typed is kept in saved state (rememberSaveable), so that a tab switch, a configuration change or the
+    // app being ended in the background leaves the form as it was.
+    var flightDate by rememberSaveable { mutableLongStateOf(editing?.flightDate ?: utcDateMillis(today.year, today.monthValue - 1, today.dayOfMonth)) }
+    // The flight number as typed: its digits (and a letter after them). The airline's code goes before them (see `designator`).
+    val digitsShown = remember(editing) { editing?.flightNumber?.let { flightDigitsOf(it) } ?: "" }
+    var flightDigits by rememberSaveable { mutableStateOf(digitsShown) }
     // What the airline, airport and aircraft fields start with: left as they are, the flight keeps its codes, names and
     // what goes with them (read anew only once changed), so a short name ("KLM") isn't taken for a code.
     val airlineShown = remember(editing) { editing?.let { it.airlineName.ifEmpty { it.airlineIata } } ?: "" }
     val depShown = remember(editing) { editing?.let { Format.code(it.departureIata, it.departureIcao) } ?: "" }
     val arrShown = remember(editing) { editing?.let { Format.code(it.arrivalIata, it.arrivalIcao) } ?: "" }
     val aircraftShown = remember(editing) { editing?.let { it.aircraftName.ifEmpty { it.aircraftType } } ?: "" }
-    var airline by remember { mutableStateOf(airlineShown) }
-    var dep by remember { mutableStateOf(depShown) }
-    var arr by remember { mutableStateOf(arrShown) }
-    var aircraft by remember { mutableStateOf(aircraftShown) }
-    var registration by remember { mutableStateOf(editing?.registration ?: "") }
-    var seat by remember { mutableStateOf(editing?.seatNumber ?: "") }
-    var cabinClass by remember { mutableStateOf(editing?.cabinClass ?: "") }
-    var seatType by remember { mutableStateOf(editing?.seatType ?: "") }
-    var flightReason by remember { mutableStateOf(editing?.flightReason ?: "") }
-    var notes by remember { mutableStateOf(editing?.notes ?: "") }
-    var dataSource by remember { mutableStateOf(editing?.dataSource ?: "") }
-    var confirmed by remember { mutableStateOf(editing?.confirmed ?: false) }
+    var airline by rememberSaveable { mutableStateOf(airlineShown) }
+    var dep by rememberSaveable { mutableStateOf(depShown) }
+    var arr by rememberSaveable { mutableStateOf(arrShown) }
+    var aircraft by rememberSaveable { mutableStateOf(aircraftShown) }
+    var registration by rememberSaveable { mutableStateOf(editing?.registration ?: "") }
+    var seat by rememberSaveable { mutableStateOf(editing?.seatNumber ?: "") }
+    var cabinClass by rememberSaveable { mutableStateOf(editing?.cabinClass ?: "") }
+    var seatType by rememberSaveable { mutableStateOf(editing?.seatType ?: "") }
+    var flightReason by rememberSaveable { mutableStateOf(editing?.flightReason ?: "") }
+    var notes by rememberSaveable { mutableStateOf(editing?.notes ?: "") }
+    var dataSource by rememberSaveable { mutableStateOf(editing?.dataSource ?: "") }
+    var confirmed by rememberSaveable { mutableStateOf(editing?.confirmed ?: false) }
     // Times are typed in the user's time mode, unless this flight's stored times can only be shown the other way: a
-    // UTC time whose airport offset is unknown, or a local time still waiting for its airport's time zone.
-    val timeInUtc = remember {
+    // UTC time whose airport offset is unknown, or a local time still waiting for its airport's time zone. Kept, so a
+    // mode changed in Settings meanwhile doesn't read the times typed the other way.
+    val timeInUtc = rememberSaveable {
         val inUtc = Units.time == TimeMode.UTC
         val stored = editing?.let { f -> FlightTimes.Kind.entries.mapNotNull { FlightTimes.clock(f, it, inUtc) } }
         stored?.firstOrNull { it.utc != inUtc }?.utc ?: inUtc
     }
-    // One "HH:MM" text per time, in FlightTimes.Kind order.
-    val times = remember {
-        mutableStateListOf(*FlightTimes.Kind.entries.map { kind ->
+    // One "HH:MM" text per time, in FlightTimes.Kind order: as the flight had them, and as typed.
+    val timesAtStart = remember {
+        FlightTimes.Kind.entries.map { kind ->
             editing?.let { FlightTimes.clock(it, kind, timeInUtc) }?.let { Format.clock24(it.hour, it.minute) } ?: ""
-        }.toTypedArray())
+        }
     }
-    val timesAtStart = remember { times.toList() }
-    var depTerminal by remember { mutableStateOf(editing?.depTerminal ?: "") }
-    var depGate by remember { mutableStateOf(editing?.depGate ?: "") }
-    var depRunway by remember { mutableStateOf(editing?.depRunway ?: "") }
-    var arrTerminal by remember { mutableStateOf(editing?.arrTerminal ?: "") }
-    var arrGate by remember { mutableStateOf(editing?.arrGate ?: "") }
-    var arrRunway by remember { mutableStateOf(editing?.arrRunway ?: "") }
-    var baggageBelt by remember { mutableStateOf(editing?.baggageBelt ?: "") }
-    var booking by remember { mutableStateOf(editing?.bookingReference ?: "") }
+    val times = rememberSaveable(saver = TextListSaver) { timesAtStart.toMutableStateList() }
+    var depTerminal by rememberSaveable { mutableStateOf(editing?.depTerminal ?: "") }
+    var depGate by rememberSaveable { mutableStateOf(editing?.depGate ?: "") }
+    var depRunway by rememberSaveable { mutableStateOf(editing?.depRunway ?: "") }
+    var arrTerminal by rememberSaveable { mutableStateOf(editing?.arrTerminal ?: "") }
+    var arrGate by rememberSaveable { mutableStateOf(editing?.arrGate ?: "") }
+    var arrRunway by rememberSaveable { mutableStateOf(editing?.arrRunway ?: "") }
+    var baggageBelt by rememberSaveable { mutableStateOf(editing?.baggageBelt ?: "") }
+    var booking by rememberSaveable { mutableStateOf(editing?.bookingReference ?: "") }
     // How it was paid: one payment in the plain Price, Currency and Paid on fields, or every payment in full
     // ("Advanced"), which a flight opens with when its payments say more than one amount, currency and date can.
     val simplePayment = editing?.payments?.singleOrNull()?.takeIf { !it.hasDetails }
-    var advanced by remember { mutableStateOf(editing?.payments.orEmpty().let { it.size > 1 || it.any { p -> p.hasDetails } }) }
-    var drafts by remember { mutableStateOf(if (advanced) editing?.payments.orEmpty().map(PaymentDraft::of) else emptyList()) }
-    var price by remember { mutableStateOf(simplePayment?.let { Format.fieldAmount(it.amount) } ?: "") }
-    var priceCurrency by remember { mutableStateOf(simplePayment?.currency.orEmpty().ifEmpty { Units.currency }) } // else the setting's
-    var priceDate by remember { mutableStateOf(simplePayment?.date) }
-    var cancelled by remember { mutableStateOf(editing?.cancelled ?: false) }
+    var advanced by rememberSaveable { mutableStateOf(editing?.payments.orEmpty().let { it.size > 1 || it.any { p -> p.hasDetails } }) }
+    var drafts by rememberSaveable(stateSaver = PaymentDraftsSaver) {
+        mutableStateOf(if (advanced) editing?.payments.orEmpty().map(PaymentDraft::of) else emptyList())
+    }
+    var price by rememberSaveable { mutableStateOf(simplePayment?.let { Format.fieldAmount(it.amount) } ?: "") }
+    var priceCurrency by rememberSaveable { mutableStateOf(simplePayment?.currency.orEmpty().ifEmpty { Units.currency }) } // else the setting's
+    var priceDate by rememberSaveable { mutableStateOf(simplePayment?.date) }
+    var cancelled by rememberSaveable { mutableStateOf(editing?.cancelled ?: false) }
     // Continues the trip of the flight before it; split and merged in My Flights, set by the rule for a new flight.
     val grouped = editing?.grouped ?: false
-    var estimated by remember { mutableStateOf(editing?.scheduledEstimated ?: false) }
+    // In a trip, after its first flight: its booking and price are the trip's. A cancelled flight may keep `grouped`,
+    // but is no part of a trip: ticking Cancelled here frees them at once.
+    val inTrip = tripFirst != null && !cancelled
+    var estimated by rememberSaveable { mutableStateOf(editing?.scheduledEstimated ?: false) }
     // Each time's date as picked (UTC-midnight millis of the date in the zone the times are typed in), in
     // FlightTimes.Kind order, or null: automatic, following the flight date and the other times (FlightTimes.formDates).
     // An existing flight starts with its stored dates, which turn automatic below where the rules give them anyway, so
     // that they move along with later changes.
-    val pickedDates = remember {
-        mutableStateListOf(*FlightTimes.Kind.entries.map { kind ->
+    val datesAtStart = remember {
+        FlightTimes.Kind.entries.map { kind ->
             editing?.let { f -> FlightTimes.clock(f, kind, timeInUtc)?.let { f.flightDate + it.dayShift * DAY_MS } }
-        }.toTypedArray())
+        }
     }
-    val datesAtStart = remember { pickedDates.toList() }
-    var datesChecked by remember { mutableStateOf(editing == null) }
-    var divertedTo by remember { mutableStateOf(editing?.divertedTo ?: "") }
+    val pickedDates = rememberSaveable(saver = DateListSaver) { datesAtStart.toMutableStateList() }
+    var datesChecked by rememberSaveable { mutableStateOf(editing == null) }
+    var divertedTo by rememberSaveable { mutableStateOf(editing?.divertedTo ?: "") }
     val operatingShown = remember(editing) { editing?.let { it.operatingAirlineCode.ifEmpty { it.operatingAirlineName } } ?: "" }
-    var operatingAirline by remember { mutableStateOf(operatingShown) }
-    // Its digits only, as the flight number's: the operating airline's code goes before them (see `operatingDesignator`).
-    var operatingDigits by remember { mutableStateOf(editing?.operatingFlightNumber?.let { flightDigitsOf(it) } ?: "") }
+    var operatingAirline by rememberSaveable { mutableStateOf(operatingShown) }
+    // Its digits (and letter) only, as the flight number's: the operating airline's code goes before them (see
+    // `operatingDesignator`).
+    val operatingDigitsShown = remember(editing) { editing?.operatingFlightNumber?.let { flightDigitsOf(it) } ?: "" }
+    var operatingDigits by rememberSaveable { mutableStateOf(operatingDigitsShown) }
 
     val airportOpts = remember(ref) { ref?.let { airportSuggestions(it) } ?: emptyList() }
     // The airlines of the flight's date: ended ones too, under the name they had then.
     val airlineOpts = remember(ref, flightDate) { ref?.let { airlineSuggestions(it, flightDate) } ?: emptyList() }
     val currencyOpts = remember(usedCurrencies) { currencySuggestions(usedCurrencies) }
-    // The airline code before the flight number's digits: the airline picked (or typed as a code), else the one the
-    // flight number had, else the flight's airline code.
+    // The airline code before the flight number's digits: while the airline field is as it was, the one the flight
+    // number had, else the flight's airline code; once changed, the airline's picked (or typed as a code), none for a
+    // name without one.
     val keptDesignator = remember(editing) {
         editing?.let { Enricher.designator(it.flightNumber) ?: it.airlineIata.ifEmpty { it.airlineIcao } }.orEmpty()
     }
-    val designator = if (editing != null && airline == airlineShown) keptDesignator
-    else Csv.extractCode(airline, 2).takeIf { it.length in 2..3 } ?: keptDesignator
-    // The same for the operating flight number: the operating airline picked (or typed as a code), else the code its
-    // number had, else the operating airline's code.
+    val designator = numberDesignator(airline, editing != null && airline == airlineShown, keptDesignator)
+    // The same for the operating flight number: the code its number had, else the operating airline's code; once the
+    // operating airline is changed, its own.
     val keptOperatingDesignator = remember(editing) {
         editing?.let { Enricher.designator(it.operatingFlightNumber) ?: it.operatingAirlineCode }.orEmpty()
     }
-    val operatingDesignator = if (editing != null && operatingAirline == operatingShown) keptOperatingDesignator
-    else Csv.extractCode(operatingAirline, 2).takeIf { it.length in 2..3 } ?: keptOperatingDesignator
-    val operatingNumber = if (operatingDigits.isEmpty()) "" else operatingDesignator + operatingDigits
+    val operatingDesignator = numberDesignator(operatingAirline, editing != null && operatingAirline == operatingShown, keptOperatingDesignator)
+    // No operating flight number without an operating airline: clearing the airline drops it.
+    val operatingNumber = if (operatingDigits.isEmpty() || operatingAirline.isBlank()) "" else operatingDesignator + operatingDigits
     // The price's currency as a code: picked from the list, or typed ("eur"); blank when what is typed isn't one.
     fun currencyCode(): String = priceCurrency.trim().uppercase(Locale.ROOT).takeIf { it.matches(Regex("[A-Z]{3}")) }.orEmpty()
     val planeOpts = remember(ref) { ref?.let { typeSuggestions(planeSuggestions(it)) } ?: emptyList() }
 
     fun zoneOf(text: String): ZoneId? {
-        val code = Csv.extractCode(text).takeIf { it.isNotEmpty() } ?: return null
+        val code = fieldCode(text).takeIf { it.isNotEmpty() } ?: return null
         return ref?.let { r -> FlightTimes.zoneOf(r.airportOn(code, flightDate) ?: r.airport(code)) }
     }
 
@@ -457,10 +556,10 @@ fun FlightFormScreen(
     }
 
     fun save() {
-        val depCode = Csv.extractCode(dep)
-        val arrCode = Csv.extractCode(arr)
-        val airlineCode = Csv.extractCode(airline, 2) // airline IATA can be 2 chars (LH, AC, W6)
-        val aircraftCode = Csv.extractCode(aircraft, 2)
+        val depCode = fieldCode(dep)
+        val arrCode = fieldCode(arr)
+        val airlineCode = fieldCode(airline, 2, 3) // airline IATA can be 2 chars (LH, AC, W6), ICAO 3; longer is a name
+        val aircraftCode = fieldCode(aircraft, 2)
         if (depCode.isBlank() || arrCode.isBlank()) return
         val paid = parseAmount(price) // the amount, and a currency code if one was typed with it
         val payments = if (advanced) drafts.mapNotNull { it.toPayment(book) }
@@ -474,12 +573,13 @@ fun FlightFormScreen(
         fun localWall(kind: FlightTimes.Kind) = if (timeInUtc) null else clock(kind)?.let { FlightTimes.wall(day(kind), it) }
         val localDep = if (timeInUtc) null else clock(FlightTimes.Kind.SCHEDULED_DEPARTURE)
         val localArr = if (timeInUtc) null else clock(FlightTimes.Kind.SCHEDULED_ARRIVAL)
-        val operatingCode = Csv.extractCode(operatingAirline, 2)
+        val operatingCode = fieldCode(operatingAirline, 2, 3)
+        val digits = numberPart(flightDigits) // without a code still being typed in it ("XX", no digits yet)
 
         val flight = Flight(
             id = editing?.id ?: UUID.randomUUID().toString(),
             flightDate = shownFlightDate,
-            flightNumber = if (flightDigits.isEmpty()) "" else designator + flightDigits,
+            flightNumber = if (digits.isEmpty()) "" else designator + digits,
             airlineIata = airlineCode,
             airlineName = if (airlineCode.isEmpty()) airline.trim() else "",
             departureIata = depCode,
@@ -487,7 +587,7 @@ fun FlightFormScreen(
             aircraftType = aircraftCode,
             aircraftName = if (aircraftCode.isEmpty()) aircraft.trim() else "",
             registration = registration.trim().uppercase(),
-            seatNumber = seat.trim(),
+            seatNumber = seat.trim().uppercase(Locale.ROOT),
             cabinClass = cabinClass.trim(),
             seatType = seatType,
             flightReason = flightReason,
@@ -519,7 +619,7 @@ fun FlightFormScreen(
             bookingReference = booking.trim().uppercase(Locale.ROOT),
             payments = payments,
             cancelled = cancelled,
-            divertedTo = Csv.extractCode(divertedTo).ifEmpty { divertedTo.trim().uppercase(Locale.ROOT) },
+            divertedTo = fieldCode(divertedTo).ifEmpty { divertedTo.trim().uppercase(Locale.ROOT) },
             operatingAirlineCode = operatingCode,
             operatingAirlineName = if (operatingCode.isEmpty()) operatingAirline.trim() else "",
             operatingFlightNumber = operatingNumber,
@@ -541,7 +641,13 @@ fun FlightFormScreen(
             )
             if (dep == depShown && arr == arrShown) kept = kept.copy(distance = editing.distance)
             if (aircraft == aircraftShown) kept = kept.copy(aircraftType = editing.aircraftType, aircraftName = editing.aircraftName)
-            if (operatingAirline == operatingShown) kept = kept.copy(operatingAirlineCode = editing.operatingAirlineCode, operatingAirlineName = editing.operatingAirlineName)
+            // A number whose airline and digits are as they were stays exactly as stored: more than four digits, its
+            // spacing ("LH 400").
+            if (airline == airlineShown && flightDigits == digitsShown) kept = kept.copy(flightNumber = editing.flightNumber)
+            if (operatingAirline == operatingShown) {
+                kept = kept.copy(operatingAirlineCode = editing.operatingAirlineCode, operatingAirlineName = editing.operatingAirlineName)
+                if (operatingDigits == operatingDigitsShown) kept = kept.copy(operatingFlightNumber = editing.operatingFlightNumber)
+            }
             // A time left as it was, at an airport left as it was, keeps exactly what it held: its UTC instant, or a local
             // time still waiting for its airport's zone (read again from its clock it could move by an hour across a
             // daylight-saving change, or change kind).
@@ -567,7 +673,7 @@ fun FlightFormScreen(
     var pickingDate by remember { mutableStateOf<DateTarget?>(null) }
     var pickingTime by remember { mutableStateOf<FlightTimes.Kind?>(null) }
     // The sections folded away until opened.
-    val open = remember { mutableStateListOf<String>() }
+    val open = rememberSaveable(saver = TextListSaver) { mutableStateListOf<String>() }
     fun toggle(section: String) { if (section in open) open.remove(section) else open.add(section) }
 
     /**
@@ -576,7 +682,7 @@ fun FlightFormScreen(
      * else at noon on the flight date.
      */
     fun placeLabel(text: String, fallback: String, departure: Boolean? = null): String {
-        val code = Csv.extractCode(text)
+        val code = fieldCode(text)
         val airport = if (code.isEmpty()) null else ref?.let { r -> r.airportOn(code, flightDate) ?: r.airport(code) }
         val city = airport?.city?.ifEmpty { airport.name }.orEmpty().ifEmpty { code.ifEmpty { fallback } }
         if (timeInUtc) return city
@@ -604,7 +710,7 @@ fun FlightFormScreen(
         if (timeInUtc) return null
         val c = parseClock(times[kind.ordinal]) ?: return null
         val d = shownDates[kind.ordinal] ?: return null
-        val code = Csv.extractCode(if (kind.departureSide) dep else arr)
+        val code = fieldCode(if (kind.departureSide) dep else arr)
         val airport = if (code.isEmpty()) null else ref?.let { r -> r.airportOn(code, flightDate) ?: r.airport(code) }
         val zone = FlightTimes.zoneOf(airport) ?: return null
         val local = java.time.LocalDateTime.of(java.time.LocalDate.ofEpochDay(Math.floorDiv(d, DAY_MS)), java.time.LocalTime.of(c / 60, c % 60))
@@ -617,18 +723,19 @@ fun FlightFormScreen(
     /** Days after the flight date of the time of [kind] (0 without a date). */
     fun dayOf(kind: FlightTimes.Kind): Int = shownDates[kind.ordinal]?.let { Math.floorDiv(it - shownFlightDate, DAY_MS).toInt() } ?: 0
 
-    // What the form holds, to tell a change before leaving: taken once the stored dates have settled (datesChecked).
+    // What the form holds, to tell a change before leaving: taken at once, from the flight as it was (its stored dates
+    // show the same before and after they turn automatic, so the reference data needn't be there yet), and kept in saved
+    // state with the form. Plain values only (payments as their fields), as saved state takes them.
     val formNow = listOf(
         flightDate, flightDigits, airline, dep, arr, aircraft, registration, seat, cabinClass, seatType, flightReason, notes,
         dataSource, confirmed, times.toList(), shownDates, depTerminal, depGate, depRunway, arrTerminal, arrGate, arrRunway,
-        baggageBelt, booking, advanced, drafts, price, priceCurrency, priceDate, cancelled, estimated, divertedTo,
+        baggageBelt, booking, advanced, draftValues(drafts), price, priceCurrency, priceDate, cancelled, estimated, divertedTo,
         operatingAirline, operatingDigits,
     )
-    var formAtStart by remember { mutableStateOf<List<Any?>?>(null) }
-    LaunchedEffect(datesChecked) { if (datesChecked && formAtStart == null) formAtStart = formNow }
+    val formAtStart = rememberSaveable { ArrayList(formNow) }
     var leaving by remember { mutableStateOf(false) }
     // Read when leaving, not captured: Back's handler can be one from an earlier composition, which saw the form unchanged.
-    val changed = rememberUpdatedState(formAtStart.let { it != null && it != formNow })
+    val changed = rememberUpdatedState(formAtStart != formNow)
     fun leave() {
         if (changed.value) leaving = true else onCancel()
     }
@@ -655,7 +762,8 @@ fun FlightFormScreen(
         val day = dayOf(kind)
         TimeDialog(
             title = timeTitles.getValue(kind) + " · " + placeLabel(if (kind.departureSide) dep else arr, if (kind.departureSide) "Departure" else "Arrival").substringBefore(" · "),
-            initial = parseClock(times[i]),
+            // An empty time opens near the times there are, not at noon.
+            initial = pickerStart(kind, times.map { parseClock(it) }),
             day = day,
             flightDate = shownFlightDate,
             onSet = { minutes, chosen ->
@@ -671,7 +779,7 @@ fun FlightFormScreen(
     // A price, currency or payment that can't be read isn't dropped quietly: the field says so, and Save waits.
     val currencyBad = { c: String -> c.isNotBlank() && !c.trim().matches(Regex("[A-Za-z]{3}")) }
     val paymentsOk = when {
-        grouped -> true
+        inTrip -> true
         advanced -> drafts.none { d ->
             adjustmentError(d.adjustment) || // no cashback over 100 %
                 (d.amount.isNotBlank() && parseAmount(d.amount) == null) ||
@@ -679,7 +787,7 @@ fun FlightFormScreen(
         }
         else -> (price.isBlank() || parseAmount(price) != null) && (priceCurrency.isBlank() || currencyCode().isNotEmpty())
     }
-    val canSave = Csv.extractCode(dep).isNotBlank() && Csv.extractCode(arr).isNotBlank() && paymentsOk
+    val canSave = fieldCode(dep).isNotBlank() && fieldCode(arr).isNotBlank() && paymentsOk
     Scaffold(
         topBar = {
             ScreenTopBar(
@@ -719,14 +827,24 @@ fun FlightFormScreen(
                     Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         // Below the room an outlined field keeps above its box for the label (8 dp), so that the two boxes line up.
                         PickerField("Date", Format.dateWithWeekday(shownFlightDate), onClick = { pickingDate = DateTarget.FLIGHT }, Modifier.weight(1f).padding(top = 8.dp).fillMaxHeight())
-                        // Digits only; the airline's code stands before them.
+                        // Digits (and a letter after them) only; the airline's code stands before them.
                         OutlinedTextField(
                             value = flightDigits,
-                            onValueChange = { flightDigits = it.filter(Char::isDigit).take(4) },
+                            onValueChange = { typed ->
+                                // With no airline, an airline code typed before the digits ("XX901") becomes the
+                                // airline's, shown before them.
+                                if (airline.isBlank() && designator.isEmpty()) {
+                                    val (code, number) = numberWithCode(typed, flightDigits)
+                                    if (code != null) airline = code
+                                    flightDigits = number
+                                } else {
+                                    flightDigits = numberPart(typed)
+                                }
+                            },
                             label = { Text(numberLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             prefix = if (designator.isEmpty()) null else { { Text(designator) } },
                             singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, capitalization = KeyboardCapitalization.Characters),
                             modifier = Modifier.width(numberWidth).fillMaxHeight(),
                         )
                     }
@@ -794,7 +912,7 @@ fun FlightFormScreen(
             // A flight that continues a trip has no booking or price of its own: the trip's are on its first flight,
             // shown here in grey. One that has its own shows them in grey too, with a button to clear them.
             val ownPayment = booking.isNotBlank() || price.isNotBlank() || drafts.isNotEmpty()
-            val tripPayment = tripFirst?.takeIf { grouped && !ownPayment }
+            val tripPayment = tripFirst?.takeIf { inTrip && !ownPayment }
             val shownBooking = tripPayment?.bookingReference ?: booking
             // When it was bought: the earliest payment date.
             val shownPurchase = when {
@@ -816,7 +934,7 @@ fun FlightFormScreen(
                 summaryOf(shownBooking, priceText.orEmpty(), shownPurchase?.let { "bought " + Format.date(it) }.orEmpty()),
                 "booking" in open, { toggle("booking") },
             ) {
-                if (grouped) {
+                if (inTrip) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             if (ownPayment) "This flight continues a trip, but has a booking or price of its own. The trip's go on its first flight."
@@ -836,8 +954,8 @@ fun FlightFormScreen(
                         }
                     }
                 }
-                SmallField("Booking reference", shownBooking, { booking = it }, Modifier.fillMaxWidth(), enabled = !grouped)
-                if (grouped) {
+                SmallField("Booking reference", shownBooking, { booking = it }, Modifier.fillMaxWidth(), enabled = !inTrip)
+                if (inTrip) {
                     // The trip's price (or this flight's own, to clear): shown, not edited here.
                     OutlinedTextField(
                         value = priceText.orEmpty(), onValueChange = {}, label = { Text("Price") }, singleLine = true, enabled = false,
@@ -864,14 +982,14 @@ fun FlightFormScreen(
                         onClear = priceDate?.let { { priceDate = null } },
                     )
                     TextButton(onClick = {
-                        drafts = listOfNotNull(parseAmount(price)?.let { PaymentDraft(price.trim(), currencyCode().ifEmpty { it.second }, date = priceDate) })
+                        drafts = draftsFromPrice(price, priceCurrency, priceDate)
                         advanced = true
                     }) { Text("Advanced: payment methods, payees, several payments") }
                 } else {
                     // The airlines the built-in payees stand for, as typed in this form; no operating one when it is
                     // the ticketing airline (a code counts as the airline it names), so it isn't offered twice.
                     fun airlineName(text: String) = text.substringAfter(" · ").substringBefore(" (").trim()
-                    fun named(text: String) = Csv.extractCode(text, 2).let { code -> ref?.airlineOn(code, flightDate) ?: ref?.airline(code) }?.name ?: airlineName(text)
+                    fun named(text: String) = fieldCode(text, 2, 3).let { code -> ref?.airlineOn(code, flightDate) ?: ref?.airline(code) }?.name ?: airlineName(text)
                     val operating = operatingAirline.takeIf { it.isNotBlank() && !named(it).equals(named(airline), ignoreCase = true) }
                     PaymentsEditor(
                         drafts, { drafts = it }, book, airlineName(airline), operating?.let(::airlineName).orEmpty(), currencyOpts,
@@ -898,21 +1016,29 @@ fun FlightFormScreen(
                 "Codeshare, cancellation, diversion",
                 when {
                     cancelled -> "Cancelled"
-                    divertedTo.isNotBlank() -> "Diverted to ${Csv.extractCode(divertedTo).ifEmpty { divertedTo.trim() }}"
+                    divertedTo.isNotBlank() -> "Diverted to ${fieldCode(divertedTo).ifEmpty { divertedTo.trim() }}"
                     operatingAirline.isNotBlank() || operatingNumber.isNotBlank() -> "Operated by " + summaryOf(operatingAirline, operatingNumber)
                     else -> "Flown as booked"
                 },
                 "status" in open, { toggle("status") },
             ) {
-                AutoCompleteField("Operating airline (codeshare)", operatingAirline, { operatingAirline = it }, airlineOpts)
-                // Digits only; the operating airline's code stands before them, as on the flight number.
+                // Clearing the operating airline clears its number with it, at once: it isn't saved without one.
+                AutoCompleteField(
+                    "Operating airline (codeshare)", operatingAirline,
+                    { operatingAirline = it; if (it.isBlank()) operatingDigits = "" }, airlineOpts,
+                )
+                // Digits (and a letter) only; the operating airline's code stands before them, as on the flight number.
+                // Only with an operating airline: without one, the field takes no number but can still be emptied (a
+                // stored number without an airline, from an import, which stays while left as it is).
                 OutlinedTextField(
                     value = operatingDigits,
-                    onValueChange = { operatingDigits = it.filter(Char::isDigit).take(4) },
+                    onValueChange = { operatingDigits = numberPart(it) },
                     label = { Text("Operating flight number") },
                     prefix = if (operatingDesignator.isEmpty()) null else { { Text(operatingDesignator) } },
+                    enabled = operatingAirline.isNotBlank() || operatingDigits.isNotEmpty(),
+                    supportingText = if (operatingAirline.isNotBlank()) null else { { Text("Needs the operating airline") } },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, capitalization = KeyboardCapitalization.Characters),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 CheckRow("Cancelled", cancelled, { cancelled = it },

@@ -1,5 +1,8 @@
 package pl.u8cat.arctern.util
 
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -45,16 +48,18 @@ object OpenStreetMap {
 
     /**
      * Fetches the features around one airport; null when there is nothing to ask or every server fails. Public
-     * servers are often busy (HTTP 429/50x): each is tried twice, a few seconds apart, before the next one.
-     * Blocking: call off the main thread.
+     * servers are often busy (HTTP 429/50x): each is tried twice, a few seconds apart, before the next one; a
+     * cancelled caller stops the waits and tries. Blocking network I/O: call on Dispatchers.IO.
      */
-    fun fetch(runwaysNear: Tracks.Point?, stopsNear: List<Tracks.Point>): Features? {
+    suspend fun fetch(runwaysNear: Tracks.Point?, stopsNear: List<Tracks.Point>): Features? {
         if (runwaysNear == null && stopsNear.isEmpty()) return null
         val body = ("data=" + URLEncoder.encode(query(runwaysNear, stopsNear), "UTF-8")).toByteArray()
         for (endpoint in ENDPOINTS) for (pause in listOf(0L, 3_000L)) {
-            Thread.sleep(pause)
+            delay(pause) // unlike a sleep, ends at once when the caller is cancelled
+            currentCoroutineContext().ensureActive()
+            var connection: HttpURLConnection? = null
             try {
-                val connection = URL(endpoint).openConnection() as HttpURLConnection
+                connection = URL(endpoint).openConnection() as HttpURLConnection
                 connection.requestMethod = "POST"
                 connection.connectTimeout = 15_000
                 connection.readTimeout = 30_000
@@ -62,13 +67,17 @@ object OpenStreetMap {
                 connection.setRequestProperty("User-Agent", "Arctern (Android flight logbook)")
                 connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
                 connection.outputStream.use { it.write(body) }
-                when (connection.responseCode) {
-                    200 -> return parse(connection.inputStream.bufferedReader().use { it.readText() })
+                val code = connection.responseCode
+                if (code == 200) return parse(connection.inputStream.bufferedReader().use { it.readText() })
+                connection.errorStream?.close() // the error's page isn't needed
+                when (code) {
                     429, 502, 503, 504 -> continue // busy: try again
                     else -> break // something else is wrong with this server: try the next one
                 }
             } catch (e: Exception) {
                 continue // network trouble: try again
+            } finally {
+                connection?.disconnect()
             }
         }
         return null

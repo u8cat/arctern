@@ -25,6 +25,19 @@ class DashboardNotesTest {
         Flight(id = id, flightDate = Math.floorDiv(now + dep, day) * day, depUtc = now + dep, arrUtc = arr?.let { now + it })
 
     @Test
+    fun onceLanded_theGateIsExpectedSoonAfter_whateverWasPlannedOrEstimated() {
+        // Planned at the gate in 3 h, estimated in 4 h; it landed 2 h early.
+        val early = flight("early", -5 * hour, 3 * hour).copy(takeoffUtc = now - 4 * hour, landingUtc = now - 10 * minute)
+        val note = FlightNote(arrives = now + 4 * hour)
+        assertEquals(now - 10 * minute + 7 * minute, DashboardNotes.arrives(early, note))
+        assertEquals(now - 10 * minute + 7 * minute, DashboardNotes.arrives(early, null))
+        // Not landed yet: the estimate, else the plan.
+        val flying = early.copy(landingUtc = null)
+        assertEquals(now + 4 * hour, DashboardNotes.arrives(flying, note))
+        assertEquals(now + 3 * hour, DashboardNotes.arrives(flying, null))
+    }
+
+    @Test
     fun theNextFlightIsOnTop_andTheOthersThisWeekBelow() {
         val next = flight("next", 3 * hour + 47 * minute, 10 * hour)
         val back = flight("back", 22 * hour, 27 * hour)

@@ -105,7 +105,9 @@ object Csv {
     }
 
     /**
-     * Parses CSV text into a list of [StringArray]. Handles quoted fields.
+     * Parses CSV text into a list of [StringArray]. Handles quoted fields: a quote opens one only at a field's start
+     * (after spaces at most), as in RFC 4180; elsewhere it is part of the text (`17" screen`), so a stray quote can't
+     * swallow the rows after it.
      */
     fun parse(raw: String): List<List<String>> {
         val text = raw.removePrefix("\uFEFF") // a byte-order mark, as spreadsheet apps write it
@@ -126,7 +128,7 @@ object Csv {
                         else -> sb.append(c)
                     }
                 }
-                c == '"' -> inQuotes = true
+                c == '"' && sb.isBlank() -> inQuotes = true
                 c == ',' -> {
                     current.add(sb.toString()); sb.setLength(0)
                 }
@@ -230,11 +232,12 @@ object Csv {
      *   "LYS", "GKA/AYGA", "Name (LYS/LFLL)", "LYON / LYON SAINT-EXUPERY (LYS/LFLL)",
      *   "LYS · Lyon (France)", "Montreal (YUL)", "A21N", "AC", "W6"
      * @param minLen minimum code length (airlines use 2, airports/aircraft use 3)
+     * @param maxLen maximum code length (airlines use 3, others 4)
      */
-    fun extractCode(value: String, minLen: Int = 3): String {
+    fun extractCode(value: String, minLen: Int = 3, maxLen: Int = 4): String {
         val v = value.trim()
         if (v.isEmpty()) return ""
-        val isCode = { s: String -> s.length in minLen..4 && s.all { it.isLetterOrDigit() } }
+        val isCode = { s: String -> s.length in minLen..maxLen && s.all { it.isLetterOrDigit() } }
 
         // 1. bare code
         if (isCode(v)) return v.uppercase()
@@ -260,23 +263,34 @@ object Csv {
     }
 
     /**
-     * Parses a duration value into minutes. Accepts "2:30", "2:30:00", "2h 30m", or a bare number (minutes).
+     * An airline's code in [value]: 2 (IATA) or 3 (ICAO) characters, as the flight form reads it; "" when there is
+     * none, so a short name ("Azul", "Wizz", "Jet2") stays a name.
+     */
+    fun airlineCodeOf(value: String): String = extractCode(value, minLen = 2, maxLen = 3)
+
+    /** The longest duration a cell is read as, in minutes (a week): no flight is longer, and larger numbers overflow. */
+    private const val MAX_DURATION_MINUTES = 7 * 24 * 60L
+
+    /**
+     * Parses a duration value into minutes. Accepts "2:30", "2:30:00", "2h 30m", or a bare number (minutes). 0 when
+     * it isn't one, or is negative or longer than [MAX_DURATION_MINUTES].
      */
     fun parseDurationMinutes(value: String): Int {
         val v = value.trim().lowercase()
         if (v.isEmpty()) return 0
-        val hm = Regex("(\\d+):(\\d{1,2})").find(v)
-        if (hm != null) {
-            val h = hm.groupValues[1].toInt()
-            val m = hm.groupValues[2].toInt()
-            return h * 60 + m
+        // Digits too many for a number are no duration either (a damaged or hostile file must not crash the import).
+        fun minutes(hours: String?, mins: String?): Int {
+            val h = hours?.let { it.toLongOrNull() ?: return 0 } ?: 0L
+            val m = mins?.let { it.toLongOrNull() ?: return 0 } ?: 0L
+            if (h > MAX_DURATION_MINUTES || m > MAX_DURATION_MINUTES) return 0
+            return (h * 60 + m).takeIf { it <= MAX_DURATION_MINUTES }?.toInt() ?: 0
         }
+        val hm = Regex("(\\d+):(\\d{1,2})").find(v)
+        if (hm != null) return minutes(hm.groupValues[1], hm.groupValues[2])
         val hours = Regex("(\\d+)\\s*h").find(v)
         val mins = Regex("(\\d+)\\s*m").find(v)
-        if (hours != null || mins != null) {
-            return (hours?.groupValues?.get(1)?.toInt() ?: 0) * 60 + (mins?.groupValues?.get(1)?.toInt() ?: 0)
-        }
-        return v.toDoubleOrNull()?.toInt() ?: 0
+        if (hours != null || mins != null) return minutes(hours?.groupValues?.get(1), mins?.groupValues?.get(1))
+        return v.toDoubleOrNull()?.takeIf { it in 0.0..MAX_DURATION_MINUTES.toDouble() }?.toInt() ?: 0
     }
 
     /**
@@ -620,7 +634,8 @@ object Csv {
             val airlineRaw = missingIfPlaceholder(get(colAirline))
             val aircraftRaw = missingIfPlaceholder(get(colAircraft))
             val fr24Airline = FR24_AIRLINE.find(airlineRaw.trim())
-            val airlineCode = fr24Airline?.groupValues?.get(2) ?: extractCode(airlineRaw, 2) // IATA can be 2 chars (AC, W6)
+            // IATA can be 2 chars (AC, W6); 4 or more is a name, as the export writes a name ("Azul")
+            val airlineCode = fr24Airline?.groupValues?.get(2) ?: airlineCodeOf(airlineRaw)
             val airlineIcao = fr24Airline?.groupValues?.get(3) ?: ""
             val airlineName = fr24Airline?.groupValues?.get(1)?.trim() ?: nameBeforeCode(airlineRaw, airlineCode)
             val aircraftCode = extractCode(aircraftRaw, 2)
@@ -657,7 +672,7 @@ object Csv {
                 FlightTimes.Instants(localWall(0), localWall(1), localWall(2), localWall(3), localWall(4), localWall(5)),
             )
             val operatingRaw = missingIfPlaceholder(extraField("operatingAirline"))
-            val price = Format.parsePrice(extraField("price"))
+            val price = Format.parsePrice(extraField("price"))?.takeIf { it.first.isFinite() } // not hundreds of digits
             // How it was paid: the breakdown when the file has one (its Price is the total it makes, its Purchase Date
             // the earliest of its dates), else the price, paid on the purchase date.
             val breakdown = extraField("payments")
@@ -667,7 +682,7 @@ object Csv {
                     date = Format.parseIso(extraField("purchaseDate").trim().take(10))))
             }.orEmpty()
             val operatingFr24 = FR24_AIRLINE.find(operatingRaw)
-            val operatingCode = operatingFr24?.groupValues?.get(2)?.ifEmpty { operatingFr24.groupValues[3] } ?: extractCode(operatingRaw, 2)
+            val operatingCode = operatingFr24?.groupValues?.get(2)?.ifEmpty { operatingFr24.groupValues[3] } ?: airlineCodeOf(operatingRaw)
             out += Flight(
                 id = UUID.randomUUID().toString(),
                 flightDate = flightDate,
@@ -691,7 +706,8 @@ object Csv {
                 seatType = get(colSeatType),
                 flightReason = get(colReason),
                 notes = get(colNotes),
-                distance = get(colDistance).toDoubleOrNull() ?: 0.0,
+                // Only a finite number: "NaN", "Infinity" and "1e999" are read by toDoubleOrNull too.
+                distance = get(colDistance).toDoubleOrNull()?.takeIf { it.isFinite() } ?: 0.0,
                 durationMinutes = durationMinutes,
                 depHour = depLocal?.hour ?: -1,
                 depMinute = depLocal?.minute ?: 0,

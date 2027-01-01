@@ -73,10 +73,13 @@ import pl.u8cat.arctern.util.Units
 internal fun listTrips(flights: List<Flight>): List<List<Flight>> =
     Groups.trips(flights) + flights.filter { it.cancelled }.map { listOf(it) }
 
-/** Minutes from the trip's first departure to its last arrival (a flight's own duration), when known. */
+/**
+ * Minutes from the trip's first departure to its last arrival (a flight's own duration), when known: both actual, else
+ * both planned ([FlightTimes.gates]), never an actual time against a planned one.
+ */
 internal fun tripMinutes(trip: List<Flight>): Int? =
     if (trip.size == 1) trip[0].durationMinutes.takeIf { it > 0 }
-    else FlightTimes.span(FlightTimes.effectiveDeparture(trip.first()), FlightTimes.effectiveArrival(trip.last()))
+    else FlightTimes.gates(trip.first(), trip.last()).let { FlightTimes.span(it.departure, it.arrival) }
 
 /**
  * "Trip 19 h 35 m · EUR 1,240 · ABC123": the trip's time, then, when Settings → Flight card shows them ([price],
@@ -90,7 +93,7 @@ internal fun tripSummary(
 ): String? {
     val time = if (trip.size == 1) Format.flightDuration(trip[0]).takeIf { it != "—" }
     else tripMinutes(trip)?.let {
-        val estimated = FlightTimes.departureEstimated(trip.first()) || FlightTimes.arrivalEstimated(trip.last())
+        val estimated = FlightTimes.gates(trip.first(), trip.last()).estimated
         (if (estimated) "~" else "") + Format.duration(it)
     }
     val parts = listOfNotNull(
@@ -123,7 +126,18 @@ internal fun pillFor(f: Flight, now: Long, taxi: TaxiTimes?): Pill? {
 }
 
 /** How long until [f] leaves ([Format.countdown]). */
-private fun countdown(f: Flight, now: Long): String = Format.countdown((FlightTimes.leavesAt(f) - now) / 60_000L)
+private fun countdown(f: Flight, now: Long): String = countdownTo(f, FlightTimes.leavesAt(f), now, FlightTimes.hasDepartureTime(f))
+
+/**
+ * How long until [f] leaves at [departs]: hours and minutes, or days ([Format.countdown]); when nothing [timed] it, only
+ * its date, in days from today ([Format.countdownDays]), not hours from its midnight. Its date is read as UTC, as when
+ * it leaves ([FlightTimes.leavesAt]), so the days count from [now]'s UTC date: "Today" lasts until it has left.
+ */
+internal fun countdownTo(f: Flight, departs: Long, now: Long, timed: Boolean): String {
+    if (timed) return Format.countdown((departs - now) / 60_000L)
+    val day = 86_400_000L
+    return Format.countdownDays(Math.floorDiv(f.depLocalDate ?: f.flightDate, day) - Math.floorDiv(now, day))
+}
 
 /**
  * One trip's card. A tap on a flight opens it, a long press selects it ([selected]: the selected flights; while any

@@ -146,7 +146,7 @@ internal object MapStyle {
                 .put(
                     "paint",
                     JSONObject().put("circle-color", get("color"))
-                        .put("circle-radius", JSONArray(listOf("interpolate", listOf("linear"), listOf("zoom"), 1, get("r"), 8, listOf("*", 1.5, get("r")))))
+                        .put("circle-radius", byDotRadius { it })
                         .put("circle-stroke-color", p.ring).put("circle-stroke-width", 1),
                 ),
         )
@@ -170,17 +170,34 @@ internal object MapStyle {
                 .put("layout", label(REGULAR, interpolate(6, 11, 12, 15)).put("symbol-sort-key", get("rank")))
                 .put("paint", labelPaint(p)),
         )
+        // A code beside its dot, from the dot's middle by its radius at that zoom and [CODE_GAP] more (in ems of the code's
+        // size), so that it clears a dot of any size.
         put(
             JSONObject().put("id", "airport-codes").put("type", "symbol").put("source", AIRPORTS)
                 .put(
                     "layout",
                     JSONObject().put("text-field", get("code")).put("text-font", JSONArray(listOf(MEDIUM)))
-                        .put("text-size", 11).put("text-anchor", "left").put("text-offset", JSONArray(listOf(0.7, 0)))
+                        .put("text-size", CODE_SIZE).put("text-anchor", "left")
+                        .put("text-radial-offset", byDotRadius { radius -> listOf("/", listOf("+", radius, CODE_GAP), CODE_SIZE) })
                         .put("symbol-sort-key", JSONArray(listOf("-", get("flights")))),
                 )
                 .put("paint", JSONObject().put("text-color", p.label).put("text-halo-color", p.labelHalo).put("text-halo-width", 1.4)),
         )
     }
+
+    /** The airports' codes' size, dp. */
+    private const val CODE_SIZE = 11
+
+    /** From an airport dot's edge to its code, dp: the dot's 1 dp ring, the code's halo and a gap. */
+    private const val CODE_GAP = 5
+
+    /**
+     * An airport dot's radius by zoom, in dp: its feature's `r` ([MapData.airports]) at zoom 1, 1.5 × `r` by zoom 8, each
+     * through [of] (the radius itself, or what follows from it).
+     */
+    private fun byDotRadius(of: (radius: Any) -> Any) = JSONArray(
+        listOf("interpolate", listOf("linear"), listOf("zoom"), 1, of(listOf("get", "r")), 8, of(listOf("*", 1.5, listOf("get", "r")))),
+    )
 
     private fun layer(id: String, type: String, source: String, sourceLayer: String) =
         JSONObject().put("id", id).put("type", type).put("source", source).put("source-layer", sourceLayer)

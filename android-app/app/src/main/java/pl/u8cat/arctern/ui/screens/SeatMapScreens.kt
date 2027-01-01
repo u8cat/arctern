@@ -100,6 +100,9 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFontFamilyResolver
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -109,6 +112,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -125,6 +129,7 @@ import pl.u8cat.arctern.util.Format
 import pl.u8cat.arctern.util.SeatMaps
 import pl.u8cat.arctern.util.SeatPlan
 import java.io.File
+import java.io.IOException
 import java.util.Locale
 
 /** A seat the user sat in on an aircraft: on [flight], [row] and [letter]. */
@@ -329,7 +334,9 @@ internal fun SeatMapList(
     var had by remember { mutableStateOf<SeatMap?>(null) }
     fun imported(m: SeatMap) {
         val named = m.copy(id = 0, name = m.name.ifBlank { SeatMaps.defaultName(m.typeCode, "", m.airline, maps) })
+        // A map of the user's without an airline comes back from its file with an aircraft's airline: that one too.
         val same = SeatMaps.withName(named.airline, named.name, maps)
+            ?: SeatMaps.withName("", named.name, maps)?.takeIf { SeatMaps.sameAsShared(it, named, all.filter { a -> a.seatMapId == it.id }, flights, ref) }
         when {
             same == null -> onImport(named)
             // One shared from it has the type of an aircraft using it when it has none.
@@ -816,7 +823,7 @@ internal fun SeatMapViewScreen(
             }
         }
     }
-    if (sharing) SeatMapShareSheet(a, map, title, yours.map { it.id }.toSet(), text, onDismiss = { sharing = false })
+    if (sharing) SeatMapShareSheet(a, map, title, yours.map { it.id }.toSet(), onDismiss = { sharing = false })
     if (usingFor) UseForAircraftSheet(a, map, title, all, onUse, onDismiss = { usingFor = false }, typeOf, airlineOf)
     if (renaming) {
         SeatMapNameDialog(
@@ -978,6 +985,8 @@ internal fun shareFile(context: Context, file: File, mime: String, title: String
     val send = Intent(Intent.ACTION_SEND).apply {
         type = mime
         putExtra(Intent.EXTRA_STREAM, uri)
+        // The share sheet shows a preview of the file from its clip.
+        clipData = android.content.ClipData.newRawUri(file.name, uri)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
     // "Save to device" with the apps: a button of the share sheet from Android 14, else the first of its list.
@@ -993,7 +1002,46 @@ internal fun shareFile(context: Context, file: File, mime: String, title: String
     context.startActivity(chooser)
 }
 
-internal fun exportsDir(context: Context) = File(context.getExternalFilesDir(null), "exports").apply { mkdirs() }
+/** The folder files are shared from; an [IOException] saying why when the phone's storage for them can't be had. */
+internal fun exportsDir(context: Context): File {
+    val dir = File(context.getExternalFilesDir(null) ?: throw IOException("the phone's storage isn't available"), "exports")
+    if (!dir.isDirectory && !dir.mkdirs()) throw IOException("the phone's storage isn't available")
+    return dir
+}
+
+/**
+ * [name] cut short before its [ext] (which it ends with), at a whole character, to the 255 bytes (UTF-8) a file's name
+ * may have: a map's long airline or name would make one that can't be written.
+ */
+internal fun fittedFileName(name: String, ext: String): String {
+    val base = name.removeSuffix(ext)
+    val room = 255 - ext.toByteArray(Charsets.UTF_8).size
+    var bytes = 0
+    var end = 0
+    while (end < base.length) {
+        // A character outside the Basic Multilingual Plane is two chars: never cut between them.
+        val next = if (Character.isHighSurrogate(base[end]) && end + 1 < base.length && Character.isLowSurrogate(base[end + 1])) end + 2 else end + 1
+        bytes += base.substring(end, next).toByteArray(Charsets.UTF_8).size
+        if (bytes > room) break
+        end = next
+    }
+    return base.substring(0, end).trimEnd() + ext
+}
+
+/**
+ * [name] (ending in [ext], cut short to fit: [fittedFileName]) in the exports folder, written by [write] whole or not at
+ * all: a file begun is removed when writing it fails.
+ */
+private suspend fun exported(context: Context, name: String, ext: String, write: (File) -> Unit): File = withContext(Dispatchers.IO) {
+    File(exportsDir(context), fittedFileName(name, ext)).also { f ->
+        try {
+            write(f)
+        } catch (e: Throwable) {
+            f.delete()
+            throw e
+        }
+    }
+}
 
 /**
  * [map] (of type [type]) as a picture under [title] ([seatMapPicture]): each deck 390 dp wide, wider for a cabin that
@@ -1007,7 +1055,8 @@ private fun pictureOf(map: SeatMap, type: String, title: String, p: SeatPalette,
 
 /**
  * Sending [map]: as a seat map file (opened in Arctern on any phone) or as a picture (the user's seats, [mine], marked or
- * not), to an app or, from the share sheet, saved to the device.
+ * not), to an app or, from the share sheet, saved to the device. The file or picture is made off the main thread, one at
+ * a time; one that can't be made says why in the sheet, which stays.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -1016,7 +1065,6 @@ private fun SeatMapShareSheet(
     map: SeatMap,
     title: String,
     mine: Set<String>,
-    text: TextMeasurer,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -1026,6 +1074,42 @@ private fun SeatMapShareSheet(
     var marked by remember { mutableStateOf(mine.isNotEmpty()) }
     val kinds = map.facilities.map { it.kind }.toSet()
     val type = map.typeCode.ifBlank { a?.typeCode.orEmpty() }
+    // The picture's text is measured off the main thread, by a measurer of its own rather than the screen's.
+    val fonts = LocalFontFamilyResolver.current
+    val density = LocalDensity.current
+    val direction = LocalLayoutDirection.current
+    // What is being made ("Making the picture…"), or why the last one couldn't be ([failed]).
+    var note by remember { mutableStateOf<String?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    // [what] ("picture") made by [make] and offered to other apps; the sheet closes when it is.
+    fun send(what: String, mime: String, make: suspend () -> File) {
+        if (busy) return
+        busy = true
+        failed = false
+        note = "Making the $what…"
+        scope.launch {
+            val why = try {
+                shareFile(context, make(), mime, "Share the seat map")
+                null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                e.message?.takeIf { it.isNotBlank() } ?: "it couldn't be written"
+            } catch (e: OutOfMemoryError) {
+                "there wasn't enough memory. Close Arctern and try again"
+            } finally {
+                busy = false
+            }
+            if (why == null) {
+                note = null
+                onDismiss()
+            } else {
+                note = "Couldn't share the $what: $why"
+                failed = true
+            }
+        }
+    }
     // Open all the way, no half-open step: one Back closes it (a half-open step would take a Back of its own).
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet) {
@@ -1051,24 +1135,21 @@ private fun SeatMapShareSheet(
                 Text("${count(map.total, "seat")} · ${map.seatsText}$what", fontSize = 13.sp, color = colors.onSurfaceVariant)
             }
             SheetItem(Icons.AutoMirrored.Outlined.InsertDriveFile, "Seat map file", "Opens in Arctern on any phone, ready to use") {
-                scope.launch {
-                    val file = withContext(Dispatchers.IO) {
-                        File(exportsDir(context), SeatMaps.fileName(map, a)).apply { writeText(SeatMaps.fileText(map, a)) }
-                    }
-                    shareFile(context, file, "application/json", "Share the seat map")
-                    onDismiss()
+                send("seat map file", "application/json") {
+                    val content = withContext(Dispatchers.Default) { SeatMaps.fileText(map, a) }
+                    exported(context, SeatMaps.fileName(map, a), ".json") { it.writeText(content) }
                 }
             }
             SheetItem(Icons.Outlined.Image, "Picture", if (marked) "The drawing, with my seats marked" else "The drawing") {
-                scope.launch {
-                    val image = pictureOf(map, type, title, palette, text, if (marked) mine else emptySet())
-                    val file = withContext(Dispatchers.IO) {
-                        File(exportsDir(context), SeatMaps.fileName(map, a).removeSuffix(".json") + ".png").apply {
-                            outputStream().use { image.asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
-                        }
+                val shown = if (marked) mine else emptySet()
+                send("picture", "image/png") {
+                    val image = withContext(Dispatchers.Default) {
+                        pictureOf(map, type, title, palette, TextMeasurer(fonts, density, direction, 0), shown)
                     }
-                    shareFile(context, file, "image/png", "Share the seat map")
-                    onDismiss()
+                    exported(context, SeatMaps.fileName(map, a).removeSuffix(".json") + ".png", ".png") { f ->
+                        val done = f.outputStream().use { image.asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
+                        if (!done) throw IOException("the picture couldn't be written")
+                    }
                 }
             }
             if (mine.isNotEmpty()) {
@@ -1079,6 +1160,12 @@ private fun SeatMapShareSheet(
                     Checkbox(checked = marked, onCheckedChange = { marked = it })
                     Text("Mark my seats", fontSize = 14.sp)
                 }
+            }
+            note?.let {
+                Text(
+                    it, fontSize = 13.sp, color = if (failed) colors.error else colors.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                )
             }
         }
     }

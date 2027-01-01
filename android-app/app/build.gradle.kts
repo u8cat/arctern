@@ -140,8 +140,15 @@ val fetchExchangeRates = tasks.register<FetchExchangeRates>("fetchExchangeRates"
     source.from(arcternData.file("exchange-rates/monthly.csv"))
     outputDir.set(layout.buildDirectory.dir("generated/rates"))
 }
+// The app's own licence in Settings → Legal information is the repository's LICENSE itself, copied in while building:
+// one file to keep, never a second copy to forget.
+val copyLicense = tasks.register<CopyLicense>("copyLicense") {
+    source.from(rootProject.layout.projectDirectory.file("../LICENSE"))
+    outputDir.set(layout.buildDirectory.dir("generated/license"))
+}
 androidComponents {
     onVariants { variant ->
+        variant.sources.assets?.addGeneratedSourceDirectory(copyLicense, CopyLicense::outputDir)
         variant.sources.assets?.addGeneratedSourceDirectory(fetchWorldMap, FetchWorldMap::outputDir)
         variant.sources.assets?.addGeneratedSourceDirectory(fetchMapFonts, FetchMapFonts::outputDir)
         variant.sources.assets?.addGeneratedSourceDirectory(fetchStars, FetchStars::outputDir)
@@ -200,6 +207,19 @@ object ArcternData {
  * schema the app's styles are written for ([schema]), into `map/world.pmtiles`: arctern-data's copy (its
  * `tools/cache_world_map.py` cuts it out of the newest such build), checked for both.
  */
+/** The repository's LICENSE as the app's asset licenses/Arctern.txt (Legal.ARCTERN). */
+abstract class CopyLicense : DefaultTask() {
+    @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) abstract val source: ConfigurableFileCollection
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun copy() {
+        val out = outputDir.get().file("licenses/Arctern.txt").asFile
+        out.parentFile.mkdirs()
+        source.singleFile.copyTo(out, overwrite = true)
+    }
+}
+
 abstract class FetchWorldMap : DefaultTask() {
     @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) abstract val source: ConfigurableFileCollection
     @get:OutputDirectory abstract val outputDir: DirectoryProperty

@@ -3,6 +3,7 @@ package pl.u8cat.arctern.data
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -151,17 +152,56 @@ object EditHistory {
         val target = file ?: return
         scope.launch {
             lock.withLock {
-                val (done, undone) = steps.export(System.currentTimeMillis())
-                if (done.isEmpty() && undone.isEmpty()) {
+                val part = File(target.path + ".part")
+                val saved = try {
+                    val (done, undone) = steps.export(System.currentTimeMillis())
+                    if (done.isEmpty() && undone.isEmpty()) {
+                        target.delete()
+                        true
+                    } else {
+                        part.writeText(encode(done, undone))
+                        part.renameTo(target)
+                    }
+                } catch (e: Exception) {
+                    false // storage full, say
+                } catch (e: OutOfMemoryError) {
+                    false
+                }
+                if (!saved) {
+                    // An older file would bring back steps without the newer ones after them: the history stays in
+                    // memory only until it can be written, tried again a minute later.
+                    part.delete()
                     target.delete()
-                } else {
-                    val part = File(target.path + ".part")
-                    part.writeText(encode(done, undone))
-                    part.renameTo(target)
+                    retry?.cancel()
+                    retry = scope.launch {
+                        delay(RETRY_MS)
+                        saveSoon()
+                    }
                 }
             }
         }
     }
+
+    /**
+     * Runs [block], a change that isn't a step (a start-up pass), between edits: none is made meanwhile, so it never
+     * writes back a flight as read before one.
+     */
+    suspend fun <T> between(block: suspend () -> T): T = lock.withLock { block() }
+
+    /**
+     * Runs [block], a change after which earlier steps no longer fit the logbook (a backup restore, a Replace import,
+     * sample data, deleting every flight), with no edit, undo or redo meanwhile (they wait for it), then starts afresh,
+     * also when it fails halfway: an undo landing between the change and the clearing would write old flights back, and
+     * no step may hold a copy of the logbook from halfway through. [block] mustn't use the history itself.
+     */
+    suspend fun <T> startingAfresh(block: suspend () -> T): T = lock.withLock {
+        try {
+            block()
+        } finally {
+            withContext(NonCancellable) { clearLocked() }
+        }
+    }
+
     private val steps = Steps<Change>(WINDOW_MS)
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
@@ -218,7 +258,10 @@ object EditHistory {
     }
 
     /** Starts afresh: after the whole logbook was replaced or restored, earlier steps no longer fit it. */
-    suspend fun clear() = lock.withLock {
+    suspend fun clear() = lock.withLock { clearLocked() }
+
+    /** Under [lock]: [clear]. */
+    private suspend fun clearLocked() {
         steps.clear()
         withContext(Dispatchers.IO) { file?.delete() } // not to be read back after a crash
         publish()
@@ -249,7 +292,9 @@ object EditHistory {
 
     private var expiry: Job? = null
     private var saving: Job? = null
+    private var retry: Job? = null
     private const val SAVE_DELAY_MS = 2_000L
+    private const val RETRY_MS = 60_000L
 
     /** Under [lock]: the state now, and again when its next step leaves the window, so Undo and Redo turn off then. */
     private fun publish() {

@@ -109,9 +109,13 @@ object Payments {
         return (if (fraction > 0) "+" else "") + number + "%"
     }
 
-    /** A percentage as typed ("3", "+3%", "-1.5 %", "−1", "2,5" with a decimal comma), as a fraction; null if it isn't one. */
+    /**
+     * A percentage as typed ("3", "+3%", "-1.5 %", "−1", "2,5" with a decimal comma), as a fraction; null if it isn't
+     * one, as for "NaN", "Infinity" or "1e999", which toDoubleOrNull reads.
+     */
     fun parsePercent(text: String): Double? =
-        text.trim().replace('−', '-').replace(',', '.').removeSuffix("%").trim().removePrefix("+").toDoubleOrNull()?.div(100)
+        text.trim().replace('−', '-').replace(',', '.').removeSuffix("%").trim().removePrefix("+").toDoubleOrNull()
+            ?.takeIf { it.isFinite() }?.div(100)
 
     private fun payeeType(type: String) = if (type == Payee.Type.OTA) type else type.lowercase(Locale.ROOT)
 
@@ -195,7 +199,8 @@ object Payments {
         var amount: Double? = null
         while (i < t.size) {
             val w = t[i] as? Token.Word ?: break
-            val n = w.text.replace('−', '-').replace(",", "").toDoubleOrNull()
+            // Only a finite number is an amount ("NaN", "Infinity" and "1e999" are read by toDoubleOrNull too).
+            val n = w.text.replace('−', '-').replace(",", "").toDoubleOrNull()?.takeIf { it.isFinite() }
             i++
             if (n != null) { amount = n; break }
             itemWords += w.text

@@ -2,7 +2,9 @@ package pl.u8cat.arctern.data
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -53,17 +55,27 @@ object ImportQueue {
         }
     }
 
-    fun add(conflicts: List<FlightMerge.Conflict>) {
+    /**
+     * Queues [conflicts] with a backup's [tracks] for their imported flights (by id), at once: a conflict settled as
+     * soon as it shows finds its track waiting.
+     */
+    fun add(conflicts: List<FlightMerge.Conflict>, tracks: Map<String, Track> = emptyMap()) {
         if (conflicts.isEmpty()) return
-        synchronized(this) { _conflicts.update { it + conflicts } }
+        synchronized(this) {
+            this.tracks.putAll(tracks)
+            _conflicts.update { it + conflicts }
+        }
         saveSoon()
     }
 
-    /** Takes [conflicts] off the queue: the import that brought them was undone. */
+    /** Takes [conflicts] off the queue, with the tracks waiting for them: the import that brought them was undone. */
     fun removeAll(conflicts: List<FlightMerge.Conflict>) {
         if (conflicts.isEmpty()) return
         val gone = conflicts.toSet()
-        synchronized(this) { _conflicts.update { it.filterNot { c -> c in gone } } }
+        synchronized(this) {
+            _conflicts.update { it.filterNot { c -> c in gone } }
+            gone.forEach { tracks.remove(it.imported.id) }
+        }
         saveSoon()
     }
 
@@ -92,22 +104,51 @@ object ImportQueue {
         saveSoon()
     }
 
-    /** Writes the queue as it is when the write starts, so the last write has the latest state. */
-    private fun saveSoon() {
+    /**
+     * Writes the queue as it is when the write starts, so the last write has the latest state. One that fails (storage
+     * full, say) leaves the last file whole and the queue in memory, and is tried again a minute later, up to
+     * [MAX_RETRIES] times; the queue's next change tries afresh. [again]: such a retry.
+     */
+    private fun saveSoon(again: Boolean = false) {
         val target = file ?: return
         scope.launch {
             saving.withLock {
-                val (conflicts, waiting) = synchronized(this@ImportQueue) { _conflicts.value to tracks.toMap() }
-                if (conflicts.isEmpty()) {
-                    target.delete()
+                if (!again) failures = 0
+                val part = File(target.path + ".part")
+                val saved = try {
+                    val (conflicts, waiting) = synchronized(this@ImportQueue) { _conflicts.value to tracks.toMap() }
+                    if (conflicts.isEmpty()) {
+                        target.delete()
+                        true
+                    } else {
+                        part.writeText(encode(conflicts, waiting))
+                        part.renameTo(target)
+                    }
+                } catch (e: Exception) {
+                    false
+                } catch (e: OutOfMemoryError) {
+                    false
+                }
+                retry?.cancel()
+                if (saved) {
+                    failures = 0
                 } else {
-                    val part = File(target.path + ".part")
-                    part.writeText(encode(conflicts, waiting))
-                    part.renameTo(target)
+                    part.delete()
+                    if (++failures <= MAX_RETRIES) {
+                        retry = scope.launch {
+                            delay(RETRY_MS)
+                            saveSoon(again = true)
+                        }
+                    }
                 }
             }
         }
     }
+
+    private var retry: Job? = null // under [saving]
+    private var failures = 0 // writes failed in a row since the queue last changed; under [saving]
+    private const val RETRY_MS = 60_000L
+    private const val MAX_RETRIES = 3
 
     /** The queue as JSON; flights as in a backup ([Backup.flightToJson]). */
     internal fun encode(conflicts: List<FlightMerge.Conflict>, tracks: Map<String, Track>): String = JSONObject()

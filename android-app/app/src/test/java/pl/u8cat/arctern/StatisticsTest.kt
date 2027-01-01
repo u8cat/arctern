@@ -80,9 +80,9 @@ class StatisticsTest {
 
     @Test
     fun amounts_showTheCurrencysSign_andItsUsualDecimals() {
-        assertEquals("$1,000.00", Format.money(1000.0, "USD", sign = true))
-        assertEquals("\u00A51,000.00", Format.money(1000.0, "CNY", sign = true))
-        assertEquals("\u00A51,235", Format.money(1234.6, "JPY", sign = true)) // yen have no decimals
+        assertEquals("US$1,000.00", Format.money(1000.0, "USD", sign = true))
+        assertEquals("CN\u00A51,000.00", Format.money(1000.0, "CNY", sign = true))
+        assertEquals("JP\u00A51,235", Format.money(1234.6, "JPY", sign = true)) // yen have no decimals
         assertEquals("CHF 1,000.00", Format.money(1000.0, "CHF", sign = true)) // no well-known sign: the code
         assertEquals("KWD 10.000", Format.money(10.0, "KWD"))
         assertEquals("EUR 860.00", Format.money(860.0, "EUR")) // without sign: the code, as on flight cards
@@ -150,21 +150,18 @@ class StatisticsTest {
     }
 
     @Test
-    fun aFlightUnderWay_isTimedByItsPlannedTimes() {
-        // Planned to leave 3 h ago and arrive in 5 h (8 h); left an hour ago, not arrived yet.
-        val now = System.currentTimeMillis() / 60_000 * 60_000
-        val hour = 3_600_000L
-        val f = base.copy(depUtc = now - 3 * hour, arrUtc = now + 5 * hour, actualDepUtc = now - hour)
-        assertTrue(FlightTimes.underWay(f, now))
-        assertEquals(8 * 60, FlightTimes.minutesBetween(f, now)) // not 6 h, from its actual departure
+    fun aFlightThatLeft_withOnlyItsPlannedArrival_isTimedByItsPlannedTimes() {
+        // Planned 10:00–18:00 (8 h); left the gate at 12:00, its arrival not recorded. Whatever its age, an actual
+        // departure never goes with a planned arrival: duration, speed and time in the air all go by the planned times.
+        val f = base.copy(actualDepUtc = utc("2025-03-01T12:00:00Z"))
+        assertEquals(8 * 60, FlightTimes.minutesBetween(f)) // not 6 h, from its actual departure
         assertEquals(TimeStats.Speed(5555.0 / (455 / 60.0), estimated = true), TimeStats.speed(f, taxi))
-        // A day on, its actual departure against its planned arrival, as for any flight.
-        assertFalse(FlightTimes.underWay(f, now + 25 * hour))
-        assertEquals(6 * 60, FlightTimes.minutesBetween(f, now + 25 * hour))
-        // Arrived, its actual times.
-        val arrived = f.copy(actualArrUtc = now + 4 * hour)
-        assertFalse(FlightTimes.underWay(arrived, now))
-        assertEquals(5 * 60, FlightTimes.minutesBetween(arrived, now))
+        assertEquals(TimeStats.AirTime(455, true), TimeStats.airTime(f, taxi))
+        // Arrived at 19:00, its actual times: 7 h gate to gate, 6 h 35 m in the air (less 15 + 10 min taxi).
+        val arrived = f.copy(actualArrUtc = utc("2025-03-01T19:00:00Z"))
+        assertEquals(7 * 60, FlightTimes.minutesBetween(arrived))
+        assertEquals(TimeStats.Speed(5555.0 / (395 / 60.0), estimated = true), TimeStats.speed(arrived, taxi))
+        assertEquals(TimeStats.AirTime(395, true), TimeStats.airTime(arrived, taxi))
     }
 
     @Test
@@ -181,8 +178,11 @@ class StatisticsTest {
         // Takeoff and landing win, measured.
         val flown = gates.copy(takeoffUtc = utc("2025-03-01T10:30:00Z"), landingUtc = utc("2025-03-01T17:30:00Z"))
         assertEquals(TimeStats.Speed(kmh(420), estimated = false), TimeStats.speed(flown, taxi))
-        // A takeoff alone: the arrival side falls back on its own (planned 18:00 − 10 min).
-        assertEquals(TimeStats.Speed(kmh(440), estimated = true), TimeStats.speed(base.copy(takeoffUtc = utc("2025-03-01T10:30:00Z")), taxi))
+        // A takeoff alone never goes with the planned arrival: both planned, as durations pair times.
+        assertEquals(TimeStats.Speed(kmh(455), estimated = true), TimeStats.speed(base.copy(takeoffUtc = utc("2025-03-01T10:30:00Z")), taxi))
+        // With the gate arrival, the takeoff goes with it (10:30 → 17:50 − 10 min).
+        val offAndIn = base.copy(takeoffUtc = utc("2025-03-01T10:30:00Z"), actualArrUtc = utc("2025-03-01T17:50:00Z"))
+        assertEquals(TimeStats.Speed(kmh(430), estimated = true), TimeStats.speed(offAndIn, taxi))
         // A short hop whose taxi times outlast it: at least half the time gate to gate (20 min → 10 min).
         val hop = flight("h", "LHR", "LGW", "2025-03-01T10:00:00Z", "2025-03-01T10:20:00Z", 100.0)
         assertEquals(TimeStats.Speed(600.0, estimated = true), TimeStats.speed(hop, taxi))

@@ -35,12 +35,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import android.graphics.BitmapFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import pl.u8cat.arctern.ui.PanelCard
 import pl.u8cat.arctern.util.PassportSettings
+
+/** The photo's size here, in pixels on its longer side: enough for its 70 dp at any screen density. */
+private const val THUMBNAIL_PX = 512
 
 /**
  * Settings → Flight passport: whether the data page shows the user's name and photo (off at first), the name and photo,
@@ -63,10 +65,9 @@ internal fun PassportSettingsPage() {
     }
     if (PassportSettings.personal) {
         val version = PassportSettings.photoVersion
+        // Scaled down for the small picture here: a photo from a backup may be of any size.
         val photo by produceState<ImageBitmap?>(null, version) {
-            value = withContext(Dispatchers.IO) {
-                PassportSettings.photoFile(context).takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path)?.asImageBitmap() }
-            }
+            value = withContext(Dispatchers.IO) { PassportSettings.readPhoto(context, THUMBNAIL_PX)?.asImageBitmap() }
         }
         val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
             if (uri != null) scope.launch {
@@ -81,11 +82,11 @@ internal fun PassportSettingsPage() {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("My details", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 OutlinedTextField(
-                    value = PassportSettings.surname, onValueChange = { PassportSettings.surname = it.take(40); save() },
+                    value = PassportSettings.surname, onValueChange = { PassportSettings.surname = it.take(PassportSettings.MAX_NAME); save() },
                     label = { Text("Surname") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
-                    value = PassportSettings.givenNames, onValueChange = { PassportSettings.givenNames = it.take(40); save() },
+                    value = PassportSettings.givenNames, onValueChange = { PassportSettings.givenNames = it.take(PassportSettings.MAX_NAME); save() },
                     label = { Text("Given names") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                 )
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {

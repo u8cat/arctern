@@ -101,6 +101,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import pl.u8cat.arctern.ui.ArcternViewModel
 import pl.u8cat.arctern.ui.PanelCard
@@ -135,6 +136,21 @@ private val servicesSaver = listSaver<Set<Online.Service>, String>(
     restore = { names -> names.mapNotNull { n -> Online.Service.entries.find { it.name == n } }.toSet() },
 )
 
+/**
+ * The welcome screen's restore of a backup, kept apart from the screen: it runs in the view model's scope, so it goes on
+ * when the screen is made again meanwhile, and the screen on show once it is done closes the welcome.
+ */
+private object WelcomeRestore {
+    /** The restore's sheet, from the moment the file is picked until the restore ends; null while none runs. */
+    var running by mutableStateOf<RestoreProgress?>(null)
+
+    /** A finished restore's message for the app's first screen, until the welcome ends with it. */
+    var restored by mutableStateOf<String?>(null)
+
+    /** Why the last restore failed, until the screen shows it. */
+    var failed by mutableStateOf<String?>(null)
+}
+
 /** "1 flight", "2 flights". */
 internal fun count(n: Int, what: String) = "$n $what${if (n == 1) "" else "s"}"
 
@@ -154,7 +170,7 @@ fun WelcomeScreen(vm: ArcternViewModel = viewModel(), onDone: (StartWith, String
         mutableStateOf(Online.Service.entries.filter(Online::isOn).toSet())
     }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
-    var restoring by remember { mutableStateOf<PendingBackup?>(null) }
+    val restoring = WelcomeRestore.running
     var reading by remember { mutableStateOf(false) } // a picked file being opened and counted
     val progress by vm.restoreProgress.collectAsStateWithLifecycle()
     var touring by rememberSaveable { mutableStateOf(false) }
@@ -170,25 +186,40 @@ fun WelcomeScreen(vm: ArcternViewModel = viewModel(), onDone: (StartWith, String
     }
 
     fun restore(backup: PendingBackup) {
-        restoring = backup
-        scope.launch {
+        WelcomeRestore.running = RestoreProgress(backup.flights, backup.tracks, backup.settings)
+        vm.viewModelScope.launch {
             try {
                 val report = vm.restoreBackup(backup.file, replace = true)
-                Online.confirm(context) // the services as the backup set them
-                onDone(
-                    StartWith.DASHBOARD,
-                    // What there is none of left out: "Restored 71 flights, 3 tracks and 47 seat maps."
+                // What there is none of left out: "Restored 71 flights, 3 tracks and 47 seat maps."
+                WelcomeRestore.restored =
                     "Restored ${ImportCheck.contents(report.imported, report.tracks, report.seatMaps, settings = false, iconAirlines = 0)}." +
-                        if (backup.settings) " The settings are the backup's." else "",
-                )
+                        if (backup.settings) " The settings are the backup's." else ""
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = (e as? Backup.Invalid)?.message ?: "Couldn't restore the backup: ${e.message}"
+                WelcomeRestore.failed = (e as? Backup.Invalid)?.message ?: "Couldn't restore the backup: ${e.message}"
             } finally {
-                restoring = null
+                WelcomeRestore.running = null
             }
         }
+    }
+
+    // A restore's end, also of one begun before the screen was made again. Restored: the welcome ends at once with the
+    // services as the backup set them, so neither they nor the logbook can be changed by the tour. Failed: the reason
+    // shows, and the tour offers the services as they are now (a backup's settings may have come in before the failure).
+    val restored = WelcomeRestore.restored
+    LaunchedEffect(restored) {
+        if (restored == null) return@LaunchedEffect
+        WelcomeRestore.restored = null
+        Online.confirm(context)
+        onDone(StartWith.DASHBOARD, restored)
+    }
+    val failed = WelcomeRestore.failed
+    LaunchedEffect(failed) {
+        if (failed == null) return@LaunchedEffect
+        WelcomeRestore.failed = null
+        error = failed
+        services = Online.Service.entries.filter(Online::isOn).toSet()
     }
 
     fun loadSamples() {
@@ -202,7 +233,7 @@ fun WelcomeScreen(vm: ArcternViewModel = viewModel(), onDone: (StartWith, String
             finish(
                 StartWith.DASHBOARD,
                 if (parsed.flights.isEmpty()) "Couldn't load the sample flights."
-                else "Loaded ${parsed.flights.size} sample flights. Delete them any time in Settings → Backup & Restore.",
+                else "Loaded ${parsed.flights.size} sample flights. They are deleted as any other flights are.",
             )
         }
     }
@@ -267,7 +298,7 @@ fun WelcomeScreen(vm: ArcternViewModel = viewModel(), onDone: (StartWith, String
                                 onBackup = { backupLauncher.launch("*/*") },
                             )
                             // From the moment the file is picked; the view model says how far it is once it starts.
-                            (progress ?: restoring?.let { RestoreProgress(it.flights, it.tracks, it.settings) })?.let { RestoringSheet(it) }
+                            (progress ?: restoring)?.let { RestoringSheet(it) }
                             if (reading) ReadingSheet()
                         }
                     }

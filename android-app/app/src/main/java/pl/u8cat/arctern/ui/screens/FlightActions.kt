@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -48,9 +49,18 @@ internal fun FlightActionsHost(flight: Flight, vm: ArcternViewModel, content: @C
     var trackResult by remember(flight.id) { mutableStateOf<ArcternViewModel.TrackResult?>(null) }
     var trackReview by remember(flight.id) { mutableStateOf<FlightMerge.Conflict?>(null) }
     var trackTooLarge by remember(flight.id) { mutableStateOf(false) }
+    // A file that couldn't be read or attached, said in a dialog rather than taking the app down.
+    var trackFailed by remember(flight.id) { mutableStateOf<String?>(null) }
     fun attach(name: String, text: String) {
         scope.launch {
-            val result = vm.attachTrack(flight.id, name, text, online = OpenStreetMap.allowed)
+            val result = try {
+                vm.attachTrack(flight.id, name, text, online = OpenStreetMap.allowed)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                trackFailed = "Something went wrong while attaching it. Try again."
+                return@launch
+            }
             trackReview = result.review // values that differ from the user's: decide them first
             trackResult = result
         }
@@ -70,14 +80,27 @@ internal fun FlightActionsHost(flight: Flight, vm: ArcternViewModel, content: @C
     val trackPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            val (name, text) = withContext(Dispatchers.IO) {
-                val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-                    ?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: uri.lastPathSegment ?: "track"
-                val stream = context.contentResolver.openInputStream(uri)
-                // null: over Tracks.MAX_FILE_BYTES; "" when the file can't be opened (then no track is found in it)
-                name to (stream?.use { Tracks.readFile(it) } ?: if (stream == null) "" else null)
+            // Null when the file can't be read: gone meanwhile, refused or broken off by the app that has it, or too
+            // big for the memory left.
+            val read = withContext(Dispatchers.IO) {
+                try {
+                    val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                        ?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: uri.lastPathSegment ?: "track"
+                    val stream = context.contentResolver.openInputStream(uri)
+                    // null: over Tracks.MAX_FILE_BYTES; "" when the file can't be opened (then no track is found in it)
+                    name to (stream?.use { Tracks.readFile(it) } ?: if (stream == null) "" else null)
+                } catch (e: Exception) {
+                    null
+                } catch (e: OutOfMemoryError) {
+                    null
+                }
             }
-            if (text == null) trackTooLarge = true else attach(name, text)
+            val text = read?.second
+            when {
+                read == null -> trackFailed = "The file couldn't be read."
+                text == null -> trackTooLarge = true
+                else -> attach(read.first, text)
+            }
         }
     }
     // The track or Flightera disagrees with values already in the flight: compare and choose, field by field.
@@ -94,6 +117,14 @@ internal fun FlightActionsHost(flight: Flight, vm: ArcternViewModel, content: @C
             onCancel = { trackReview = null },
         )
         return
+    }
+    trackFailed?.let { why ->
+        AlertDialog(
+            onDismissRequest = { trackFailed = null },
+            title = { Text("Couldn't attach the track") },
+            text = { Text(why) },
+            confirmButton = { TextButton(onClick = { trackFailed = null }) { Text("OK") } },
+        )
     }
     if (trackTooLarge) {
         AlertDialog(

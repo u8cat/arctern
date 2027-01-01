@@ -6,6 +6,9 @@ import org.junit.Test
 import java.time.LocalDate
 import pl.u8cat.arctern.data.Aircraft
 import pl.u8cat.arctern.ui.screens.deletePhrase
+import pl.u8cat.arctern.ui.screens.estimateDays
+import pl.u8cat.arctern.ui.screens.localDay
+import pl.u8cat.arctern.ui.screens.onDay
 import pl.u8cat.arctern.ui.screens.parseTypedClock
 import pl.u8cat.arctern.util.Format
 import pl.u8cat.arctern.util.Format.UNIT_SPACE
@@ -85,5 +88,19 @@ class Release017Test {
         assertNull(parseTypedClock("17:22 pm"))
         assertNull(parseTypedClock("172"))
         assertNull(parseTypedClock(""))
+    }
+
+    @Test
+    fun anEstimate_canFallDaysAfterThePlannedTime() {
+        val hour = 3_600_000L
+        val planned = java.time.Instant.parse("2026-12-31T13:50:00Z").toEpochMilli()
+        val day = localDay(planned, 0)
+        // The day before the planned one to six days after it.
+        assertEquals((day - 1..day + 6).toList(), estimateDays(planned, planned, 0))
+        // Further out, the estimate's own day is offered too.
+        assertEquals((day - 1..day + 9).toList(), estimateDays(planned, planned + 9 * 24 * hour, 0))
+        // Another day keeps the time of day on the airport's clock: 22:50 in Tokyo (UTC+9) is 13:50 UTC.
+        assertEquals(planned + 2 * 24 * hour, onDay(planned, 540, localDay(planned, 540) + 2))
+        assertEquals(localDay(planned, 0) + 1, localDay(planned + 11 * hour, 0)) // 00:50 the next day, UTC
     }
 }

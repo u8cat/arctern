@@ -68,7 +68,8 @@ object Passport {
         val mostFlown: String?,
         val since: Long?,
         val routes: List<Route>,
-        val north: Airport?, val south: Airport?, val east: Airport?, val west: Airport?,
+        // The northernmost and southernmost; no easternmost or westernmost: on a sphere east and west have no end (as Records).
+        val north: Airport?, val south: Airport?,
         val types: List<TypeCount>,
         val makers: List<Pair<String, Int>>,
         val tail: Tail?,
@@ -104,7 +105,6 @@ object Passport {
                 // Up to the end of the book's year: what was first, and the flights' numbers, are judged by these.
                 val upTo = if (year == null) all else all.filter { Passport.year(it.flightDate) <= year }
                 val taken = if (year == null) all else upTo.filter { Passport.year(it.flightDate) == year }
-                val before = upTo.size - taken.size
                 val names = Stats.AirportNames(taken)
                 val airports = airports(taken, names, ref)
                 val countries = countries(taken, ref)
@@ -114,7 +114,8 @@ object Passport {
                 val home = taken.groupingBy { names.departure(it) }.eachCount().filterKeys { it.isNotEmpty() }.maxByOrNull { it.value }?.key
                 val homeAirport = home?.let { ref?.airport(it) }
                 val visited = positions.flatMap { listOf(it.first, it.second) }.distinctBy { it.iata.ifEmpty { it.icao } }
-                val seen = countries(upTo.take(before), ref).map { it.name }.toSet()
+                // Earlier by flight date, whatever their departure times (a flight dated 31 December can leave after one dated 1 January).
+                val seen = if (year == null) emptySet() else countries(all.filter { Passport.year(it.flightDate) < year }, ref).map { it.name }.toSet()
                 return Book(
                     year = year,
                     flights = taken,
@@ -134,7 +135,6 @@ object Passport {
                     since = all.firstOrNull()?.flightDate,
                     routes = routes(taken, positions),
                     north = visited.maxByOrNull { it.lat }, south = visited.minByOrNull { it.lat },
-                    east = visited.maxByOrNull { it.lon }, west = visited.minByOrNull { it.lon },
                     types = types(taken, ref, taxi),
                     makers = types(taken, ref, taxi).groupBy { it.name.substringBefore(' ') }.map { (k, v) -> k to v.sumOf { it.flights } }
                         .sortedByDescending { it.second },
@@ -155,7 +155,8 @@ object Passport {
                     punctual = TimeStats.delaysBy(delays) { CardSettings.airline(it) }.filter { it.label.isNotEmpty() && it.delays.count >= MIN_PUNCTUAL },
                     emissions = Emissions.total(taken),
                     emissionsOverTime = if (year == null) {
-                        taken.groupBy { Passport.year(it.flightDate) }.map { (y, list) -> y to Emissions.total(list).co2 }.sortedBy { it.first }
+                        // Every year from the first to the last, none left out between (a year with no flights shows as none).
+                        taken.groupBy { Passport.year(it.flightDate) }.let { by -> years(by.keys).map { y -> y to Emissions.total(by[y].orEmpty()).co2 } }
                     } else {
                         taken.groupBy { Passport.month(it.flightDate) }.let { m -> (1..12).map { it to Emissions.total(m[it].orEmpty()).co2 } }
                     },
@@ -166,11 +167,13 @@ object Passport {
                     farthest = homeAirport?.let { h -> visited.map { it to Enricher.geodesicKm(h.lat, h.lon, it.lat, it.lon) }.maxByOrNull { it.second } },
                     days = taken.groupingBy { dayOfYear(it.flightDate) }.eachCount(),
                     flightsOverTime = if (year == null) {
-                        taken.groupingBy { Passport.year(it.flightDate) }.eachCount().toSortedMap().map { it.key to it.value }
+                        taken.groupingBy { Passport.year(it.flightDate) }.eachCount().let { by -> years(by.keys).map { y -> y to (by[y] ?: 0) } }
                     } else {
                         taken.groupingBy { Passport.month(it.flightDate) }.eachCount().let { m -> (1..12).map { it to (m[it] ?: 0) } }
                     },
-                    busiestMonth = taken.groupingBy { Passport.month(it.flightDate) }.eachCount().maxByOrNull { it.value }?.let { Busiest(MONTHS[it.key - 1], it.value) },
+                    // As the busiest day: 2 flights or more, ties to the latest.
+                    busiestMonth = taken.groupingBy { Passport.month(it.flightDate) }.eachCount().filter { it.value > 1 }
+                        .maxWithOrNull(compareBy({ it.value }, { it.key }))?.let { Busiest(MONTHS[it.key - 1], it.value) },
                     busiestDay = taken.groupingBy { it.flightDate }.eachCount().filter { it.value > 1 }.maxWithOrNull(compareBy({ it.value }, { it.key }))
                         ?.let { Busiest(Format.date(it.key), it.value) },
                     longestGap = taken.zipWithNext().maxByOrNull { (a, b) -> b.flightDate - a.flightDate }?.takeIf { (a, b) -> b.flightDate > a.flightDate },
@@ -186,9 +189,22 @@ object Passport {
 
     val MONTHS = listOf("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
 
+    /** Every year from the first of [present] to the last. */
+    private fun years(present: Set<Int>): List<Int> = if (present.isEmpty()) emptyList() else (present.min()..present.max()).toList()
+
     private fun date(millis: Long): LocalDate = Instant.ofEpochMilli(millis).atOffset(ZoneOffset.UTC).toLocalDate()
     fun year(millis: Long): Int = date(millis).year
     fun month(millis: Long): Int = date(millis).monthValue
+
+    /**
+     * The busiest of [Book.flightsOverTime] (years, or a year's months), as the busiest month and day are: the most
+     * flights, ties to the latest; null without flights.
+     */
+    fun busiest(overTime: List<Pair<Int, Int>>): Pair<Int, Int>? =
+        overTime.filter { it.second > 0 }.maxWithOrNull(compareBy({ it.second }, { it.first }))
+
+    /** Whole calendar months from the flight date [from] to [to]. */
+    fun monthsBetween(from: Long, to: Long): Int = ChronoUnit.MONTHS.between(date(from), date(to)).toInt()
 
     /** A flight date's day in the calendar of all years: month × 100 + day (229 for 29 February). */
     fun dayOfYear(millis: Long): Int = date(millis).let { it.monthValue * 100 + it.dayOfMonth }
@@ -244,7 +260,8 @@ object Passport {
     /** The airlines of [flights], each first flown as among [all] (flights from the first, in order). */
     private fun airlines(flights: List<Flight>, all: List<Flight>): List<AirlineCount> {
         val first = HashMap<String, Long>()
-        for (f in all) CardSettings.airline(f).takeIf { it.isNotEmpty() }?.let { first.putIfAbsent(it, f.flightDate) }
+        // The earliest flight date with it, whatever the departure order.
+        for (f in all) CardSettings.airline(f).takeIf { it.isNotEmpty() }?.let { first.merge(it, f.flightDate, ::minOf) }
         return flights.filter { CardSettings.airline(it).isNotEmpty() }.groupBy { CardSettings.airline(it) }.map { (name, list) ->
             val since = first[name] ?: list.first().flightDate
             AirlineCount(name, list.size, year(since), year(list.last().flightDate), list.first(), since)

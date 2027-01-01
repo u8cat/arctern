@@ -49,6 +49,7 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Leaderboard
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Sensors
 import androidx.compose.material.icons.outlined.Tag
 import androidx.compose.material.icons.outlined.TravelExplore
@@ -72,6 +73,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -105,6 +107,7 @@ import pl.u8cat.arctern.util.Planespotters
 import pl.u8cat.arctern.util.SeatMaps
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.net.URLEncoder
 import java.time.LocalDate
 import java.time.Month
@@ -144,6 +147,7 @@ internal fun AircraftScreen(
     var saved by remember { mutableStateOf<SeatMap?>(null) }
     val all by vm.aircraft.collectAsStateWithLifecycle()
     val flights by vm.flights.collectAsStateWithLifecycle()
+    val flightsLoaded by vm.flightsLoaded.collectAsStateWithLifecycle()
     val flown by vm.pastFlights.collectAsStateWithLifecycle()
     val maps by vm.seatMaps.collectAsStateWithLifecycle()
     val ref by vm.refData.collectAsStateWithLifecycle()
@@ -172,8 +176,13 @@ internal fun AircraftScreen(
         val typed = aircraft.copy(typeCode = SeatMaps.typeCode(aircraft, flights, ref))
         when (seatScreen) {
             SeatScreen.VIEW -> if (seatMap != null) {
+                // A map without a type of its own goes by the aircraft's, as in the editor: its seats are described
+                // (window, exit row…) as on that type.
+                val shown = remember(seatMap, typed.typeCode) {
+                    if (seatMap.typeCode.isBlank()) seatMap.copy(typeCode = typed.typeCode) else seatMap
+                }
                 SeatMapViewScreen(
-                    typed, seatMap, SeatMaps.title(seatMap, aircraft, flights, ref), mine, all, maps, ref,
+                    typed, shown, SeatMaps.title(seatMap, aircraft, flights, ref), mine, all, maps, ref,
                     typeOf = { SeatMaps.typeCode(it, flights, ref) },
                     airlineOf = { SeatMaps.defaultAirline(it, flights) },
                     onBack = { seatScreen = SeatScreen.NONE },
@@ -236,10 +245,15 @@ internal fun AircraftScreen(
     ) { pad ->
         Column(Modifier.fillMaxSize().padding(pad).verticalScroll(scroll)) {
             if (aircraft == null) {
-                Text(
-                    "This aircraft isn't saved yet: save the flight first.", color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(16.dp),
-                )
+                // Nothing while the database hasn't answered: the flights aren't read yet, or one linked to the
+                // aircraft says it is there.
+                val loading = !flightsLoaded || flights.any { it.aircraftId != null && Aircraft.key(it.registration) == key }
+                if (!loading) {
+                    Text(
+                        "This aircraft isn't saved yet: save the flight first.", color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp),
+                    )
+                }
                 return@Column
             }
             PhotoHero(aircraft, vm, onPick = { picker.launch("image/*") })
@@ -434,32 +448,58 @@ private fun FlightsCard(flights: List<Flight>, onFlight: ((Flight) -> Unit)?) {
  */
 @Composable
 private fun AircraftEditScreen(a: Aircraft, vm: ArcternViewModel, onClose: () -> Unit) {
-    BackHandler(onBack = onClose)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var model by remember(a.id) { mutableStateOf(a.model) }
-    var typeCode by remember(a.id) { mutableStateOf(a.typeCode) }
-    var serial by remember(a.id) { mutableStateOf(a.serialNumber) }
-    var built by remember(a.id) { mutableStateOf(a.built) }
-    var modeS by remember(a.id) { mutableStateOf(a.modeS) }
-    var seats by remember(a.id) { mutableStateOf(a.seats) }
-    var airline by remember(a.id) { mutableStateOf(a.airline) }
-    var airlineCode by remember(a.id) { mutableStateOf(a.airlineCode) }
-    var operator by remember(a.id) { mutableStateOf(a.operator) }
-    var operatorCode by remember(a.id) { mutableStateOf(a.operatorCode) }
-    var country by remember(a.id) { mutableStateOf(a.country) }
-    var credit by remember(a.id) { mutableStateOf(a.photoCredit) }
-    var seatMapId by remember(a.id) { mutableStateOf(a.seatMapId) }
+    // What is typed is kept in saved state, so that a tab switch, a configuration change or the app being ended in the
+    // background leaves the editor as it was.
+    var model by rememberSaveable(a.id) { mutableStateOf(a.model) }
+    var typeCode by rememberSaveable(a.id) { mutableStateOf(a.typeCode) }
+    var serial by rememberSaveable(a.id) { mutableStateOf(a.serialNumber) }
+    var built by rememberSaveable(a.id) { mutableStateOf(a.built) }
+    var modeS by rememberSaveable(a.id) { mutableStateOf(a.modeS) }
+    var seats by rememberSaveable(a.id) { mutableStateOf(a.seats) }
+    var airline by rememberSaveable(a.id) { mutableStateOf(a.airline) }
+    var airlineCode by rememberSaveable(a.id) { mutableStateOf(a.airlineCode) }
+    var operator by rememberSaveable(a.id) { mutableStateOf(a.operator) }
+    var operatorCode by rememberSaveable(a.id) { mutableStateOf(a.operatorCode) }
+    var country by rememberSaveable(a.id) { mutableStateOf(a.country) }
+    var credit by rememberSaveable(a.id) { mutableStateOf(a.photoCredit) }
+    var seatMapId by rememberSaveable(a.id) { mutableStateOf(a.seatMapId) }
+    // Whether the airline's and operator's codes came with an entry picked from the list: the name typed over, such a
+    // code goes too, as it was the picked airline's. One typed or looked up stays.
+    var airlineCodePicked by rememberSaveable(a.id) { mutableStateOf(false) }
+    var operatorCodePicked by rememberSaveable(a.id) { mutableStateOf(false) }
     var choosingMap by remember(a.id) { mutableStateOf(false) }
+    var mapQuery by remember(a.id) { mutableStateOf("") } // the search in the map choice
+    var leaving by remember(a.id) { mutableStateOf(false) } // asking before changes are lost
     // A map picked from the list, shown first to confirm.
     var previewing by remember(a.id) { mutableStateOf<SeatMap?>(null) }
-    // A photo picked here, or the one there was taken away; both kept only with Save.
+    // A photo picked here, or the one there was taken away; both kept only with Save. The picked one, too big for saved
+    // state, waits in a file of the app's cache ([pickedPhotoFile]) while the editor is open, read back from there when
+    // the editor comes back.
     var newPhoto by remember(a.id) { mutableStateOf<ByteArray?>(null) }
-    var photoRemoved by remember(a.id) { mutableStateOf(false) }
+    var photoPicked by rememberSaveable(a.id) { mutableStateOf(false) }
+    var photoRemoved by rememberSaveable(a.id) { mutableStateOf(false) }
+    LaunchedEffect(a.id, photoPicked) {
+        if (photoPicked && newPhoto == null) {
+            newPhoto = withContext(Dispatchers.IO) { runCatching { pickedPhotoFile(context, a.id).readBytes() }.getOrNull() }
+            if (newPhoto == null) photoPicked = false
+        }
+    }
+    fun close() {
+        pickedPhotoFile(context, a.id).delete()
+        onClose()
+    }
     val hasPhoto = newPhoto != null || (a.photo.isNotEmpty() && !photoRemoved)
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) scope.launch {
-            withContext(Dispatchers.IO) { runCatching { preparePhoto(context, uri) }.getOrNull() }?.let { newPhoto = it; photoRemoved = false }
+            withContext(Dispatchers.IO) {
+                runCatching { preparePhoto(context, uri) }.getOrNull()?.also { jpeg ->
+                    val file = pickedPhotoFile(context, a.id)
+                    file.delete() // never an earlier one's, should this one not be written
+                    runCatching { file.writeBytes(jpeg) }
+                }
+            }?.let { newPhoto = it; photoPicked = true; photoRemoved = false }
         }
     }
     // The aircraft types, airlines and countries the app knows, to pick from ("A320 · Airbus A320"): a type picked
@@ -485,6 +525,26 @@ private fun AircraftEditScreen(a: Aircraft, vm: ArcternViewModel, onClose: () ->
         seats = Aircraft.parseSeats(seats) ?: a.seats, seatMapId = seatMapId,
     )
     val changed = edited != a || newPhoto != null || (photoRemoved && a.photo.isNotEmpty())
+    // Anything typed or picked, read or not ("20" in Built, which Save waits on): Back or the cross asks before it is
+    // lost, as the flight form does. Read when leaving, not captured: Back's handler can be one from an earlier
+    // composition.
+    val touched = rememberUpdatedState(
+        changed || listOf(model, typeCode, serial, built, modeS, seats, airline, airlineCode, operator, operatorCode, country, credit) !=
+            listOf(a.model, a.typeCode, a.serialNumber, a.built, a.modeS, a.seats, a.airline, a.airlineCode, a.operator, a.operatorCode, a.country, a.photoCredit),
+    )
+    fun leave() {
+        if (touched.value) leaving = true else close()
+    }
+    BackHandler(onBack = ::leave)
+    if (leaving) {
+        AlertDialog(
+            onDismissRequest = { leaving = false },
+            title = { Text("Discard the changes?") },
+            text = { Text("The aircraft stays as it was.") },
+            confirmButton = { TextButton(onClick = { leaving = false; close() }) { Text("Discard") } },
+            dismissButton = { TextButton(onClick = { leaving = false }) { Text("Keep editing") } },
+        )
+    }
 
     // Looking it up online (adsbdb or Flightera): empty fields are filled in; values that differ from the user's are
     // offered in a dialog. Nothing is kept until Save.
@@ -511,7 +571,7 @@ private fun AircraftEditScreen(a: Aircraft, vm: ArcternViewModel, onClose: () ->
                         LookupValue("Mode S", modeS, f.modeS) { modeS = it },
                         LookupValue("Seats", seats, f.seats) { seats = it },
                         LookupValue("Airline", airline, f.airline) { airline = it },
-                        LookupValue("Airline code", airlineCode, f.airlineCode) { airlineCode = it },
+                        LookupValue("Airline code", airlineCode, f.airlineCode) { airlineCode = it; airlineCodePicked = false },
                         LookupValue("Country", country, f.country) { country = it },
                     ).filter { it.found.isNotBlank() }
                     val filled = values.filter { it.current.isBlank() }
@@ -559,31 +619,55 @@ private fun AircraftEditScreen(a: Aircraft, vm: ArcternViewModel, onClose: () ->
     }
     if (choosingMap) {
         // Its type's maps first (as typed here, else its flights'), then its airline's, then the rest by name.
-        val type = typeCode.trim().ifBlank { SeatMaps.typeCode(a, flights, ref) }
-        val sorted = maps.sortedWith(
-            compareBy(
-                { m -> type.isBlank() || !SeatMaps.typeOf(m, all.filter { it.seatMapId == m.id }, flights, ref).equals(type, ignoreCase = true) },
-                { m -> airline.isBlank() || !m.airline.equals(airline.trim(), ignoreCase = true) },
-                { m -> titleOf(m).lowercase() },
-            ),
-        )
+        val type = typeCode.trim().ifBlank { SeatMaps.typeCode(a.copy(typeCode = ""), flights, ref) }
+        val sorted = remember(maps, all, flights, ref, type, airline) {
+            maps.sortedWith(
+                compareBy(
+                    { m -> type.isBlank() || !SeatMaps.typeOf(m, all.filter { it.seatMapId == m.id }, flights, ref).equals(type, ignoreCase = true) },
+                    { m -> airline.isBlank() || !m.airline.equals(airline.trim(), ignoreCase = true) },
+                    { m -> titleOf(m).lowercase() },
+                ),
+            )
+        }
+        // Searched as in Settings: each word typed in a map's title, airline, name, type or its model, or an aircraft
+        // using it.
+        val q = mapQuery.trim()
+        val shown = mapChoices(sorted, seatMapId, q) { m ->
+            SeatMaps.relevance(
+                q, titleOf(m), listOf(m.airline, m.name) + all.filter { it.seatMapId == m.id }.map { it.registration },
+                m.typeCode, ref?.plane(m.typeCode)?.name.orEmpty(),
+            )
+        }
         AlertDialog(
             onDismissRequest = { choosingMap = false },
             title = { Text("Seat map of ${a.registration}") },
             text = {
-                // Lazily: there may be hundreds (a seat map package's).
-                LazyColumn {
-                    items(sorted, key = { it.id }) { m ->
-                        Row(
-                            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
-                                .clickable { previewing = m }.padding(vertical = 8.dp, horizontal = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(selected = m.id == seatMapId, onClick = null)
-                            Spacer(Modifier.width(8.dp))
-                            Column {
-                                Text(titleOf(m), style = MaterialTheme.typography.bodyLarge)
-                                Text("${count(m.total, "seat")} · ${m.seatsText}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = mapQuery, onValueChange = { mapQuery = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text("Airline, name, type or registration") },
+                        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (mapQuery.isNotEmpty()) IconButton(onClick = { mapQuery = "" }) { Icon(Icons.Filled.Close, contentDescription = "Clear the search") }
+                        },
+                    )
+                    if (q.isNotEmpty() && shown.none { it.id != seatMapId }) {
+                        Text("No seat map matches “$q”.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    // Lazily: there may be hundreds (a seat map package's).
+                    LazyColumn {
+                        items(shown, key = { it.id }) { m ->
+                            Row(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                                    .clickable { previewing = m }.padding(vertical = 8.dp, horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                RadioButton(selected = m.id == seatMapId, onClick = null)
+                                Spacer(Modifier.width(8.dp))
+                                Column {
+                                    Text(titleOf(m), style = MaterialTheme.typography.bodyLarge)
+                                    Text("${count(m.total, "seat")} · ${m.seatsText}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             }
                         }
                     }
@@ -604,12 +688,12 @@ private fun AircraftEditScreen(a: Aircraft, vm: ArcternViewModel, onClose: () ->
         topBar = {
             ScreenTopBar(
                 title = "Edit ${a.registration}",
-                navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.Filled.Close, contentDescription = "Cancel") } },
+                navigationIcon = { IconButton(onClick = ::leave) { Icon(Icons.Filled.Close, contentDescription = "Cancel") } },
                 actions = {
                     Button(
                         onClick = {
                             vm.saveAircraft(edited, newPhoto, removePhoto = newPhoto == null && photoRemoved)
-                            onClose()
+                            close()
                         },
                         enabled = builtOk && seatsOk && changed, modifier = Modifier.padding(end = 8.dp),
                     ) { Text("Save") }
@@ -642,7 +726,7 @@ private fun AircraftEditScreen(a: Aircraft, vm: ArcternViewModel, onClose: () ->
                         PhotoThumbnail(a, newPhoto, photoRemoved, vm)
                         Column {
                             TextButton(onClick = { picker.launch("image/*") }) { Text(if (hasPhoto) "Replace the photo" else "Add a photo") }
-                            if (hasPhoto) TextButton(onClick = { newPhoto = null; photoRemoved = true; credit = "" }) { Text("Remove") }
+                            if (hasPhoto) TextButton(onClick = { newPhoto = null; photoPicked = false; photoRemoved = true; credit = "" }) { Text("Remove") }
                         }
                     }
                     if (hasPhoto) Field("Photo credit", credit, { credit = it }, "Who took the photo", Modifier.fillMaxWidth())
@@ -697,7 +781,7 @@ private fun AircraftEditScreen(a: Aircraft, vm: ArcternViewModel, onClose: () ->
                         Text("None", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedButton(onClick = { choosingMap = true }, enabled = maps.isNotEmpty()) { Text(if (chosen != null) "Choose another" else "Choose one") }
+                        OutlinedButton(onClick = { mapQuery = ""; choosingMap = true }, enabled = maps.isNotEmpty()) { Text(if (chosen != null) "Choose another" else "Choose one") }
                         if (chosen != null) TextButton(onClick = { seatMapId = null }) { Text("Clear") }
                     }
                     Text(
@@ -713,18 +797,28 @@ private fun AircraftEditScreen(a: Aircraft, vm: ArcternViewModel, onClose: () ->
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         AutoCompleteField(
                             "Airline", airline,
-                            { t -> picked(t, airlineOpts)?.let { (code, name) -> airline = name; airlineCode = code } ?: run { airline = t } },
+                            { t ->
+                                picked(t, airlineOpts)?.let { (code, name) -> airline = name; airlineCode = code; airlineCodePicked = true } ?: run {
+                                    airline = t
+                                    if (airlineCodePicked) { airlineCode = ""; airlineCodePicked = false }
+                                }
+                            },
                             airlineOpts, Modifier.weight(2f),
                         )
-                        Field("Code", airlineCode, { airlineCode = it }, null, Modifier.weight(1f))
+                        Field("Code", airlineCode, { airlineCode = it; airlineCodePicked = false }, null, Modifier.weight(1f))
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         AutoCompleteField(
                             "Operator", operator,
-                            { t -> picked(t, airlineOpts)?.let { (code, name) -> operator = name; operatorCode = code } ?: run { operator = t } },
+                            { t ->
+                                picked(t, airlineOpts)?.let { (code, name) -> operator = name; operatorCode = code; operatorCodePicked = true } ?: run {
+                                    operator = t
+                                    if (operatorCodePicked) { operatorCode = ""; operatorCodePicked = false }
+                                }
+                            },
                             airlineOpts, Modifier.weight(2f), supportingText = "When not the airline",
                         )
-                        Field("Code", operatorCode, { operatorCode = it }, null, Modifier.weight(1f))
+                        Field("Code", operatorCode, { operatorCode = it; operatorCodePicked = false }, null, Modifier.weight(1f))
                     }
                     AutoCompleteField("Country of registration", country, { country = it }, countryOpts, Modifier.fillMaxWidth())
                 }
@@ -737,6 +831,20 @@ private fun AircraftEditScreen(a: Aircraft, vm: ArcternViewModel, onClose: () ->
         }
     }
 }
+
+/**
+ * The seat maps the aircraft editor's choice lists: with a [query], those [score] finds (above 0), the best first, else
+ * all of [sorted] as they are; the map [chosen] always first, found or not, so the current choice stays in sight.
+ */
+internal fun mapChoices(sorted: List<SeatMap>, chosen: Long?, query: String, score: (SeatMap) -> Double): List<SeatMap> {
+    val others = sorted.filter { it.id != chosen }
+    val found = if (query.isBlank()) others
+    else others.map { it to score(it) }.filter { it.second > 0.0 }.sortedByDescending { it.second }.map { it.first }
+    return listOfNotNull(sorted.firstOrNull { it.id == chosen }) + found
+}
+
+/** Where a photo picked in aircraft [id]'s editor waits until that editor closes: one per aircraft, as two tabs can each have one open. */
+private fun pickedPhotoFile(context: Context, id: Long): File = File(context.cacheDir, "picked-aircraft-photo-$id.jpg")
 
 /** The photo the editor would save: one just picked, else the aircraft's (unless removed), else an empty frame. */
 @Composable

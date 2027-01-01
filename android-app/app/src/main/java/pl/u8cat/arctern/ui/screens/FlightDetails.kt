@@ -100,6 +100,7 @@ import pl.u8cat.arctern.ui.statusColors
 import pl.u8cat.arctern.util.TimeStats
 import pl.u8cat.arctern.util.CardSettings
 import pl.u8cat.arctern.util.AirlineIcons
+import pl.u8cat.arctern.util.Attention
 import pl.u8cat.arctern.util.Codeshare
 import pl.u8cat.arctern.util.Connections
 import pl.u8cat.arctern.util.DistanceUnit
@@ -113,6 +114,12 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import pl.u8cat.arctern.ui.ArcternViewModel
 import pl.u8cat.arctern.util.Groups
 import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.ln
+import kotlin.math.tan
+import org.json.JSONArray
+import org.json.JSONObject
 
 /*
  * A flight's details: the timeline first (the airline and how the flight went; the departure, takeoff, landing,
@@ -209,7 +216,9 @@ internal fun FlightDetailScreen(
                 .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (issues.isNotEmpty()) IssuesCard(flight, issues)
+            // Every issue, and the details Needs attention asks for ("Airport not recognized").
+            val missing = Attention.missing(flight)
+            if (issues.isNotEmpty() || missing.isNotEmpty()) IssuesCard(flight, issues, missing)
             TimelineCard(flight, now, taxi)
             TripLink(flight, tripShown, onOpenFlight)
             RouteMapCard(flight, ref, trackPreview)
@@ -245,15 +254,17 @@ private fun DataSourceDialog(text: String, onDismiss: () -> Unit) {
     )
 }
 
+/** The flight's problems, as My Flights words them, then the details it lacks (with ⚠️: they need attention too). */
 @Composable
-private fun IssuesCard(flight: Flight, issues: List<Connections.Issue>) {
+private fun IssuesCard(flight: Flight, issues: List<Connections.Issue>, missing: List<Attention.Missing>) {
+    val lines = issues.map { it.level to issueText(it) } + missing.map { Connections.Level.WARNING to "${it.text}." }
     PanelCard {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            issues.forEach { issue ->
+            lines.forEach { (level, text) ->
                 Row(verticalAlignment = Alignment.Top) {
-                    IssueMarker(issue.level, Modifier.padding(top = 1.dp), size = 16.dp)
+                    IssueMarker(level, Modifier.padding(top = 1.dp), size = 16.dp)
                     Spacer(Modifier.width(8.dp))
-                    Text(issueText(issue), style = MaterialTheme.typography.bodySmall)
+                    Text(text, style = MaterialTheme.typography.bodySmall)
                 }
             }
             if (flight.confirmed && issues.any { it.level == Connections.Level.WARNING }) {
@@ -774,7 +785,7 @@ private fun RouteMapCard(f: Flight, ref: ReferenceData?, preview: TrackPreview?)
     val (dep, arr) = ends
     val context = LocalContext.current
     val dark = isAppInDarkTheme()
-    val style = remember(dark) { MapStyle.build(if (dark) MapPalette.DARK else MapPalette.LIGHT, globe = false) }
+    val style = remember(dark) { codesEitherSide(MapStyle.build(if (dark) MapPalette.DARK else MapPalette.LIGHT, globe = false)) }
     val track = preview?.path?.takeIf { it.size >= 4 }
     val circle = remember(dep, arr) { MapData.greatCircle(dep.lat, dep.lon, arr.lat, arr.lon).flatten() }
     val trackPoints = remember(track) { track?.let { t -> (0 until t.size / 2).map { doubleArrayOf(t[it * 2 + 1], t[it * 2]) } } ?: emptyList() }
@@ -783,9 +794,12 @@ private fun RouteMapCard(f: Flight, ref: ReferenceData?, preview: TrackPreview?)
         mapOf(
             MapStyle.PATH to MapData.path(dep.lat, dep.lon, arr.lat, arr.lon),
             MapStyle.TRACK to MapData.track(track ?: DoubleArray(0)),
-            MapStyle.AIRPORTS to MapData.airports(
-                listOf(MapAirport(dep, code(dep), dep.lat, dep.lon, 1, emptyList()), MapAirport(arr, code(arr), arr.lat, arr.lon, 1, emptyList())),
-                MapPrefs.markerColor(context),
+            MapStyle.AIRPORTS to codesOnTheLeft(
+                MapData.airports(
+                    listOf(MapAirport(dep, code(dep), dep.lat, dep.lon, 1, emptyList()), MapAirport(arr, code(arr), arr.lat, arr.lon, 1, emptyList())),
+                    MapPrefs.markerColor(context),
+                ),
+                codeSides(circle),
             ),
         )
     }
@@ -797,9 +811,59 @@ private fun RouteMapCard(f: Flight, ref: ReferenceData?, preview: TrackPreview?)
             interactive = false,
             cameraKey = circle to trackPoints,
             placeCamera = { map, width, height ->
-                val view = MapCamera.flight(circle, trackPoints, width, height, padding = 28.0, maxZoom = 9.0)
+                // Framed as if narrower by the codes' room on each side, so a code beside a dot near the side edges
+                // still shows whole; the codes reach no further up or down than the dots' margin.
+                val framed = maxOf(width - 2 * CODE_ROOM, width / 2)
+                val view = MapCamera.flight(circle, trackPoints, framed, height, padding = 28.0, maxZoom = 9.0)
                 map.moveCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder().target(LatLng(view.lat, view.lon)).zoom(view.zoom).build()))
             },
         )
     }
+}
+
+/** Room beside the flight map's side edges for an airport's code, on top of the dots' margin (dp). */
+private const val CODE_ROOM = 16.0
+
+/**
+ * Whether each end of a flight's great [circle] ([longitude, latitude] points from departure to arrival) has its code
+ * on the left of its dot (departure, arrival): one the line leaves to the right, nearer level than upright on the flat
+ * map, would have the line run through a code on the usual right side.
+ */
+internal fun codeSides(circle: List<DoubleArray>): Pair<Boolean, Boolean> {
+    fun mercator(lat: Double) = ln(tan(PI / 4 + Math.toRadians(lat.coerceIn(-85.05, 85.05)) / 2))
+    fun leavesRight(end: DoubleArray, along: List<DoubleArray>): Boolean {
+        val next = along.firstOrNull { it[0] != end[0] || it[1] != end[1] } ?: return false
+        val dx = Math.toRadians(((next[0] - end[0] + 540.0) % 360.0) - 180.0) // the short way across the date line
+        val dy = mercator(next[1]) - mercator(end[1])
+        return dx > abs(dy)
+    }
+    if (circle.size < 2) return false to false
+    return leavesRight(circle.first(), circle.drop(1)) to leavesRight(circle.last(), circle.asReversed().drop(1))
+}
+
+/** The [airports]' GeoJSON ([MapData.airports]: the departure, then the arrival) with `left` on those [sides] put left. */
+private fun codesOnTheLeft(airports: String, sides: Pair<Boolean, Boolean>): String {
+    val json = JSONObject(airports)
+    val features = json.getJSONArray("features")
+    for (i in 0 until features.length()) {
+        if (if (i == 0) sides.first else sides.second) features.getJSONObject(i).getJSONObject("properties").put("left", true)
+    }
+    return json.toString()
+}
+
+/**
+ * The flight map's [style] with each airport's code on the side its dot asks for (`left`, [codesOnTheLeft]), else on
+ * the right as on the Map tab; as far from the dot as the Map tab puts it (its radial offset, clear of the dot).
+ */
+private fun codesEitherSide(style: String): String {
+    val json = JSONObject(style)
+    val layers = json.getJSONArray("layers")
+    for (i in 0 until layers.length()) {
+        val layer = layers.getJSONObject(i)
+        if (layer.optString("type") != "symbol" || layer.optString("source") != MapStyle.AIRPORTS) continue
+        val left = JSONArray(listOf("==", JSONArray(listOf("get", "left")), true))
+        // Only the side: the distance is the layer's text-radial-offset, which MapLibre uses instead of a text-offset.
+        layer.getJSONObject("layout").put("text-anchor", JSONArray(listOf("case", left, "right", "left")))
+    }
+    return json.toString()
 }

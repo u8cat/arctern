@@ -32,6 +32,10 @@ interface FlightDao {
     @Query("SELECT * FROM flights ORDER BY flightDate DESC")
     suspend fun getAll(): List<FlightWithPrices>
 
+    @Transaction
+    @Query("SELECT * FROM flights WHERE id = :id")
+    suspend fun get(id: String): FlightWithPrices?
+
     @Upsert
     suspend fun upsert(flight: Flight)
 

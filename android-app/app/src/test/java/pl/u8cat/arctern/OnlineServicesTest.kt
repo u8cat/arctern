@@ -122,6 +122,39 @@ class OnlineServicesTest {
     }
 
     @Test
+    fun `of one number flown twice, the leg nearest the planned departure`() {
+        val planned = stored.copy(depUtc = utc("2026-03-02T08:00:00Z"))
+        val early = leg.copy(gateOut = utc("2026-03-02T00:40:00Z"), takeoff = utc("2026-03-02T01:00:00Z"), landing = utc("2026-03-02T02:20:00Z"))
+        assertEquals(leg, Flightera.pick(listOf(early, leg), planned))
+        assertEquals(early, Flightera.pick(listOf(leg, early), planned.copy(depUtc = utc("2026-03-02T01:00:00Z"))))
+        assertEquals(early, Flightera.pick(listOf(early, leg), stored)) // no planned time: Flightera's first
+    }
+
+    @Test
+    fun `a flight with a stop under one number, logged as one, takes both legs`() {
+        val through = stored.copy(arrivalIata = "CCC")
+        val second = leg.copy(
+            departureIata = "BBB", departureIcao = "XBBB", arrivalIata = "CCC", arrivalIcao = "XCCC", departureTerminal = "T1",
+            departureGate = "4", arrivalTerminal = "T5", arrivalGate = "B7", baggageBelt = "3",
+            gateOut = utc("2026-03-02T11:10:00Z"), takeoff = utc("2026-03-02T11:30:00Z"), landing = utc("2026-03-02T15:00:00Z"),
+            gateIn = utc("2026-03-02T15:12:00Z"),
+        )
+        val other = leg.copy(departureIata = "BBB", departureIcao = "XBBB", arrivalIata = "DDD", arrivalIcao = "XDDD")
+        val one = Flightera.pick(listOf(other, second, leg), through)!!
+        assertEquals(listOf("AAA", "CCC"), listOf(one.departureIata, one.arrivalIata))
+        assertEquals(leg.takeoff, one.takeoff) // the first leg's departure
+        assertEquals("Main(T2)", one.departureTerminal)
+        assertEquals(second.landing, one.landing) // the last leg's arrival
+        assertEquals(listOf("T5", "B7", "3"), listOf(one.arrivalTerminal, one.arrivalGate, one.baggageBelt))
+        assertEquals("N123AB", one.registration) // the same aircraft on both legs
+        assertEquals("", Flightera.pick(listOf(leg, second.copy(registration = "N999ZZ")), through)!!.registration)
+        // Each leg on its own still matches its own flight.
+        assertEquals(second, Flightera.pick(listOf(leg, second), stored.copy(departureIata = "BBB", arrivalIata = "CCC")))
+        // A second leg that leaves before the first arrives doesn't follow it.
+        assertNull(Flightera.pick(listOf(leg, second.copy(gateOut = utc("2026-03-02T09:00:00Z"))), through))
+    }
+
+    @Test
     fun `Flightera's values fill the gaps, and differing ones are proposed`() {
         // Flight numbers as Flightera has them: no zeros before the number.
         assertEquals("LH400", Flightera.code("LH 0400"))
@@ -130,7 +163,7 @@ class OnlineServicesTest {
         val found = Flightera.found(stored, leg)
         // The rough gate-out is left out and said so; a gate that is really a terminal is dropped.
         assertNull(found.flight.actualDepUtc)
-        assertEquals(listOf("Flightera's gate times for this flight are rough estimates, so they weren't used."), found.notes)
+        assertEquals(listOf("Flightera's gate-out time is a rough estimate, so it wasn't used."), found.notes)
         assertEquals("T2", found.flight.depTerminal)
         assertEquals("59", found.flight.depGate)
         assertEquals("", found.flight.arrGate)
@@ -148,6 +181,12 @@ class OnlineServicesTest {
         assertEquals("N123AB", merge.saved.registration)
         assertEquals("12", merge.saved.baggageBelt)
         assertEquals(merge.saved, merge.proposed)
+        // What was filled in, value by value: the departure's gate, not its terminal, gate and runway.
+        assertEquals(
+            listOf("Landing", "Actual arrival", "Aircraft", "Registration", "Departure gate", "Arrival terminal", "Baggage belt"),
+            Flightera.filled(stored, merge.saved),
+        )
+        assertTrue(Flightera.filled(merge.saved, merge.saved).isEmpty())
 
         // Values the user has that differ are only proposed.
         val mine = stored.copy(registration = "N123AC", takeoffUtc = utc("2026-03-02T08:40:00Z"))
@@ -158,6 +197,19 @@ class OnlineServicesTest {
             setOf(FlightFields.Key.REGISTRATION, FlightFields.Key.TAKEOFF),
             FlightFields.conflicting(other.saved, other.proposed).map { it.key }.toSet(),
         )
+    }
+
+    @Test
+    fun `only the rough gate times left out are named`() {
+        val roughIn = leg.copy(gateOutQuality = "measured", gateInQuality = "rough")
+        assertEquals(listOf("Flightera's gate-in time is a rough estimate, so it wasn't used."), Flightera.found(stored, roughIn).notes)
+        assertEquals(
+            listOf("Flightera's gate times for this flight are rough estimates, so they weren't used."),
+            Flightera.found(stored, leg.copy(gateInQuality = "rough")).notes,
+        )
+        // None rough, or the rough one not given at all: nothing to say.
+        assertTrue(Flightera.found(stored, leg.copy(gateOutQuality = "measured")).notes.isEmpty())
+        assertTrue(Flightera.found(stored, leg.copy(gateOut = null)).notes.isEmpty())
     }
 
     @Test

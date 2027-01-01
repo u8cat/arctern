@@ -71,6 +71,7 @@ import pl.u8cat.arctern.ui.map.MapAirport
 import pl.u8cat.arctern.ui.map.MapCamera
 import pl.u8cat.arctern.ui.map.MapFocus
 import pl.u8cat.arctern.ui.map.MapData
+import pl.u8cat.arctern.ui.map.MapEngine
 import pl.u8cat.arctern.ui.map.MapPalette
 import pl.u8cat.arctern.ui.map.MapRoute
 import pl.u8cat.arctern.ui.map.MapStyle
@@ -267,6 +268,7 @@ fun MapScreen(vm: ArcternViewModel = viewModel()) {
                 }
 
                 when {
+                    !MapEngine.supported(context) -> Unit // the map's place says why there is none
                     loading || !makeMap -> {
                         CircularProgressIndicator(
                             modifier = Modifier.align(Alignment.Center),

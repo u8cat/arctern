@@ -408,13 +408,15 @@ data class SeatMap(
     }
 
     /**
-     * Whether an exit door is in a wall beside [row]'s seats on its deck: an exit row. It has to stand beside [EXIT_BESIDE]
-     * cells or more (all of a shorter one) of a seat's solid part as drawn ([Seat.cushion], front to back, within its
-     * cells), or reach its front at all, as for the row right behind a door; not only beside the room behind its back or
-     * less of the back of it, as for the row ahead of a door.
+     * Whether an exit door is in a wall beside [row]'s seats on [deck] (null: the first deck with that row; a row number
+     * may be on both decks, each its own row): an exit row. It has to stand beside [EXIT_BESIDE] cells or more (all of a
+     * shorter one) of a seat's solid part as drawn ([Seat.cushion], front to back, within its cells), or reach its front
+     * at all, as for the row right behind a door; not only beside the room behind its back or less of the back of it, as
+     * for the row ahead of a door.
      */
-    fun exitBeside(row: Int): Boolean {
-        val d = decks.firstOrNull { deck(it)?.seats?.any { s -> s.row == row } == true }?.let { deck(it) } ?: return false
+    fun exitBeside(row: Int, deck: Int? = null): Boolean {
+        val on = deck ?: decks.firstOrNull { this.deck(it)?.seats?.any { s -> s.row == row } == true } ?: return false
+        val d = this.deck(on) ?: return false
         return rowOf(d, row).any { s ->
             val b = boundsOf(s.cushion)
             val top = maxOf(b[2], s.y.toFloat())
@@ -494,7 +496,8 @@ data class SeatMap(
      * What is in front of [row][letter], in order: "extra legroom" when it is marked so ([Mark.EXTRA_LEGROOM]; never
      * from the drawing, which isn't to scale everywhere) and not blocked (a blocked seat isn't sold: it keeps the mark
      * but never says it); what it is behind ("behind a lavatory": [ahead]) or, with extra legroom, "behind an exit" for
-     * an exit door in a wall beside the floor ahead; and "bassinet position".
+     * an exit door in a wall beside the floor ahead, when a seat or a box ends that floor (not the deck's end); and
+     * "bassinet position".
      */
     fun aheadText(row: Int, letter: Char): List<String> {
         val (d, s) = find(row, letter) ?: return emptyList()
@@ -518,7 +521,8 @@ data class SeatMap(
         val parts = mutableListOf(positionText(position, s.marks))
         if (cabin && s.cabin != 'Y') parts += CABIN_NAMES.getValue(s.cabin).lowercase(Locale.ROOT)
         if (d == UPPER) parts += "upper deck"
-        val notes = (listOfNotNull("exit row".takeIf { exitBeside(row) }) + aheadText(row, letter)).toMutableList()
+        // Its row on its own deck: the same number may be a row on the other deck too.
+        val notes = (listOfNotNull("exit row".takeIf { exitBeside(row, d) }) + aheadText(row, letter)).toMutableList()
         if (s.facesBack) notes += "faces backward"
         if (Mark.NO_RECLINE in s.marks) notes += "doesn't recline"
         if (s.blocked) notes += "blocked"

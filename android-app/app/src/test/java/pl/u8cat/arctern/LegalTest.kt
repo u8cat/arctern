@@ -1,6 +1,7 @@
 package pl.u8cat.arctern
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import pl.u8cat.arctern.ui.screens.Legal
@@ -15,7 +16,7 @@ class LegalTest {
 
     @Test
     fun everyLicenceIsBundledOrLinked() {
-        assertTrue(asset(Legal.ARCTERN).isFile)
+        assertTrue(File("../../LICENSE").isFile) // the app's own, copied in while building
         val libraries = if (built.isFile) Legal.libraries(built.readText()) else emptyList()
         for (notice in Legal.software + libraries + Legal.data) {
             notice.text?.let { assertTrue(it, asset(it).isFile) }
@@ -47,8 +48,10 @@ class LegalTest {
     }
 
     @Test
-    fun arcternsLicence_isTheRepositorysLicense() {
-        assertEquals(File("../../LICENSE").readText(), asset(Legal.ARCTERN).readText())
+    fun arcternsLicence_isTheRepositorysLicense_copiedInWhileBuilding() {
+        // No copy kept with the other texts: the build's copyLicense puts LICENSE there, so the two can't differ.
+        assertFalse(asset(Legal.ARCTERN).exists())
+        assertTrue(File("../../LICENSE").readText().startsWith("Copyright"))
     }
 
     @Test

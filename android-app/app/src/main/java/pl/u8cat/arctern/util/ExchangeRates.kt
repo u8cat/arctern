@@ -132,7 +132,18 @@ object ExchangeRates {
             return false
         }
         val history = parse(csv) ?: return false
-        File(context.filesDir, FILE).writeText(csv)
+        // Whole or not at all: a file cut short (storage full, say) would be read as fewer months at the next start.
+        val part = File(context.filesDir, "$FILE.part")
+        try {
+            part.writeText(csv)
+            if (!part.renameTo(File(context.filesDir, FILE))) {
+                part.delete()
+                return false
+            }
+        } catch (e: java.io.IOException) {
+            part.delete()
+            return false
+        }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putLong("fetchedAt", now) }
         if (current.let { it == null || !history.lastDate.isBefore(it.lastDate) }) current = history
         return true

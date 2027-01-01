@@ -17,11 +17,13 @@ object FlightMerge {
 
     /** [merged]: existing entries updated with values only the import had; [added]: imported flights with no match. */
     /** [matched]: each imported flight that met an existing entry (merged or in conflict), by id, to that entry's id. */
+    /** [unchanged] ([planAdd] only): existing entries the import had nothing to add to, as they are. */
     data class Plan(
         val merged: List<Flight>,
         val conflicts: List<Conflict>,
         val added: List<Flight>,
         val matched: Map<String, String> = emptyMap(),
+        val unchanged: List<Flight> = emptyList(),
     )
 
     enum class Choice { KEEP_EXISTING, OVERRIDE, KEEP_BOTH }
@@ -46,6 +48,19 @@ object FlightMerge {
             if (old != null) matched[new.id] = old.id
         }
         return Plan(merged, conflicts, added, matched)
+    }
+
+    /**
+     * [plan] for adding [imported] (each already [prepare]d as it goes in) to the logbook: an entry a merge fills in is
+     * prepared again ([Plan.merged]: the values added change what follows from them, a duration say); one it leaves
+     * exactly as it was is [Plan.unchanged], already there, with nothing to save, so that importing a logbook's own
+     * flights changes and counts nothing.
+     */
+    fun planAdd(existing: List<Flight>, imported: List<Flight>, prepare: (Flight) -> Flight): Plan {
+        val p = plan(existing, imported)
+        val before = existing.associateBy { it.id }
+        val (filled, same) = p.merged.partition { it != before[it.id] }
+        return p.copy(merged = filled.map(prepare), unchanged = same)
     }
 
     /** The existing values win; values only the import has are added. */
