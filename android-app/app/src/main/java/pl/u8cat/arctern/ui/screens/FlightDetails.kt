@@ -853,17 +853,17 @@ private fun codesOnTheLeft(airports: String, sides: Pair<Boolean, Boolean>): Str
 
 /**
  * The flight map's [style] with each airport's code on the side its dot asks for (`left`, [codesOnTheLeft]), else on
- * the right as on the Map tab; as far from the dot as the Map tab puts it (its radial offset, clear of the dot).
+ * the right as first on the Map tab; as far from the dot as the Map tab puts it beside the dot
+ * ([MapStyle.codesOnOneSide]), rather than on whichever side has room.
  */
 private fun codesEitherSide(style: String): String {
     val json = JSONObject(style)
     val layers = json.getJSONArray("layers")
     for (i in 0 until layers.length()) {
         val layer = layers.getJSONObject(i)
-        if (layer.optString("type") != "symbol" || layer.optString("source") != MapStyle.AIRPORTS) continue
+        if (layer.optString("id") != MapStyle.CODE_LAYER) continue
         val left = JSONArray(listOf("==", JSONArray(listOf("get", "left")), true))
-        // Only the side: the distance is the layer's text-radial-offset, which MapLibre uses instead of a text-offset.
-        layer.getJSONObject("layout").put("text-anchor", JSONArray(listOf("case", left, "right", "left")))
+        MapStyle.codesOnOneSide(layer.getJSONObject("layout"), JSONArray(listOf("case", left, "right", "left")))
     }
     return json.toString()
 }

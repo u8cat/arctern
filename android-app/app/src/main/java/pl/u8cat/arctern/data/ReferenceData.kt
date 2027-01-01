@@ -130,6 +130,24 @@ class ReferenceData(
         (airlineHistory.values.flatten() + airlines.values).distinct()
     }
 
+    /**
+     * The names the airline of [record] went by: those of the records with both its codes whose periods follow one
+     * another without a gap, back and forward from its own (a rename; a code passed on to another airline the same day
+     * looks alike). Only its own name when it lacks either code, as codes alone don't tell such airlines apart.
+     */
+    fun airlineNames(record: Airline): Set<String> {
+        if (record.iata.isEmpty() || record.icao.isEmpty()) return setOf(record.name)
+        val line = allAirlines.filter { it.iata.equals(record.iata, ignoreCase = true) && it.icao.equals(record.icao, ignoreCase = true) }
+        val chain = mutableSetOf(record)
+        fun follow(next: (Airline) -> Airline?) {
+            var at = record
+            while (true) at = next(at)?.takeIf { chain.add(it) } ?: return
+        }
+        follow { at -> at.validFrom?.let { from -> line.firstOrNull { it.validTo == from } } }
+        follow { at -> at.validTo?.let { to -> line.firstOrNull { it.validFrom == to } } }
+        return chain.mapTo(mutableSetOf()) { it.name }
+    }
+
     private fun <T : Dated> on(code: String?, date: Long, current: Map<String, T>, history: Map<String, List<T>>): T? {
         val key = code?.takeIf { it.isNotEmpty() }?.uppercase(Locale.ROOT) ?: return null
         return history[key]?.firstOrNull { it.validOn(date) } ?: current[key]?.takeIf { it.validOn(date) }

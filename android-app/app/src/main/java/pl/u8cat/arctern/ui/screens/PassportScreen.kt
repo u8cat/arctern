@@ -51,6 +51,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -89,6 +90,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -104,13 +106,18 @@ import pl.u8cat.arctern.ui.ArcternTheme
 import pl.u8cat.arctern.ui.ArcternViewModel
 import pl.u8cat.arctern.ui.ScreenTopBar
 import pl.u8cat.arctern.ui.isAppInDarkTheme
+import pl.u8cat.arctern.util.ExchangeRates
 import pl.u8cat.arctern.util.Format
 import pl.u8cat.arctern.util.Milestones
+import pl.u8cat.arctern.util.Money
+import pl.u8cat.arctern.util.Online
 import pl.u8cat.arctern.util.Passport
 import pl.u8cat.arctern.util.PassportMap
 import pl.u8cat.arctern.util.PassportSettings
+import pl.u8cat.arctern.util.Payments
 import pl.u8cat.arctern.util.RouteColors
 import pl.u8cat.arctern.util.TimeStats
+import pl.u8cat.arctern.util.Units
 
 /** The passport's pages after its cover, in order; page n of [PAGES] is the n-th. */
 private val PAGES = listOf(
@@ -121,11 +128,15 @@ private val PAGES = listOf(
     "Aircraft" to "What the flights flew on",
     "Seats" to "Where the seats were",
     "Delay report" to "Time lost, and who to blame",
+    "Money spent" to "What the flights cost",
     "Emissions" to "A passenger's share of the CO₂",
     "Records" to "The extremes",
     "Flying calendar" to "When the flights were",
     "Milestones" to "Along the way",
 )
+
+/** The pages' titles after the cover, in order. */
+internal val passportPageTitles: List<String> get() = PAGES.map { it.first }
 
 /** The land of the world map, read once from the bundled `map/world.pmtiles` ([PassportMap.readLand]). */
 private object PassportLand {
@@ -150,7 +161,15 @@ internal fun PassportScreen(vm: ArcternViewModel, year: Int?, onBack: () -> Unit
     val scope = rememberCoroutineScope()
     val dark = isAppInDarkTheme()
     val look = passportLook(year, dark)
-    val book = remember(flights, aircraft, ref, year) { Passport.Book.of(flights, aircraft, ref, ref?.taxiTimes ?: TaxiTimes(), year) }
+    // The money page's currency, rates and payment methods, as on Stats (whose rates it loads, and downloads when due).
+    val ratesOn = Online.isOn(Online.Service.EXCHANGE_RATES)
+    LaunchedEffect(Units.currency, ratesOn) { vm.refreshExchangeRatesIfNeeded() }
+    val currency = Units.currency
+    val rates = ExchangeRates.current
+    val payments = Payments.book
+    val book = remember(flights, aircraft, ref, year, currency, rates, payments) {
+        Passport.Book.of(flights, aircraft, ref, ref?.taxiTimes ?: TaxiTimes(), year, currency, rates, payments)
+    }
     // It opens on the data page; the cover is one page back.
     val pager = rememberPagerState(initialPage = 1) { PAGES.size + 1 }
     // Each page's drawing, to share as a picture.
@@ -469,10 +488,11 @@ private fun InnerPage(n: Int, book: Passport.Book, look: PassportLook) {
                 5 -> AircraftPage(book, look)
                 6 -> SeatsPage(book, look)
                 7 -> DelaysPage(book, look)
-                8 -> EmissionsPage(book, look)
-                9 -> RecordsPage(book, look)
-                10 -> CalendarPage(book, look)
-                11 -> MilestonesPage(book, look)
+                8 -> MoneyPage(book, look)
+                9 -> EmissionsPage(book, look)
+                10 -> RecordsPage(book, look)
+                11 -> CalendarPage(book, look)
+                12 -> MilestonesPage(book, look)
             }
         }
         Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 10.dp)) {
@@ -487,10 +507,10 @@ private fun Label(text: String, look: PassportLook) =
     Text(text, color = look.label, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, letterSpacing = 1.2.sp)
 
 @Composable
-private fun Big(value: String, unit: String, sub: String, look: PassportLook) {
+private fun Big(value: String, unit: String, sub: String, look: PassportLook, size: TextUnit = 40.sp) {
     Column {
         Row(verticalAlignment = Alignment.Bottom) {
-            Text(value, color = look.accent, fontSize = 40.sp, fontWeight = FontWeight.Bold, lineHeight = 44.sp)
+            Text(value, color = look.accent, fontSize = size, fontWeight = FontWeight.Bold, lineHeight = (size.value + 4).sp)
             Text(unit, color = look.accent, fontSize = 17.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(bottom = 6.dp))
         }
         if (sub.isNotEmpty()) Text(sub, color = look.label, fontSize = 13.sp)
@@ -649,16 +669,12 @@ private fun AirlinesPage(book: Passport.Book, look: PassportLook) {
     val most = top.firstOrNull()?.flights ?: 1
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         top.forEach { a ->
-            // Each logo in a slot of one width, centered, so the names and bars line up whatever its shape. In a dark
-            // look the slot is a light tile and the logo is drawn as on a light page: a dark one (BA's wordmark,
-            // Lufthansa's crane) would all but vanish on the dark page.
+            // Each logo in a slot of one width, centered, so the names and bars line up whatever its shape; straight on
+            // the page, judged for the look's light or dark as cards are in the app's theme (in a dark one, a dark
+            // one-color logo recolored, a hard-to-see one on its light disc).
             BarRow(a.name, if (a.flights == 1) "1 flight" else "${a.flights} flights", a.flights.toFloat() / most, look) {
-                Box(
-                    Modifier.width(64.dp).height(36.dp)
-                        .then(if (look.dark) Modifier.clip(RoundedCornerShape(8.dp)).background(Color.White) else Modifier.clipToBounds()),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (look.dark) ArcternTheme(dark = false) { AirlineIcon(a.sample, size = 28.dp) } else AirlineIcon(a.sample, size = 28.dp)
+                Box(Modifier.width(64.dp).height(36.dp).clipToBounds(), contentAlignment = Alignment.Center) {
+                    ArcternTheme(dark = look.dark) { AirlineIcon(a.sample, size = 28.dp) }
                 }
             }
         }
@@ -835,6 +851,103 @@ private fun Flap(c: Char, look: PassportLook) {
     ) {
         Text(c.toString(), color = look.flapText, fontFamily = FontFamily.Monospace, fontSize = 28.sp)
     }
+}
+
+/**
+ * The money page's fine print, as Stats' on spending: that fees and cashback count, and why trips with a price are left
+ * out of the total ([added] of [Money.Spend.trips] are in it); [ratesOn]: exchange rates may be downloaded.
+ */
+internal fun moneyNote(s: Money.Spend, added: Int, ratesOn: Boolean): String = buildString {
+    append("Each payment counts with its fee or cashback.")
+    val left = s.trips - added
+    if (s.target.isNotEmpty() && left > 0) {
+        append(if (added == 0) " No trip with a price can be added up in ${s.target}." else " ${count(left, "trip")} with a price ${if (left == 1) "is" else "are"} left out of the total.")
+    }
+    if (s.unvalued.isNotEmpty()) append(" ${s.unvalued.joinToString()} ${if (s.unvalued.size == 1) "has" else "have"} no value: set one in Settings → Payments.")
+    if (s.noCurrency) append(" A payment without a currency can't be converted: give it one.")
+    if (s.unconverted.isNotEmpty()) {
+        if (s.target !in ExchangeRates.CURRENCIES) {
+            append(" There are no exchange rates for ${s.target}: choose another currency in Settings → Format & Units to see a total.")
+        } else {
+            append(" No exchange rate for ${s.unconverted.joinToString()}.")
+            if (!ratesOn && s.unconverted.any { it in ExchangeRates.CURRENCIES }) append(" Turn on Exchange rates in Settings → Online services.")
+        }
+    }
+    if (s.target.isEmpty()) append(" Choose a currency in Settings → Format & Units to see a total in it.")
+}
+
+/** A trip's airports in order, each connection's once: "PEK → FRA → JFK". */
+internal fun tripRoute(trip: List<pl.u8cat.arctern.data.Flight>): String =
+    trip.flatMap { listOf(Format.code(it.departureIata, it.departureIcao), Format.code(it.arrivalIata, it.arrivalIcao)) }
+        .fold(mutableListOf<String>()) { out, code -> out.apply { if (lastOrNull() != code) add(code) } }
+        .joinToString(" → ")
+
+/** The big figure's size: smaller for a long amount, so it keeps to one line. */
+private fun bigSize(value: String): TextUnit = when {
+    value.length <= 10 -> 40.sp
+    value.length <= 13 -> 32.sp
+    else -> 26.sp
+}
+
+@Composable
+private fun MoneyPage(book: Passport.Book, look: PassportLook) {
+    val m = book.spending
+    if (m == null) {
+        Text("Flights with a price show here.", color = look.label, fontSize = 14.sp)
+        return
+    }
+    val s = m.spend
+    val total = s.total
+    if (total != null) {
+        // Whole units: the cents of a total say nothing.
+        val text = Format.money(total, s.target, decimals = 0, sign = true)
+        Big(text, "", if (m.flights == m.trips) count(m.flights, "flight") else "${count(m.flights, "flight")} on ${count(m.trips, "trip")}", look, bigSize(text))
+        val unit = Units.distance
+        // Side by side, without a gap for one that's missing (a single trip's average is the total).
+        listOfNotNull(
+            s.perTrip?.takeIf { m.trips > 1 }?.let { Triple("A TRIP ON AVERAGE", Format.money(it, s.target, sign = true), "") },
+            s.perKm?.let { Triple("PER ${unit.short.uppercase()}", Format.money(it / unit.perKm, s.target, sign = true), "") },
+        ).takeIf { it.isNotEmpty() }?.let { Facts(look, it[0], it.getOrNull(1)) }
+    } else if (s.byCurrency.isNotEmpty()) {
+        // Without a total, what was paid in each currency, as Stats lists it.
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Label("PAID", look)
+            for ((code, sum) in s.byCurrency) {
+                Row {
+                    Text(if (code == "?") "No currency given" else code, Modifier.weight(1f), color = look.text, fontSize = 14.sp)
+                    Text(Format.money(sum, if (code == "?") "" else code, sign = true), color = look.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+        }
+    }
+    if (m.overTime.isNotEmpty()) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            // By year, the latest red; in a year's book by month, the most red (as CO₂).
+            val bars = m.overTime
+            if (book.year == null) {
+                Label("SPENT PER YEAR", look)
+                YearBars(bars, bars.lastOrNull()?.first, look, "Money spent per year") { it.toString() }
+            } else {
+                Label("SPENT PER MONTH", look)
+                YearBars(bars, bars.maxByOrNull { it.second }?.first, look, "Money spent per month", ::monthShort)
+            }
+        }
+    }
+    if (m.byCabin.size > 1) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Label("BY CABIN", look)
+            Parts(m.byCabin, look, ::cabinColor) { Format.money(it, s.target, decimals = 0, sign = true) }
+        }
+    }
+    val most = m.most?.takeIf { m.trips > 1 }?.let { (trip, cost) ->
+        Triple("THE MOST FOR ONE TRIP", Format.money(cost, s.target, sign = true), tripRoute(trip) + " · " + Format.date(trip.first().flightDate))
+    }
+    val points = s.byPoints.map { (label, n) ->
+        Triple(label.uppercase(), java.text.NumberFormat.getNumberInstance(Format.numberLocale).apply { maximumFractionDigits = 0 }.format(n), "")
+    }
+    // Two by two, without a gap for one that's missing (as on the calendar).
+    (listOfNotNull(most) + points).chunked(2).forEach { Facts(look, it[0], it.getOrNull(1)) }
+    Text(moneyNote(s, m.trips, Online.isOn(Online.Service.EXCHANGE_RATES)), color = look.label, fontSize = 11.5.sp, lineHeight = 16.sp)
 }
 
 @Composable

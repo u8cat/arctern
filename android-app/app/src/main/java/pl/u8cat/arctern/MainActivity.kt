@@ -182,8 +182,8 @@ private fun ArcternRoot(start: StartWith, message: String?, onStarted: () -> Uni
     var openImport by remember { mutableStateOf(start == StartWith.IMPORT) }
     val firstMessage = remember { message }
     val scope = rememberCoroutineScope()
-    // A merge of trips, which can be taken back: a snackbar with Undo, in place of an "Are you sure?". It replaces any
-    // earlier one; the undo runs here, so it still works after changing tabs.
+    // A merge of trips, or a flight deleted on the Dashboard, which can be taken back: a snackbar with Undo, in place of
+    // an "Are you sure?". It replaces any earlier one; the undo runs here, so it still works after changing tabs.
     fun offerUndo(text: String, undo: Undo) {
         scope.launch {
             snackbar.currentSnackbarData?.dismiss()
@@ -275,7 +275,7 @@ private fun ArcternRoot(start: StartWith, message: String?, onStarted: () -> Uni
                 // covers beyond it.
                 .consumeWindowInsets(innerPadding),
         ) {
-            composable("dashboard") { TabScreen { DashboardScreen() } }
+            composable("dashboard") { TabScreen { DashboardScreen(onUndoable = ::offerUndo) } }
             composable("flights") {
                 TabScreen { FlightsScreen(openForm = openForm, onFormOpened = { openForm = false }, snackbar = snackbar, onUndoable = ::offerUndo) }
             }

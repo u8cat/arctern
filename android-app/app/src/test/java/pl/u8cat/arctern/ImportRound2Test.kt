@@ -106,10 +106,16 @@ class ImportRound2Test {
         // A backup made before the start-up pass (the old estimate in it) finds them too.
         assertEquals(stored, added(backupOf(logged)).unchanged)
 
-        // Enriched as a CSV file's flights are, both 2023 flights take the name of 2023 and differ from the stored one:
-        // the two conflicts the emulator showed.
-        val asFile = FlightMerge.planAdd(stored, backup.map { Enricher.enrich(it.copy(id = "copy-${it.id}"), now) }) { Enricher.enrich(it, now) }
-        assertEquals(listOf(listOf(FlightFields.Key.AIRLINE), listOf(FlightFields.Key.AIRLINE)), asFile.conflicts.map { c -> c.fields.map { it.key } })
+        // Enriched as a CSV file's flights are, both 2023 flights take the name of 2023, the airline's later name: the
+        // same airline, so the stored name stays and they are already there (the emulator once showed two conflicts).
+        val fileFlights = backup.map { Enricher.enrich(it.copy(id = "copy-${it.id}"), now) }
+        assertEquals(listOf("TAP Air Portugal", "TAP Air Portugal"), fileFlights.map { it.airlineName })
+        val asFile = FlightMerge.planAdd(stored, fileFlights, now) { Enricher.enrich(it, now) }
+        assertTrue(asFile.conflicts.isEmpty())
+        assertEquals(stored, asFile.unchanged)
+        // Judged without the records, the names differ.
+        val unjudged = FlightMerge.planAdd(stored, fileFlights, null) { Enricher.enrich(it, now) }
+        assertEquals(listOf(listOf(FlightFields.Key.AIRLINE), listOf(FlightFields.Key.AIRLINE)), unjudged.conflicts.map { c -> c.fields.map { it.key } })
     }
 
     @Test

@@ -225,8 +225,9 @@ object Enricher {
     /**
      * Only the derived values of [enrich], for flights already saved (e.g. after a reference data update or the v2
      * migration): converts kept local times to UTC where the airports' zones are now known, recomputes duration and
-     * distance (a duration estimated without the taxiing is estimated again with it), and fills missing airline codes
-     * from the flight number or the airline's name. Airport and airline names, cities and countries stay as stored,
+     * distance (a duration estimated without the taxiing, from the distance now or an older one, is estimated again
+     * with it), and fills missing airline codes from the flight number or the airline's name. Airport and airline
+     * names, cities and countries stay as stored,
      * since the user may have changed them; other fields are left alone. A backup's flights, which are stored flights,
      * come in by this too, so that a logbook's own backup finds its flights as they are.
      */
@@ -266,18 +267,27 @@ object Enricher {
     private fun airOnlyMinutes(distanceKm: Double): Int = (distanceKm / ESTIMATE_KMH * 60.0).roundToInt()
 
     /**
+     * How many minutes a stored duration may be off the time in the air alone and still be taken for such an estimate:
+     * one made from an older distance (airport positions since updated) is a minute or two off today's.
+     */
+    private const val AIR_ONLY_SLACK = 2
+
+    /**
      * A stored or imported duration that is an estimate from the distance made without the taxiing (as estimates once
-     * were), estimated again with it ([estimatedMinutes]): no times it can be measured between, nor two clocks, and
-     * exactly the time in the air alone by the flight's distance (as given, or now) or its airports'. Null for any other
-     * duration, which stays: a file's, or one measured.
+     * were), estimated again with it ([estimatedMinutes]): no times it can be measured between, nor two clocks, within
+     * [AIR_ONLY_SLACK] minutes of the time in the air alone by the flight's distance (as given, or now) or its airports',
+     * and not already within as much of the estimate with the taxiing (so a duration estimated again stays). Null for
+     * any other duration, which stays: a file's, or one measured.
      */
     private fun reestimated(f: Flight, distance: Double, dep: Airport?, arr: Airport?, ref: ReferenceData): Int? {
         val d = f.durationMinutes
         if (d <= 0 || distance <= 0 || FlightTimes.minutesBetween(f) != null) return null
         if ((f.depUtc != null || f.depHour >= 0) && (f.arrUtc != null || f.arrHour >= 0)) return null // from the clocks
-        val airOnly = listOfNotNull(f.distance, distance, airportDistanceKm(dep, arr)).any { it > 0 && it.isFinite() && d == airOnlyMinutes(it) }
-        if (!airOnly) return null
-        return estimatedMinutes(distance, f.departureIata.ifEmpty { dep?.iata.orEmpty() }, f.arrivalIata.ifEmpty { arr?.iata.orEmpty() }, ref.taxiTimes)
+        val estimate = estimatedMinutes(distance, f.departureIata.ifEmpty { dep?.iata.orEmpty() }, f.arrivalIata.ifEmpty { arr?.iata.orEmpty() }, ref.taxiTimes)
+        if (abs(d - estimate) <= AIR_ONLY_SLACK) return null
+        val airOnly = listOfNotNull(f.distance, distance, airportDistanceKm(dep, arr))
+            .any { it > 0 && it.isFinite() && abs(d - airOnlyMinutes(it)) <= AIR_ONLY_SLACK }
+        return estimate.takeIf { airOnly }
     }
 
     /**

@@ -92,8 +92,10 @@ import pl.u8cat.arctern.ui.ArcternViewModel
 import pl.u8cat.arctern.ui.PanelCard
 import pl.u8cat.arctern.ui.ScreenTopBar
 import pl.u8cat.arctern.ui.SectionHeader
+import pl.u8cat.arctern.ui.Undo
 import pl.u8cat.arctern.ui.isAppInDarkTheme
 import pl.u8cat.arctern.util.AirlineNames
+import pl.u8cat.arctern.util.CardSettings
 import pl.u8cat.arctern.util.Connections
 import pl.u8cat.arctern.util.Format
 import pl.u8cat.arctern.util.Passport
@@ -103,10 +105,11 @@ import pl.u8cat.arctern.util.Units
 /**
  * The Dashboard: the flight on top (one on the way, else the next to leave) with quick ways to fill in what it lacks and to
  * stamp its times as they happen; the flight just taken, to finish its record; the other flights leaving within a week.
- * The times the user expects ([DashboardNotes]) are kept apart from the flights.
+ * The times the user expects ([DashboardNotes]) are kept apart from the flights. A flight deleted from its details here
+ * can be taken back with [onUndoable]'s snackbar.
  */
 @Composable
-fun DashboardScreen(vm: ArcternViewModel = viewModel()) {
+fun DashboardScreen(vm: ArcternViewModel = viewModel(), onUndoable: (String, Undo) -> Unit = { _, _ -> }) {
     val flights by vm.flights.collectAsStateWithLifecycle()
     val loaded by vm.flightsLoaded.collectAsStateWithLifecycle()
     val ref by vm.refData.collectAsStateWithLifecycle()
@@ -200,9 +203,10 @@ fun DashboardScreen(vm: ArcternViewModel = viewModel()) {
                 onUpdateOnline = actions.updateOnline,
                 onOpenFlight = { detailId = it.id },
                 onEdit = { editingId = detail.id },
-                // As from My Flights: a step of the edit history (Undo there brings it back), and back to the Dashboard.
+                // As from My Flights: a step of the edit history, and back to the Dashboard, where a snackbar offers to
+                // undo it (Undo on My Flights is a tab away).
                 onDelete = {
-                    vm.deleteFlight(detail.id)
+                    vm.deleteFlight(detail.id, onUndo = onUndoable)
                     detailId = null
                 },
             )
@@ -301,9 +305,11 @@ private enum class Field(val label: String, val maxLength: Int, val chip: (Strin
     BELT("Baggage belt", 12, { "Belt $it" }),
     LANDING_RUNWAY("Landing runway", 12, { "Landed on $it" });
 
-    /** [text] as it can be typed: a registration only letters, digits and "-", in capitals; none longer than [maxLength]. */
-    fun typed(text: String): String =
-        (if (this == AIRCRAFT) text.filter { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '-' }.uppercase() else text).take(maxLength)
+    /**
+     * [text] as it can be typed: a registration or booking reference only letters, digits and "-", in capitals
+     * ([codeTyped]); none longer than [maxLength].
+     */
+    fun typed(text: String): String = (if (this == AIRCRAFT || this == BOOKING) codeTyped(text) else text).take(maxLength)
 
     fun value(f: Flight): String = when (this) {
         TERMINAL -> f.depTerminal
@@ -335,6 +341,12 @@ private enum class Field(val label: String, val maxLength: Int, val chip: (Strin
         }
     }
 }
+
+/**
+ * [text] with only what a registration or booking reference holds: letters A–Z, digits and "-", in capitals. The
+ * Dashboard's fields and the flight form's booking reference take what is typed through it.
+ */
+internal fun codeTyped(text: String): String = text.filter { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '-' }.uppercase()
 
 /** A flight's four times, as they happen: stamped with Now, or typed. */
 private enum class Step(val label: String, val departing: Boolean) {
@@ -419,9 +431,10 @@ private fun clockAt(instant: Long, offsetMinutes: Int?, f: Flight): String {
     return if (utc && Units.time != TimeMode.UTC) "$text UTC" else text
 }
 
-/** "EX101 · Example Air". */
-private fun flightLine(f: Flight): String =
-    listOf(f.flightNumber, AirlineNames.short(f.airlineName.ifEmpty { f.airlineIata })).filter { it.isNotBlank() }.joinToString(" · ")
+/** "EX101 · Example Air": a codeshare flight with the airline Settings → Flight card picks, as on My Flights' cards. */
+internal fun flightLine(f: Flight): String = CardSettings.shown(f).let { s ->
+    listOf(s.flightNumber, AirlineNames.short(s.airlineName.ifEmpty { s.airlineIata })).filter { it.isNotBlank() }.joinToString(" · ")
+}
 
 private fun code(f: Flight, departing: Boolean): String =
     if (departing) Format.code(f.departureIata, f.departureIcao) else Format.code(f.arrivalIata, f.arrivalIcao)
@@ -470,7 +483,7 @@ private fun TopCard(
             // On white, so a dark logo shows on the navy card; drawn as on a light page (the icon judges its colors by the
             // theme), so a dark theme doesn't turn a navy logo light on the white tile.
             Box(Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(Color.White), contentAlignment = Alignment.Center) {
-                ArcternTheme(dark = false) { AirlineIcon(f, size = 30.dp) }
+                ArcternTheme(dark = false) { AirlineIcon(CardSettings.shown(f), size = 30.dp) }
             }
             Column(Modifier.weight(1f)) {
                 Text(if (onTheWay) "ON THE WAY" else "NEXT FLIGHT", color = c.muted, fontSize = 12.sp, letterSpacing = 1.5.sp)
@@ -490,7 +503,7 @@ private fun TopCard(
                     color = Color.White, fontSize = 40.sp, fontWeight = FontWeight.Bold,
                 )
             }
-            Progress(f, departs, arrives, now, c)
+            Progress(f, departs, arrives, DashboardNotes.progress(f, note, now), c)
         } else {
             Text(
                 countdownTo(f, departs, now, timed).removePrefix("In "),
@@ -556,10 +569,12 @@ private fun Route(f: Flight, departs: Long?, arrives: Long?, c: HeroColors) {
     }
 }
 
-/** How far along a flight on the way is, by time, with when it left and when it's expected at the gate. */
+/**
+ * How far along a flight on the way is ([share], [DashboardNotes.progress]: all the way once landed), with when it left and
+ * when it's expected at the gate.
+ */
 @Composable
-private fun Progress(f: Flight, departs: Long, arrives: Long?, now: Long, c: HeroColors) {
-    val share = if (arrives != null && arrives > departs) ((now - departs).toFloat() / (arrives - departs)).coerceIn(0f, 1f) else 0f
+private fun Progress(f: Flight, departs: Long, arrives: Long?, share: Float, c: HeroColors) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(code(f, true), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -649,7 +664,7 @@ private fun Steps(f: Flight, now: Long, c: HeroColors, onStamp: (Step) -> Unit, 
 
 /**
  * The flight just taken, while its record can be finished: its four times, its gates, belt and runway as chips, a
- * track to attach, Flightera's update ([onUpdate], when on), and ✕ to put the card away.
+ * track to attach (while it has none), Flightera's update ([onUpdate], when on), and ✕ to put the card away.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -670,11 +685,13 @@ private fun LandedCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    AirlineIcon(f, size = 32.dp)
+                    // A codeshare flight as Settings → Flight card picks, as on My Flights' cards.
+                    val shown = CardSettings.shown(f)
+                    AirlineIcon(shown, size = 32.dp)
                     Column {
                         Text("JUST LANDED", color = colors.onSurfaceVariant, fontSize = 12.sp, letterSpacing = 1.5.sp)
                         Text(
-                            listOf(f.flightNumber, "${code(f, true)} → ${code(f, false)}").filter { it.isNotBlank() }.joinToString(" · "),
+                            listOf(shown.flightNumber, "${code(f, true)} → ${code(f, false)}").filter { it.isNotBlank() }.joinToString(" · "),
                             fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                     }
@@ -713,9 +730,14 @@ private fun LandedCard(
                     )
                 }
             }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onAttach) { Text("Attach a track") }
-                onUpdate?.let { OutlinedButton(onClick = it) { Text("Update from Flightera") } }
+            // A track only while it has none, told as the details tell it (by its distance along it); one attached is
+            // replaced there. No row when there is nothing to offer.
+            val attach = f.trackDistance == null
+            if (attach || onUpdate != null) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (attach) OutlinedButton(onClick = onAttach) { Text("Attach a track") }
+                    onUpdate?.let { OutlinedButton(onClick = it) { Text("Update from Flightera") } }
+                }
             }
         }
     }
@@ -757,7 +779,8 @@ private fun ComingRow(f: Flight, note: FlightNote?, now: Long, onClick: () -> Un
             }
             Column(Modifier.weight(1f)) {
                 Text("${code(f, true)} → ${code(f, false)}", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                val line = listOfNotNull(f.flightNumber.takeIf { it.isNotBlank() }, times).joinToString(" · ")
+                // A codeshare flight's number as Settings → Flight card picks, as on My Flights' cards.
+                val line = listOfNotNull(CardSettings.shown(f).flightNumber.takeIf { it.isNotBlank() }, times).joinToString(" · ")
                 if (line.isNotEmpty()) Text(line, color = colors.onSurfaceVariant, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Text(
@@ -922,7 +945,7 @@ private fun StepTimeSheet(f: Flight, step: Step, note: FlightNote?, onSave: (Fli
         Step.LANDED -> "Landed in $place"
         Step.AT_GATE -> "At the gate in $place"
     }
-    QuickSheet(title, listOf(f.flightNumber, clockNote(f, step.departing)).filter { it.isNotBlank() }.joinToString(" · "), onDismiss) { close ->
+    QuickSheet(title, listOf(CardSettings.shown(f).flightNumber, clockNote(f, step.departing)).filter { it.isNotBlank() }.joinToString(" · "), onDismiss) { close ->
         val save = { if (at != null && outOfOrder == null) { onSave(step.into(f, at)); close() } }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             TimeField("Time", text, { text = it }, Modifier.weight(1f), onDone = save, focus = focus)
@@ -1040,7 +1063,7 @@ private fun EstimateSheet(f: Flight, initial: FlightNote?, onSave: (FlightNote) 
     val times = if (Units.time == TimeMode.UTC) "UTC" else "local times"
     QuickSheet(
         "Estimated times",
-        listOf(f.flightNumber, if (planned.isEmpty()) "" else "planned $planned, $times").filter { it.isNotBlank() }.joinToString(" · "),
+        listOf(CardSettings.shown(f).flightNumber, if (planned.isEmpty()) "" else "planned $planned, $times").filter { it.isNotBlank() }.joinToString(" · "),
         onDismiss,
     ) { close ->
         val done = { if (canSave) { onSave(note); close() } }

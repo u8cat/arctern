@@ -5,6 +5,8 @@ import pl.u8cat.arctern.data.Airport
 import pl.u8cat.arctern.data.Enricher
 import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.FlightTimes
+import pl.u8cat.arctern.data.LandTravel
+import pl.u8cat.arctern.data.PaymentBook
 import pl.u8cat.arctern.data.ReferenceData
 import pl.u8cat.arctern.data.TaxiTimes
 import java.text.Normalizer
@@ -13,6 +15,7 @@ import java.time.LocalDate
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 import java.util.Locale
+import kotlin.math.abs
 
 /**
  * The flight passport's pages, worked out from the flights taken (past, not cancelled; [Book.of]): of all of them, or of
@@ -34,7 +37,7 @@ object Passport {
 
     /**
      * An airline by its flights, the years flown with it first (of all flights, [firstDate] that day) and last, and a
-     * flight of it (for its icon).
+     * flight of it as cards show it ([CardSettings.shown], for its icon).
      */
     data class AirlineCount(val name: String, val flights: Int, val firstYear: Int, val lastYear: Int, val sample: Flight, val firstDate: Long)
 
@@ -49,6 +52,25 @@ object Passport {
 
     /** A day of the year by how many flights were on it, in all years. */
     data class Busiest(val label: String, val flights: Int)
+
+    /**
+     * What a book's flights cost: [spend] as Stats adds it up ([Money.spend]), and the trips its total holds: [trips] of
+     * them, with [flights] flights.
+     */
+    data class Spending(
+        val spend: Money.Spend,
+        val trips: Int,
+        val flights: Int,
+        /**
+         * In the total's currency by the year of each trip's first flight, every year from the first such trip to the
+         * last; in a year's book by month (1–12, every month). Empty without a total.
+         */
+        val overTime: List<Pair<Int, Double>>,
+        /** By the cabin of each trip's longest flight ("Not given" without one), the most first; none left out. */
+        val byCabin: List<Pair<String, Double>>,
+        /** The trip that cost the most, with what it cost. */
+        val most: Pair<List<Flight>, Double>?,
+    )
 
     class Book(
         /** The year of a year's book; null for all the flights. */
@@ -80,6 +102,8 @@ object Passport {
         val withoutSeat: Int,
         val delays: TimeStats.Delays,
         val punctual: List<TimeStats.DelayGroup>,
+        /** What the flights cost; null when none has a payment. */
+        val spending: Spending?,
         val emissions: Emissions.Amount,
         /** CO₂ by year, or in a year's book by month (1–12, every month). */
         val emissionsOverTime: List<Pair<Int, Double>>,
@@ -98,9 +122,16 @@ object Passport {
         companion object {
             /**
              * The book of [flights] (all flights taken), or of [year]'s among them (by flight date), with [aircraft] for
-             * their ages, [ref] for places, [taxi] for air time.
+             * their ages, [ref] for places, [taxi] for air time; what they cost in [currency] (the user's, "" for none)
+             * at [rates], with the payment methods of [payments].
              */
-            fun of(flights: List<Flight>, aircraft: List<Aircraft>, ref: ReferenceData?, taxi: TaxiTimes, year: Int? = null): Book {
+            fun of(
+                flights: List<Flight>, aircraft: List<Aircraft>, ref: ReferenceData?, taxi: TaxiTimes, year: Int? = null,
+                currency: String = "", rates: ExchangeRates.History? = null, payments: PaymentBook = Payments.book,
+                now: Long = System.currentTimeMillis(),
+                // The user's land travels (the home airport's stays).
+                landTravels: List<LandTravel> = emptyList(),
+            ): Book {
                 val all = flights.sortedBy { FlightTimes.departureOrDate(it) }
                 // Up to the end of the book's year: what was first, and the flights' numbers, are judged by these.
                 val upTo = if (year == null) all else all.filter { Passport.year(it.flightDate) <= year }
@@ -111,7 +142,7 @@ object Passport {
                 val positions = taken.mapNotNull { place(it, ref) }
                 val air = TimeStats.airTotal(taken, taxi)
                 val delays = TimeStats.delays(taken, taxi)
-                val home = taken.groupingBy { names.departure(it) }.eachCount().filterKeys { it.isNotEmpty() }.maxByOrNull { it.value }?.key
+                val home = home(taken, ref, year, now, if (year == null) landTravels else landTravels.filter { Passport.year(it.travelDate) == year })
                 val homeAirport = home?.let { ref?.airport(it) }
                 val visited = positions.flatMap { listOf(it.first, it.second) }.distinctBy { it.iata.ifEmpty { it.icao } }
                 // Earlier by flight date, whatever their departure times (a flight dated 31 December can leave after one dated 1 January).
@@ -153,6 +184,7 @@ object Passport {
                     withoutSeat = taken.count { it.seatNumber.isBlank() && it.seatType.isBlank() },
                     delays = delays,
                     punctual = TimeStats.delaysBy(delays) { CardSettings.airline(it) }.filter { it.label.isNotEmpty() && it.delays.count >= MIN_PUNCTUAL },
+                    spending = spending(taken, year, currency, rates, payments),
                     emissions = Emissions.total(taken),
                     emissionsOverTime = if (year == null) {
                         // Every year from the first to the last, none left out between (a year with no flights shows as none).
@@ -191,6 +223,193 @@ object Passport {
 
     /** Every year from the first of [present] to the last. */
     private fun years(present: Set<Int>): List<Int> = if (present.isEmpty()) emptyList() else (present.min()..present.max()).toList()
+
+    /**
+     * What [flights] (a book's: a year's only that year's, trips rebuilt from them as Stats does) cost in [currency]; null
+     * when none has a payment. A trip is in the total when [Money.spend] adds it up: every payment converted.
+     */
+    private fun spending(flights: List<Flight>, year: Int?, currency: String, rates: ExchangeRates.History?, payments: PaymentBook): Spending? {
+        val spend = Money.spend(flights, currency, rates, payments) ?: return null
+        // Each trip alone, as Money.spend adds it up: null without a payment, or with one that can't be converted.
+        val added = Groups.trips(flights).mapNotNull { trip -> Money.spend(trip, currency, rates, payments)?.total?.let { trip to it } }
+        val overTime = when {
+            added.isEmpty() -> emptyList()
+            year == null -> added.groupBy({ Passport.year(it.first.first().flightDate) }, { it.second })
+                .let { by -> years(by.keys).map { y -> y to by[y].orEmpty().sum() } }
+            else -> added.groupBy({ Passport.month(it.first.first().flightDate) }, { it.second })
+                .let { by -> (1..12).map { m -> m to by[m].orEmpty().sum() } }
+        }
+        return Spending(
+            spend = spend,
+            trips = added.size,
+            flights = added.sumOf { it.first.size },
+            overTime = overTime,
+            // Ties to the trip's first flight of that length.
+            byCabin = added.groupBy({ (trip, _) -> trip.maxBy { it.distance }.cabinClass.trim().ifEmpty { "Not given" } }, { it.second })
+                .map { (cabin, costs) -> cabin to costs.sum() }.filter { it.second > 0 }.sortedByDescending { it.second },
+            most = added.maxByOrNull { it.second },
+        )
+    }
+
+    /** Within this of an airport, a stay counts as around it: the city's other airports, a trip by land to the next flight. */
+    const val NEARBY_KM = 100.0
+
+    /**
+     * The home airport of the book of [year] (null: all time): of the airports its flights ([taken]) left from or arrived
+     * at, the one stayed around longest in the book's time ([stays] on the book's flights and [land] travels only, so
+     * a book never changes with another year's; at it or within [NEARBY_KM], grouped after [stays] has shared the
+     * trips by land not recorded); ties to the longer stay at the airport itself, then the more departures, then the later last one.
+     * A connection is a short stay and a trip's destination a longer one, so home is where the time between trips is spent.
+     */
+    internal fun home(taken: List<Flight>, ref: ReferenceData?, year: Int?, now: Long, land: List<LandTravel> = emptyList()): String? {
+        val names = Stats.AirportNames(taken)
+        val candidates = taken.flatMap { listOf(names.departure(it), names.arrival(it)) }.filter { it.isNotEmpty() }.distinct()
+        if (candidates.isEmpty()) return null
+        // The book's time: its year, or all time from the start of the first flight's year; until now at the latest.
+        val from = yearStart(year ?: Passport.year(taken.minOf { FlightTimes.departureOrDate(it) }))
+        val until = minOf(now, year?.let { yearStart(it + 1) } ?: Long.MAX_VALUE)
+        val stay = stays(taken, names, from, until, land, ref)
+        val places = HashMap<String, Airport?>()
+        fun place(code: String) = places.getOrPut(code) { ref?.airport(code)?.takeIf { it.lat != 0.0 || it.lon != 0.0 } }
+        fun around(code: String): Long {
+            val a = place(code)
+            return stay.entries.sumOf { (c, ms) ->
+                val near = c == code || a != null && place(c)?.let { b -> Enricher.geodesicKm(a.lat, a.lon, b.lat, b.lon) <= NEARBY_KM } == true
+                if (near) ms else 0L
+            }
+        }
+        val departures = taken.groupingBy { names.departure(it) }.eachCount()
+        val lastOut = taken.groupBy { names.departure(it) }.mapValues { (_, l) -> l.maxOf { FlightTimes.departureOrDate(it) } }
+        return candidates.maxWithOrNull(compareBy({ around(it) }, { stay[it] ?: 0L }, { departures[it] ?: 0 }, { lastOut[it] ?: Long.MIN_VALUE }))
+    }
+
+    /** A land journey's distance by road or rail over the straight (great-circle) one (Newell 1980; Ballou et al. 2002). */
+    internal const val LAND_CIRCUITY = 1.2
+    /** A land journey's average speed in km/h: an assumption (motorway driving, intercity rail). */
+    internal const val LAND_KMH = 100.0
+    /** Hours spent travelling a day, on average over time: the travel time budget (Zahavi; Schafer and Victor 2000). */
+    internal const val TRAVEL_HOURS_PER_DAY = 1.1
+
+    /**
+     * The least sensible stay, in days, at an end of a trip by land [km] long (straight line): the journey's hours
+     * ([LAND_CIRCUITY], [LAND_KMH]) spread over days at the travel time budget ([TRAVEL_HOURS_PER_DAY]); nobody travels
+     * half a day by land to leave at once. 1,000 km: about 11 days.
+     */
+    internal fun minimalStayDays(km: Double): Double = LAND_CIRCUITY * km / LAND_KMH / TRAVEL_HOURS_PER_DAY
+
+    /**
+     * [waits] with each trip by land's end that has no stay of its own (no wait at it alone among [waits]) given its
+     * [minimalStayDays] as a stay of its own, at most half the trip: the trip's first part at the airport arrived at, its
+     * last part at the one left from; the rest stays a trip by land for [splits]. Without the two airports' places, none.
+     */
+    private fun withMinimalStays(waits: List<Wait>, ref: ReferenceData?): List<Wait> {
+        ref ?: return waits
+        val own = waits.filter { it.at == it.next }.map { it.at }.toSet()
+        fun place(code: String) = ref.airport(code)?.takeIf { it.lat != 0.0 || it.lon != 0.0 }
+        return waits.flatMap { w ->
+            if (w.at == w.next || w.at.isEmpty() || w.next.isEmpty()) return@flatMap listOf(w)
+            val a = place(w.at); val b = place(w.next)
+            if (a == null || b == null) return@flatMap listOf(w)
+            val least = (minimalStayDays(Enricher.geodesicKm(a.lat, a.lon, b.lat, b.lon)) * DAY_MS).toLong()
+            val half = (w.end - w.start) / 2
+            val first = if (w.at in own) 0L else minOf(least, half)
+            val last = if (w.next in own) 0L else minOf(least, half)
+            listOf(Wait(w.at, w.at, w.start, w.start + first), Wait(w.at, w.next, w.start + first, w.end - last), Wait(w.next, w.next, w.end - last, w.end))
+                .filter { it.end > it.start }
+        }
+    }
+
+    /** Most rounds of [splits]; they stop sooner once no airport's time moves by a minute. */
+    internal const val SPLIT_ROUNDS = 1000
+    private const val SPLIT_SETTLED_MS = 60_000.0
+    private const val DAY_MS = 86_400_000.0
+
+    /** The time from a flight's arrival at [at] to the next flight's departure from [next] ([at] again: a stay there). */
+    internal class Wait(val at: String, val next: String, val start: Long, val end: Long)
+
+    /** Each wait's share at the airport arrived at ([splits]), and the rounds it took to settle. */
+    internal class Split(val share: DoubleArray, val rounds: Int)
+
+    private fun yearStart(year: Int): Long = LocalDate.of(year, 1, 1).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+
+    /** A leg of a book's timeline: a flight, or a land travel the user recorded. */
+    private class Leg(val from: String, val leaves: Long, val to: String, val arrives: Long)
+
+    /**
+     * The waits of a book's [flights] and [land] travels, in time order (a flight by [FlightTimes.departureOrDate]),
+     * within [from] until [until]: at the first leg's departure airport from [from] (the year's start: where the year
+     * began), between legs (at the airport arrived at until the next leg leaves; from another airport, a trip by land not
+     * recorded), and at the last leg's arrival airport until [until] (the year's end or now). The legs themselves (in the
+     * air, on the road) count nowhere. Only the book's own legs: no other year's change it.
+     */
+    internal fun waits(flights: List<Flight>, names: Stats.AirportNames, from: Long, until: Long, land: List<LandTravel> = emptyList()): List<Wait> {
+        val legs = (flights.map { f ->
+            val leftAt = FlightTimes.departureOrDate(f)
+            Leg(names.departure(f), leftAt, names.arrival(f), f.actualArrUtc ?: f.landingUtc ?: f.arrUtc ?: (leftAt + f.durationMinutes * 60_000L))
+        } + land.map { Leg(names.of(it.departureIata, it.departureIcao), it.departureUtc, names.of(it.arrivalIata, it.arrivalIcao), maxOf(it.departureUtc, it.arrivalUtc)) })
+            .sortedBy { it.leaves }
+        val first = legs.firstOrNull() ?: return emptyList()
+        return (listOf(Wait(first.from, first.from, from, first.leaves)) + legs.mapIndexed { i, leg ->
+            val following = legs.getOrNull(i + 1)
+            if (following == null) Wait(leg.to, leg.to, leg.arrives, until) else Wait(leg.to, following.from, leg.arrives, following.leaves)
+        }).map { Wait(it.at, it.next, maxOf(it.start, from), minOf(it.end, until)) }.filter { it.end > it.start }
+    }
+
+    /**
+     * For each wait, the share of its time at the airport arrived at; a trip by land (the next flight leaving from another
+     * airport) gives the rest to that one. Each round shares every such trip by its two airports' times in the round before
+     * (its own stays and its shares, among [waits]: a book's), every airport starting with a day (half and half); the rounds
+     * stop once no airport's time moves by a minute ([SPLIT_ROUNDS] at most). This is the EM estimate of where the days
+     * were: it never lowers a concave likelihood, so it converges to its maximum. An airport with no stay of its own,
+     * joined by trips to one with stays, ends up with none of their time; trips among airports none of which has a stay of
+     * its own keep the first round's half and half. [start] gives the first round's shares instead (for tests: the
+     * result doesn't depend on them wherever an airport of the trip has a stay of its own).
+     */
+    internal fun splits(waits: List<Wait>, start: DoubleArray? = null): Split {
+        val share = DoubleArray(waits.size) { 0.5 }
+        val trips = waits.indices.filter { waits[it].at != waits[it].next && waits[it].at.isNotEmpty() && waits[it].next.isNotEmpty() }
+        if (trips.isEmpty()) return Split(share, 0)
+        val known = HashMap<String, Double>()
+        for (w in waits) if (w.at == w.next) known.merge(w.at, (w.end - w.start).toDouble(), Double::plus)
+        val airports = trips.flatMap { listOf(waits[it].at, waits[it].next) }.toSet()
+        var time: Map<String, Double> = airports.associateWith { DAY_MS }
+        repeat(SPLIT_ROUNDS) { round ->
+            for (i in trips) share[i] = if (round == 0 && start != null) start[i]
+                else time.getValue(waits[i].at).let { a -> a / (a + time.getValue(waits[i].next)) }
+            val next = airports.associateWithTo(HashMap()) { known[it] ?: 0.0 }
+            for (i in trips) {
+                val length = (waits[i].end - waits[i].start).toDouble()
+                next.merge(waits[i].at, length * share[i], Double::plus)
+                next.merge(waits[i].next, length * (1 - share[i]), Double::plus)
+            }
+            val settled = airports.all { abs(next.getValue(it) - time.getValue(it)) < SPLIT_SETTLED_MS }
+            time = next
+            if (settled) return Split(share, round + 1)
+        }
+        return Split(share, SPLIT_ROUNDS)
+    }
+
+    /**
+     * Milliseconds spent at each airport within [from] until [until] (a book's time) by a book's [flights] ([waits]):
+     * and [land] travels: each wait at its airport; a trip by land not recorded first at the airport arrived at and then
+     * at the next one, as [splits] shares it by the book's own stays, an end with no stay of its own first given its least
+     * sensible stay ([withMinimalStays], with [ref]'s places).
+     */
+    internal fun stays(
+        flights: List<Flight>, names: Stats.AirportNames, from: Long, until: Long, land: List<LandTravel> = emptyList(), ref: ReferenceData? = null,
+    ): Map<String, Long> {
+        val stays = HashMap<String, Long>()
+        fun add(code: String, start: Long, end: Long) {
+            if (code.isNotEmpty() && end > start) stays[code] = (stays[code] ?: 0L) + (end - start)
+        }
+        val waits = withMinimalStays(waits(flights, names, from, until, land), ref)
+        val share = splits(waits).share
+        waits.forEachIndexed { i, w ->
+            if (w.at == w.next) add(w.at, w.start, w.end)
+            else (w.start + ((w.end - w.start) * share[i]).toLong()).let { mid -> add(w.at, w.start, mid); add(w.next, mid, w.end) }
+        }
+        return stays
+    }
 
     private fun date(millis: Long): LocalDate = Instant.ofEpochMilli(millis).atOffset(ZoneOffset.UTC).toLocalDate()
     fun year(millis: Long): Int = date(millis).year
@@ -264,7 +483,8 @@ object Passport {
         for (f in all) CardSettings.airline(f).takeIf { it.isNotEmpty() }?.let { first.merge(it, f.flightDate, ::minOf) }
         return flights.filter { CardSettings.airline(it).isNotEmpty() }.groupBy { CardSettings.airline(it) }.map { (name, list) ->
             val since = first[name] ?: list.first().flightDate
-            AirlineCount(name, list.size, year(since), year(list.last().flightDate), list.first(), since)
+            // The flight as shown, so its icon is of the airline the row is named for (the operating one, when cards show that).
+            AirlineCount(name, list.size, year(since), year(list.last().flightDate), CardSettings.shown(list.first()), since)
         }.sortedWith(compareByDescending<AirlineCount> { it.flights }.thenBy { it.name })
     }
 

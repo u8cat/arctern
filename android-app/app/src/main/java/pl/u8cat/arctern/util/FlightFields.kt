@@ -2,6 +2,7 @@ package pl.u8cat.arctern.util
 
 import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.FlightTimes
+import pl.u8cat.arctern.data.ReferenceData
 import java.util.Locale
 
 /**
@@ -119,6 +120,31 @@ object FlightFields {
             val y = p.read(b)
             x.isNotEmpty() && y.isNotEmpty() && x != y
         }
+    }
+
+    /**
+     * Whether [a] and [b], flights of one date, name the same airline, if in other words: a flight stored under an
+     * airline's earlier name and the same flight read from a file, named as on its date. Their airline codes agree (each
+     * the same or on one side only, one of them on both) and both names are set and the same, or names of the airline
+     * those codes meant on the date ([ReferenceData.airlineNames]).
+     */
+    fun sameAirline(a: Flight, b: Flight, ref: ReferenceData): Boolean {
+        val iatas = code(a.airlineIata) to code(b.airlineIata)
+        val icaos = code(a.airlineIcao) to code(b.airlineIcao)
+        fun agree(p: Pair<String, String>) = p.first.isEmpty() || p.second.isEmpty() || p.first == p.second
+        fun shared(p: Pair<String, String>) = p.first.isNotEmpty() && p.first == p.second
+        if (!agree(iatas) || !agree(icaos) || !(shared(iatas) || shared(icaos))) return false
+        val x = name(a.airlineName)
+        val y = name(b.airlineName)
+        if (x.isEmpty() || y.isEmpty()) return false
+        if (x == y) return true
+        val iata = iatas.first.ifEmpty { iatas.second }
+        val icao = icaos.first.ifEmpty { icaos.second }
+        val record = ref.airlineOn(iata, a.flightDate)?.takeIf { icao.isEmpty() || it.icao.isEmpty() || it.icao.equals(icao, ignoreCase = true) }
+            ?: ref.airlineOn(icao, a.flightDate)?.takeIf { iata.isEmpty() || it.iata.isEmpty() || it.iata.equals(iata, ignoreCase = true) }
+            ?: return false
+        val names = ref.airlineNames(record).map(::name)
+        return x in names && y in names
     }
 
     fun isEmpty(field: Field, f: Flight): Boolean = field.parts.all { it.read(f).isEmpty() }

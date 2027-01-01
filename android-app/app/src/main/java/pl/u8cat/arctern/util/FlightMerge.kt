@@ -2,6 +2,7 @@ package pl.u8cat.arctern.util
 
 import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.FlightTimes
+import pl.u8cat.arctern.data.ReferenceData
 import kotlin.math.abs
 
 /**
@@ -30,16 +31,21 @@ object FlightMerge {
 
     fun matches(a: Flight, b: Flight): Boolean = sameRoute(a, b) && a.flightDate == b.flightDate && timesOverlap(a, b)
 
-    /** Each existing entry takes at most one imported flight, the one departing closest to it. */
-    fun plan(existing: List<Flight>, imported: List<Flight>): Plan {
+    /**
+     * Each existing entry takes at most one imported flight, the one departing closest to it. An imported flight that
+     * names the entry's airline by another of its names ([FlightFields.sameAirline], by [ref]) takes the entry's name
+     * first, so the stored name stays and is no conflict.
+     */
+    fun plan(existing: List<Flight>, imported: List<Flight>, ref: ReferenceData? = ReferenceData.loaded()): Plan {
         val taken = mutableSetOf<String>()
         val merged = mutableListOf<Flight>()
         val conflicts = mutableListOf<Conflict>()
         val added = mutableListOf<Flight>()
         val matched = mutableMapOf<String, String>()
-        for (new in imported) {
-            val old = existing.filter { it.id !in taken && matches(it, new) }
-                .minByOrNull { abs((it.depUtc ?: 0L) - (new.depUtc ?: 0L)) }
+        for (given in imported) {
+            val old = existing.filter { it.id !in taken && matches(it, given) }
+                .minByOrNull { abs((it.depUtc ?: 0L) - (given.depUtc ?: 0L)) }
+            val new = if (old != null && ref != null && FlightFields.sameAirline(old, given, ref)) given.copy(airlineName = old.airlineName) else given
             when {
                 old == null -> added += new
                 FlightFields.conflicting(old, new).isEmpty() -> merged += keepExisting(old, new).also { taken += old.id }
@@ -54,10 +60,14 @@ object FlightMerge {
      * [plan] for adding [imported] (each already [prepare]d as it goes in) to the logbook: an entry a merge fills in is
      * prepared again ([Plan.merged]: the values added change what follows from them, a duration say); one it leaves
      * exactly as it was is [Plan.unchanged], already there, with nothing to save, so that importing a logbook's own
-     * flights changes and counts nothing.
+     * flights changes and counts nothing. Airline names are judged by the reference data once read ([plan]).
      */
-    fun planAdd(existing: List<Flight>, imported: List<Flight>, prepare: (Flight) -> Flight): Plan {
-        val p = plan(existing, imported)
+    fun planAdd(existing: List<Flight>, imported: List<Flight>, prepare: (Flight) -> Flight): Plan =
+        planAdd(existing, imported, ReferenceData.loaded(), prepare)
+
+    /** [planAdd] with airline names judged by [ref] ([plan]). */
+    fun planAdd(existing: List<Flight>, imported: List<Flight>, ref: ReferenceData?, prepare: (Flight) -> Flight): Plan {
+        val p = plan(existing, imported, ref)
         val before = existing.associateBy { it.id }
         val (filled, same) = p.merged.partition { it != before[it.id] }
         return p.copy(merged = filled.map(prepare), unchanged = same)

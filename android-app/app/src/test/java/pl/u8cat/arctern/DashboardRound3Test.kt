@@ -96,7 +96,8 @@ class DashboardRound3Test {
         val layers = JSONObject(MapStyle.build(MapPalette.DARK, globe = false)).getJSONArray("layers")
         fun layer(id: String) = (0 until layers.length()).map { layers.getJSONObject(it) }.single { it.getString("id") == id }
         val dot = layer(MapStyle.AIRPORT_LAYER).getJSONObject("paint")
-        val codes = layer("airport-codes")
+        // The flight map's one-side layout (the Map tab's codes try several sides: MapCodes018Test).
+        val codes = layer("airport-codes").also { MapStyle.codesOnOneSide(it.getJSONObject("layout"), "left") }
         val size = codes.getJSONObject("layout").getDouble("text-size")
         val offset = codes.getJSONObject("layout").getJSONArray("text-radial-offset")
         assertFalse(codes.getJSONObject("layout").has("text-offset")) // the radial offset alone

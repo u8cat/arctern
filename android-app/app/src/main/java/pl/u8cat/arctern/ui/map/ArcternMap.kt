@@ -2,7 +2,10 @@ package pl.u8cat.arctern.ui.map
 
 import android.app.ActivityManager
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.PointF
+import android.util.DisplayMetrics
 import android.view.Gravity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
@@ -25,6 +28,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.graphics.createBitmap
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -162,7 +166,7 @@ private fun MapHost(
     LaunchedEffect(map, style) {
         val m = map ?: return@LaunchedEffect
         loaded = null
-        m.setStyle(Style.Builder().fromJson(style)) { s ->
+        m.setStyle(Style.Builder().fromJson(style).withImage(MapStyle.DOT_ROOM_IMAGE, dotRoomImage())) { s ->
             loaded = s
             styled = true
         }
@@ -189,6 +193,16 @@ private fun MapHost(
 
 /** Before the camera was placed for any key. */
 private object NotPlaced
+
+/**
+ * [MapStyle.DOT_ROOM_IMAGE]: see-through, [MapStyle.DOT_ROOM_IMAGE_SIZE] dp square. MapLibre sizes an image by its
+ * density, one pixel per dp at 160 dpi.
+ */
+private fun dotRoomImage(): Bitmap =
+    createBitmap(MapStyle.DOT_ROOM_IMAGE_SIZE, MapStyle.DOT_ROOM_IMAGE_SIZE).apply {
+        eraseColor(Color.TRANSPARENT)
+        density = DisplayMetrics.DENSITY_DEFAULT
+    }
 
 /**
  * Takes a map through its lifecycle, each step once and in order: started from [Lifecycle.State.STARTED] on, also

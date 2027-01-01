@@ -45,6 +45,25 @@ internal object MapStyle {
     const val AIRPORT_LAYER = "airports"
     const val ROUTE_LAYER = "routes"
 
+    /** The airports' codes. */
+    const val CODE_LAYER = "airport-codes"
+
+    /**
+     * Each airport dot's room in label placement, which MapLibre otherwise leaves out (its collisions ignore circle
+     * layers): an invisible icon over the dot and its ring, so codes and place names keep off the dots.
+     */
+    const val DOT_ROOM_LAYER = "airport-dot-room"
+
+    /** The image [DOT_ROOM_LAYER] draws: see-through, [DOT_ROOM_IMAGE_SIZE] dp square. Each map adds it to its style. */
+    const val DOT_ROOM_IMAGE = "airport-dot-room"
+    const val DOT_ROOM_IMAGE_SIZE = 8
+
+    /**
+     * Where a code may go, first to last, as MapLibre names them (the code's point that sits there): right of its dot,
+     * else left, above-right, below-right, above-left, below-left, above, below.
+     */
+    val CODE_ANCHORS = listOf("left", "right", "bottom-left", "top-left", "bottom-right", "top-right", "bottom", "top")
+
     /** The world map's detail ends at zoom 4; from here OpenFreeMap's layers take over. */
     private const val DETAIL_ZOOM = 5
 
@@ -147,11 +166,11 @@ internal object MapStyle {
                     "paint",
                     JSONObject().put("circle-color", get("color"))
                         .put("circle-radius", byDotRadius { it })
-                        .put("circle-stroke-color", p.ring).put("circle-stroke-width", 1),
+                        .put("circle-stroke-color", p.ring).put("circle-stroke-width", RING),
                 ),
         )
 
-        // Labels: places from the world map, then OpenFreeMap's, airports' codes on top.
+        // Labels: places from the world map, then OpenFreeMap's, airports' codes on top, then the dots' room.
         put(
             layer("world-countries", "symbol", "world", "places").put("maxzoom", DETAIL_ZOOM + 1).put("minzoom", 1.5)
                 .put("filter", eq("kind", "country"))
@@ -170,19 +189,44 @@ internal object MapStyle {
                 .put("layout", label(REGULAR, interpolate(6, 11, 12, 15)).put("symbol-sort-key", get("rank")))
                 .put("paint", labelPaint(p)),
         )
-        // A code beside its dot, from the dot's middle by its radius at that zoom and [CODE_GAP] more (in ems of the code's
-        // size), so that it clears a dot of any size.
+        // A code beside its dot, busiest first: at the first of [CODE_ANCHORS] where it clears every dot's room and the
+        // codes placed before it, else left out. Its box starts [CODE_GAP] from the dot's edge on each side it takes.
         put(
-            JSONObject().put("id", "airport-codes").put("type", "symbol").put("source", AIRPORTS)
+            JSONObject().put("id", CODE_LAYER).put("type", "symbol").put("source", AIRPORTS)
                 .put(
                     "layout",
                     JSONObject().put("text-field", get("code")).put("text-font", JSONArray(listOf(MEDIUM)))
-                        .put("text-size", CODE_SIZE).put("text-anchor", "left")
-                        .put("text-radial-offset", byDotRadius { radius -> listOf("/", listOf("+", radius, CODE_GAP), CODE_SIZE) })
+                        .put("text-size", CODE_SIZE).put("text-padding", CODE_PADDING)
+                        .put("text-variable-anchor", JSONArray(CODE_ANCHORS))
+                        .put("text-offset", codeOffset())
                         .put("symbol-sort-key", JSONArray(listOf("-", get("flights")))),
                 )
                 .put("paint", JSONObject().put("text-color", p.label).put("text-halo-color", p.labelHalo).put("text-halo-width", 1.4)),
         )
+        // Each dot's room: always placed, and kept clear by the labels placed after it. Topmost, as MapLibre places
+        // labels from the top layer down, so every dot's room is there before any code or place name.
+        put(
+            JSONObject().put("id", DOT_ROOM_LAYER).put("type", "symbol").put("source", AIRPORTS)
+                .put(
+                    "layout",
+                    JSONObject().put("icon-image", DOT_ROOM_IMAGE)
+                        .put("icon-size", byDotRadius { radius -> listOf("/", listOf("*", 2, listOf("+", radius, RING)), DOT_ROOM_IMAGE_SIZE) })
+                        .put("icon-padding", 0).put("icon-allow-overlap", true).put("icon-ignore-placement", false),
+                ),
+        )
+    }
+
+    /**
+     * Turns the codes' layer's [layout] ([CODE_LAYER]) to one side per code, the one [anchor] (an expression giving
+     * `left`, the code right of its dot, or `right`) names, in place of the first free one of [CODE_ANCHORS]. The code
+     * stays as far from its dot as beside it on the Map tab: a fixed side takes MapLibre's radial offset, to the code
+     * itself, without the padding MapLibre adds to a side it chooses.
+     */
+    fun codesOnOneSide(layout: JSONObject, anchor: Any) {
+        layout.remove("text-variable-anchor")
+        layout.remove("text-offset")
+        layout.put("text-anchor", anchor)
+            .put("text-radial-offset", byDotRadius { radius -> listOf("/", listOf("+", radius, CODE_GAP), CODE_SIZE) })
     }
 
     /** The airports' codes' size, dp. */
@@ -191,12 +235,57 @@ internal object MapStyle {
     /** From an airport dot's edge to its code, dp: the dot's 1 dp ring, the code's halo and a gap. */
     private const val CODE_GAP = 5
 
+    /** Kept clear around a code in label placement (MapLibre's usual), dp: more than the code's halo. */
+    private const val CODE_PADDING = 2
+
+    /** The ring around an airport dot, dp. */
+    private const val RING = 1
+
+    /**
+     * How much nearer than its `text-offset` MapLibre puts a code above or below a point, in ems (7/24: the room its
+     * line keeps above the letters).
+     */
+    private const val BASELINE_SHIFT = 7.0 / 24
+
+    /** Beyond any dot's `r` ([MapData.airports]: at most 4.9): the last stop of [pairByDotRadius]. */
+    private const val MAX_R = 10.0
+
+    /** A dot's radius is its `r` × this at each of these zooms, and in between in proportion. */
+    private val DOT_GROWTH = listOf(1 to 1.0, 8 to 1.5)
+
+    /**
+     * A code's `text-offset` for [CODE_ANCHORS], in ems: across and up or down, MapLibre taking the signs by the side.
+     * Where MapLibre chooses the side, it puts the code's box with its [CODE_PADDING] that far from the dot's middle,
+     * and above or below [BASELINE_SHIFT] nearer; so the offset is the dot's radius and [CODE_GAP] less the padding,
+     * and up and down the shift more: the code's box starts where it does beside its dot on a flight's map
+     * ([codesOnOneSide]), on every side, clear of the dot's room ([DOT_ROOM_LAYER]).
+     */
+    private fun codeOffset() = pairByDotRadius { radius ->
+        val across = (radius + CODE_GAP - CODE_PADDING) / CODE_SIZE
+        listOf(across, across + BASELINE_SHIFT)
+    }
+
     /**
      * An airport dot's radius by zoom, in dp: its feature's `r` ([MapData.airports]) at zoom 1, 1.5 × `r` by zoom 8, each
      * through [of] (the radius itself, or what follows from it).
      */
     private fun byDotRadius(of: (radius: Any) -> Any) = JSONArray(
-        listOf("interpolate", listOf("linear"), listOf("zoom"), 1, of(listOf("get", "r")), 8, of(listOf("*", 1.5, listOf("get", "r")))),
+        listOf<Any>("interpolate", listOf("linear"), listOf("zoom")) + DOT_GROWTH.flatMap { (zoom, scale) ->
+            listOf(zoom, of(if (scale == 1.0) listOf("get", "r") else listOf("*", scale, listOf("get", "r"))))
+        },
+    )
+
+    /**
+     * A pair of numbers by zoom as [byDotRadius], [of] an airport dot's radius (dp), which it must follow linearly: at
+     * each zoom, MapLibre interpolates between the pairs for `r` 0 and [MAX_R], as it builds no array from numbers.
+     */
+    private fun pairByDotRadius(of: (radius: Double) -> List<Double>) = JSONArray(
+        listOf<Any>("interpolate", listOf("linear"), listOf("zoom")) + DOT_GROWTH.flatMap { (zoom, scale) ->
+            listOf(
+                zoom,
+                listOf("interpolate", listOf("linear"), listOf("get", "r"), 0, listOf("literal", of(0.0)), MAX_R, listOf("literal", of(scale * MAX_R))),
+            )
+        },
     )
 
     private fun layer(id: String, type: String, source: String, sourceLayer: String) =

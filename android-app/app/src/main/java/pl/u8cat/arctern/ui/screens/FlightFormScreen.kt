@@ -954,7 +954,13 @@ fun FlightFormScreen(
                         }
                     }
                 }
-                SmallField("Booking reference", shownBooking, { booking = it }, Modifier.fillMaxWidth(), enabled = !inTrip)
+                // Only letters, digits and "-", in capitals, as the Dashboard takes it ([codeTyped]).
+                OutlinedTextField(
+                    value = shownBooking, onValueChange = { booking = codeTyped(it) }, label = { Text("Booking reference") },
+                    singleLine = true, enabled = !inTrip,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 if (inTrip) {
                     // The trip's price (or this flight's own, to clear): shown, not edited here.
                     OutlinedTextField(

@@ -26,7 +26,7 @@
 - **Log flights** — scheduled and actual times with takeoff and landing, gates, runways, seats, prices, codeshares, cancellations, diversions and more. Attach a GPX or KML track for the distance flown and, from a timed track, the actual times.
 - **Trip cards** — your flights as boarding-pass cards, with everything important at a glance.
 - **Dashboard** — your next flight, or the one you're on, with its countdown; fill in its gate, seat and times as they happen, set an estimated departure when it runs late, and finish the flight you just took.
-- **Flight passports** — one for all time and one for each year, each in its own design: your flights page by page: every route on a world map, countries, airports, airlines, aircraft, seats, delays, emissions, records, a flying calendar and milestones; share any page as a picture, light or dark.
+- **Flight passports** — one for all time and one for each year, each in its own design: your flights page by page: every route on a world map, countries, airports, airlines, aircraft, seats, delays, money spent, emissions, records, a flying calendar and milestones; share any page as a picture, light or dark.
 - **Stats** — totals, delays, emissions, records, spending, milestones and rankings, for all years or one.
 - **Globe & map** — every route as a great circle on a globe or a flat map, colored by how often you flew it; offline with the world map that comes with the app, with more detail online.
 - **Seat maps** — draw an airline's cabin from above to real size, deck by deck, with its rows, exits, galleys, lavatories, bassinets and wing, or add hundreds of airline cabins at once from a seat map package; use one for your aircraft and see the seats you sat in; share or save it as a file or a picture.

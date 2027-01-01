@@ -588,22 +588,24 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun deleteFlight(id: String) = deleteFlights(setOf(id))
+    fun deleteFlight(id: String, onUndo: (String, Undo) -> Unit = { _, _ -> }) = deleteFlights(setOf(id), onUndo)
 
     /**
      * Deletes flights, with their tracks; a flight that continued the trip of a deleted one starts a trip of its own.
-     * One step of the edit history.
+     * One step of the edit history; [onUndo] gets its label ("Deleted EX101") and what undoes it while it is still the
+     * newest step (a snackbar's Undo).
      */
-    fun deleteFlights(ids: Set<String>) {
+    fun deleteFlights(ids: Set<String>, onUndo: (String, Undo) -> Unit = { _, _ -> }) {
         viewModelScope.launch {
             val gone = repo.getAll().filter { it.id in ids }
             if (gone.isEmpty()) return@launch
             val label = gone.singleOrNull()?.let { "Deleted ${short(it)}" } ?: "Deleted ${gone.size} flights"
-            EditHistory.record(repo, label, gone.mapTo(HashSet()) { it.id }) {
+            val (_, change) = EditHistory.record(repo, label, gone.mapTo(HashSet()) { it.id }) {
                 val starts = Groups.afterDeleting(repo.getAll(), ids)
                 ids.forEach { repo.delete(it) }
                 if (starts.isNotEmpty()) repo.updateAll(starts)
             }
+            change?.let { c -> onUndo(c.label) { EditHistory.undoIfLatest(repo, c) } }
         }
     }
 

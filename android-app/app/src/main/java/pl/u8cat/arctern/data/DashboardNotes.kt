@@ -81,6 +81,17 @@ object DashboardNotes {
         return now < at
     }
 
+    /**
+     * How far along [f] is at [now], from 0 to 1: all the way once it has landed (or is at the gate), so a flight landed
+     * early shows as flown; before that by time, from its departure to its arrival ([arrives]); none while no arrival tells.
+     */
+    fun progress(f: Flight, n: FlightNote?, now: Long): Float {
+        if (f.landingUtc != null || f.actualArrUtc != null) return 1f
+        val from = departs(f, n)
+        val to = arrives(f, n)?.takeIf { it > from } ?: return 0f
+        return ((now - from).toFloat() / (to - from)).coerceIn(0f, 1f)
+    }
+
     /** Whether [f] has a time recorded that it can only have when it has left. */
     private fun hasLeft(f: Flight) = f.actualDepUtc != null || f.takeoffUtc != null || f.landingUtc != null || f.actualArrUtc != null
 
