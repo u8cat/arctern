@@ -1,10 +1,15 @@
 package pl.u8cat.arctern
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Before
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -24,6 +29,7 @@ import pl.u8cat.arctern.util.DateStyle
 import pl.u8cat.arctern.util.ExchangeRates
 import pl.u8cat.arctern.util.FlightFacts
 import pl.u8cat.arctern.util.Format
+import pl.u8cat.arctern.util.LogbookCache
 import pl.u8cat.arctern.util.LogbookCodec
 import pl.u8cat.arctern.util.LogbookEngine
 import pl.u8cat.arctern.util.LogbookFiles
@@ -387,7 +393,8 @@ class LogbookCache018Test {
         File(scratch, "facts-$a.json").writeText("env\n[]")
         // Cut short; of another format (the first byte); another year's under this year's name.
         File(scratch, "stats-all.bin").let { it.writeBytes(it.readBytes().copyOf(it.length().toInt() / 2)) }
-        File(scratch, "passport-all.bin").let { it.writeBytes(it.readBytes().also { bytes -> bytes[0] = 6 }) }
+        // The first byte the format before's (a zigzag varint: twice the number).
+        File(scratch, "passport-all.bin").let { it.writeBytes(it.readBytes().also { bytes -> bytes[0] = (2 * (LogbookEngine.FORMAT - 1)).toByte() }) }
         File(scratch, "passport-$a.bin").copyTo(File(scratch, "passport-$b.bin"), overwrite = true)
         File(scratch, "facts-$a.bin").copyTo(File(scratch, "facts-$b.bin"), overwrite = true)
         File(scratch, "stats-$b.bin").let { it.writeBytes(it.readBytes() + 0) }
@@ -438,6 +445,49 @@ class LogbookCache018Test {
         assertEquals(setOf<Int?>(null, 2026), nextDay.bookPrints.keys)
         assertTrue(nextDay.viewPrints.isEmpty())
         assertMatches(s.expected(now + day), nextDay, "next day")
+    }
+
+    @Test
+    fun noInputsUntilTheFlightsTheAircraftAndTheLandTravelsAreRead() = runBlocking {
+        val s = State(17)
+        s.inputs() // the settings the inputs read
+        val flights = MutableStateFlow<List<Flight>?>(null)
+        val aircraft = MutableStateFlow<List<Aircraft>?>(null)
+        val land = MutableStateFlow<List<LandTravel>?>(null)
+        val refs = MutableStateFlow<ReferenceData?>(null)
+        val inputs = LogbookCache.inputsOf(flights, aircraft, refs, land, MutableStateFlow(now), "test")
+        suspend fun current() = withTimeout(10_000) { inputs.first() }
+        assertNull(current())
+        // The reference data read first (as at a cold start onto Stats): still none, never an empty logbook, whose
+        // update would delete every kept file.
+        refs.value = ref
+        assertNull(current())
+        aircraft.value = s.aircraft
+        land.value = s.land
+        assertNull(current())
+        flights.value = s.taken
+        val given = current()!!
+        assertEquals(s.taken, given.flights)
+        assertEquals(s.aircraft, given.aircraft)
+        assertEquals(s.landTaken, given.landTravels)
+        // Read and empty, it is an empty logbook.
+        flights.value = emptyList()
+        assertEquals(emptyList<Flight>(), current()!!.flights)
+    }
+
+    @Test
+    fun anUpdateWithoutFlights_leavesTheKeptFactsToBeReadByTheNext() {
+        val s = State(19)
+        val files = LogbookFiles(scratch)
+        files.write(LogbookEngine().update(s.inputs(), files))
+        val engine = LogbookEngine()
+        val flights = s.flights
+        s.flights = emptyList()
+        engine.update(s.inputs(), files) // not written
+        s.flights = flights
+        val r = engine.update(s.inputs(), files)
+        assertMatches(s.expected(), r, "after an update without flights")
+        assertTrue("nothing worked out again", r.facts.isEmpty() && r.bookPrints.isEmpty() && r.viewPrints.isEmpty())
     }
 
     @Test

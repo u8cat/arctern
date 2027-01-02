@@ -387,9 +387,11 @@ private val WEEKDAY_NAMES = listOf("Mondays", "Tuesdays", "Wednesdays", "Thursda
 
 @Composable
 fun StatsScreen(vm: ArcternViewModel = viewModel()) {
-    val taken by vm.pastFlights.collectAsStateWithLifecycle() // flights that have left, not cancelled
+    // The flights that have left, not cancelled; null until read, so whether they are read comes with them.
+    val stored by vm.storedPastFlights.collectAsStateWithLifecycle()
+    val taken = stored.orEmpty()
+    val loaded = stored != null
     val all by vm.flights.collectAsStateWithLifecycle() // any flight a page opened from here may show
-    val loaded by vm.flightsLoaded.collectAsStateWithLifecycle()
     val ref by vm.refData.collectAsStateWithLifecycle()
     val issues by vm.flightIssues.collectAsStateWithLifecycle()
     val milestones by vm.milestones.collectAsStateWithLifecycle()
@@ -569,32 +571,33 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
                     Text("Flights show up here once they have left.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     return@Column
                 }
-                // Most-flown highlights (tap to drill in)
+                // Most-flown highlights (tap to drill in): only those there are (flights without an aircraft or an
+                // airline have none to show), the panel none without any.
                 val topAircraft = aircraft.firstOrNull()
                 val topAirline = airlines.firstOrNull()
                 val topRoute = mostFlownRoute(routes)
-                PanelCard {
+                if (topAircraft != null || topAirline != null || topRoute != null) PanelCard {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         SectionHeader("Most Flown")
                         Spacer(Modifier.height(2.dp))
-                        HighlightTile(
-                            Icons.Default.FlightTakeoff, topAircraft?.label ?: "—",
-                            "Aircraft · " + count(topAircraft?.count ?: 0, "flight"),
-                            MaterialTheme.colorScheme.primary,
-                            Modifier.fillMaxWidth(),
-                            onClick = if (topAircraft != null) {
-                                { detail = "Aircraft · ${topAircraft.label}" to Stats.flightsForAircraft(flights, topAircraft.label) }
-                            } else null,
-                        )
-                        HighlightTile(
-                            Icons.Default.AirlineSeatReclineExtra, topAirline?.label ?: "—",
-                            "Airline · " + count(topAirline?.count ?: 0, "flight"),
-                            MaterialTheme.colorScheme.tertiary,
-                            Modifier.fillMaxWidth(),
-                            onClick = if (topAirline != null) {
-                                { detail = "Airline · ${topAirline.label}" to Stats.flightsForAirline(flights, topAirline.label) }
-                            } else null,
-                        )
+                        topAircraft?.let { a ->
+                            HighlightTile(
+                                Icons.Default.FlightTakeoff, a.label,
+                                "Aircraft · " + count(a.count, "flight"),
+                                MaterialTheme.colorScheme.primary,
+                                Modifier.fillMaxWidth(),
+                                onClick = { detail = "Aircraft · ${a.label}" to Stats.flightsForAircraft(flights, a.label) },
+                            )
+                        }
+                        topAirline?.let { a ->
+                            HighlightTile(
+                                Icons.Default.AirlineSeatReclineExtra, a.label,
+                                "Airline · " + count(a.count, "flight"),
+                                MaterialTheme.colorScheme.tertiary,
+                                Modifier.fillMaxWidth(),
+                                onClick = { detail = "Airline · ${a.label}" to Stats.flightsForAirline(flights, a.label) },
+                            )
+                        }
                         topRoute?.let { r ->
                             HighlightTile(
                                 Icons.Default.Route, r.label,
@@ -640,8 +643,12 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
                         SectionHeader("Flights by year")
                         Spacer(Modifier.height(14.dp))
                         val counts = view.yearCounts
-                        // Many years scroll sideways rather than squeeze their bars.
-                        ColumnChart(counts.map { it.second }, counts.map { "'" + (it.first % 100).toString().padStart(2, '0') }, minColumnWidth = 32.dp) { i ->
+                        // Many years scroll sideways rather than squeeze their bars, opening at the latest: a note says
+                        // the earlier ones are there (every year from the first to the last, those without flights too).
+                        ColumnChart(
+                            counts.map { it.second }, counts.map { "'" + (it.first % 100).toString().padStart(2, '0') }, minColumnWidth = 32.dp,
+                            scrollNote = counts.firstOrNull()?.let { "Every year from ${it.first} to ${counts.last().first}: swipe sideways for the earlier ones." },
+                        ) { i ->
                             val y = counts[i].first
                             detail = "Flights in $y" to Stats.flightsForYear(flights, y)
                         }

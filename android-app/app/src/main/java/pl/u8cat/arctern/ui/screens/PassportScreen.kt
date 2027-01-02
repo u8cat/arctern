@@ -74,12 +74,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -143,14 +143,31 @@ private val PAGES = listOf(
 internal val passportPageTitles: List<String> get() = PAGES.map { it.first }
 
 /**
+ * [this] path, in the map's units (fractions of its width, [RouteLines]), as drawn [w] pixels wide. The map's paths are
+ * drawn in pixels, not scaled up: Android 8.0 and 8.1 draw a scaled path rasterized at its own size and stretched, blurred.
+ */
+private fun Path.inPixels(w: Float): Path = Path().also { p ->
+    p.addPath(this)
+    p.transform(Matrix().apply { scale(w, w) })
+}
+
+/**
  * The land of the world map, read once from the bundled `map/world.pmtiles` ([PassportMap.readLand]), as one outline in
  * the map's units ([RouteLines]).
  */
 private object PassportLand {
     @Volatile private var land: Path? = null
 
+    /** The land last drawn, the width it was drawn at, and it in pixels: made once per width (on the main thread). */
+    private var drawn: Triple<Path, Float, Path>? = null
+
     /** The land if read already. */
     val cached: Path? get() = land
+
+    /** [land] [w] pixels wide ([inPixels]), as last made when it was for this width. */
+    fun inPixels(land: Path, w: Float): Path =
+        drawn?.takeIf { it.first === land && it.second == w }?.third ?: land.inPixels(w).also { drawn = Triple(land, w, it) }
+
     fun get(context: Context): Path = land ?: context.assets.open("map/world.pmtiles").buffered().use { PassportMap.readLand(it) }.let { rings ->
         Path().apply {
             for (ring in rings) {
@@ -173,6 +190,14 @@ private object RouteLines {
     }
 
     fun cached(routes: List<Passport.Route>, middle: Double): List<Pair<RouteColors.Band, Path>>? = synchronized(made) { made[routes to middle] }
+
+    /** The routes' paths last drawn, the width they were drawn at, and they in pixels: made once per width (main thread). */
+    private var drawn: Triple<List<Pair<RouteColors.Band, Path>>, Float, List<Pair<RouteColors.Band, Path>>>? = null
+
+    /** [lines] [w] pixels wide ([inPixels]), as last made when they were for this width. */
+    fun inPixels(lines: List<Pair<RouteColors.Band, Path>>, w: Float): List<Pair<RouteColors.Band, Path>> =
+        drawn?.takeIf { it.first === lines && it.second == w }?.third
+            ?: lines.map { (band, p) -> band to p.inPixels(w) }.also { drawn = Triple(lines, w, it) }
 
     /** [routes]' great circles on a map whose middle is [middle], by band: worked out off the main thread. */
     fun of(routes: List<Passport.Route>, middle: Double): List<Pair<RouteColors.Band, Path>> {
@@ -508,18 +533,18 @@ private fun RouteMap(routes: List<Passport.Route>, middle: Double, look: Passpor
                 fun at(x: Float, y: Float) = Offset(x * w, (y - top) * w)
                 val ends = routes.flatMap { listOf(at(PassportMap.x(it.depLon, middle), PassportMap.y(it.depLat)), at(PassportMap.x(it.arrLon, middle), PassportMap.y(it.arrLat))) }
                     .distinctBy { (it.x * 10).toInt() to (it.y * 10).toInt() }
-                // The paths are in the map's units, drawn [w] times as large: the stroke as much thinner.
-                val stroke = Stroke(width = 1.2.dp.toPx() / w, cap = StrokeCap.Round)
+                // The land and the routes in pixels, made once per width (and again once they are read).
+                val shores = land?.let { PassportLand.inPixels(it, w) }
+                val bands = lines.value?.let { RouteLines.inPixels(it, w) }
+                val stroke = Stroke(width = 1.2.dp.toPx(), cap = StrokeCap.Round)
                 // The land's outlines are of a map whose middle is 0°: moved left by the middle's share of the world.
                 val shift = (((-middle / 360.0) % 1.0 + 1.0) % 1.0).toFloat() * w
                 onDrawBehind {
-                    land?.let { shores ->
-                        withTransform({ translate(left = shift); scale(w, w, pivot = Offset.Zero) }) { drawPath(shores, look.land) }
-                        withTransform({ translate(left = shift - w); scale(w, w, pivot = Offset.Zero) }) { drawPath(shores, look.land) }
+                    shores?.let {
+                        withTransform({ translate(left = shift) }) { drawPath(it, look.land) }
+                        withTransform({ translate(left = shift - w) }) { drawPath(it, look.land) }
                     }
-                    lines.value?.let { bands ->
-                        scale(w, w, pivot = Offset.Zero) { bands.forEach { (band, p) -> drawPath(p, Color(band.color(look.dark)), style = stroke) } }
-                    }
+                    bands?.forEach { (band, p) -> drawPath(p, Color(band.color(look.dark)), style = stroke) }
                     ends.forEach {
                         drawCircle(look.page, radius = 2.2.dp.toPx(), center = it)
                         drawCircle(look.dot, radius = 1.6.dp.toPx(), center = it)
@@ -720,6 +745,11 @@ private fun AirportsPage(book: Passport.Book, look: PassportLook) {
 
 @Composable
 private fun AirlinesPage(book: Passport.Book, look: PassportLook) {
+    // As the aircraft page without a type: a hint, not "0 airlines".
+    if (book.airlines.isEmpty()) {
+        Text("Flights with an airline show here.", color = look.label, fontSize = 14.sp)
+        return
+    }
     val rest = book.airlines.drop(5)
     Big(
         book.airlines.size.toString(), if (book.airlines.size == 1) " airline" else " airlines",
@@ -809,6 +839,21 @@ private fun AircraftPage(book: Passport.Book, look: PassportLook) {
     }
 }
 
+/**
+ * The flights the seats page's window, middle and aisle leave out, so that all add up to the book's: [withoutSeat]
+ * without a seat, [withoutType] with a seat given as none of those ("3 flights without a seat; 1 with a seat not given as
+ * window, middle or aisle"); null when none is left out.
+ */
+internal fun seatsLeftOut(withoutSeat: Int, withoutType: Int): String? {
+    val typeless = "with a seat not given as window, middle or aisle"
+    return when {
+        withoutSeat > 0 && withoutType > 0 -> "${count(withoutSeat, "flight")} without a seat; $withoutType $typeless"
+        withoutSeat > 0 -> "${count(withoutSeat, "flight")} without a seat"
+        withoutType > 0 -> "${count(withoutType, "flight")} $typeless"
+        else -> null
+    }
+}
+
 @Composable
 private fun SeatsPage(book: Passport.Book, look: PassportLook) {
     book.favoriteSeat?.takeIf { book.favoriteSeatTimes > 1 }?.let { seat ->
@@ -825,7 +870,7 @@ private fun SeatsPage(book: Passport.Book, look: PassportLook) {
             positions.forEach { BarRow(it.label, it.count.toString(), it.count.toFloat() / most, look) }
         }
     }
-    if (book.withoutSeat > 0) Text("${count(book.withoutSeat, "flight")} without a seat", color = look.label, fontSize = 12.sp)
+    seatsLeftOut(book.withoutSeat, book.seatWithoutType)?.let { Text(it, color = look.label, fontSize = 12.sp) }
     val cabins = book.cabins.filter { it.label.isNotBlank() }
     if (book.favoriteSeatTimes <= 1 && positions.isEmpty() && cabins.isEmpty()) {
         Text("Flights with a seat by the window, in the middle or on the aisle, or a cabin, show here.", color = look.label, fontSize = 14.sp)
@@ -1010,8 +1055,10 @@ private fun MoneyPage(book: Passport.Book, look: PassportLook) {
     val points = s.byPoints.map { (label, n) ->
         Triple(label.uppercase(), java.text.NumberFormat.getNumberInstance(Format.numberLocale).apply { maximumFractionDigits = 0 }.format(n), "")
     }
-    // Two by two, without a gap for one that's missing (as on the calendar).
-    (listOfNotNull(most) + points).chunked(2).forEach { Facts(look, it[0], it.getOrNull(1)) }
+    // The trip that cost the most across the page, its airports and date on one line where they fit; the points two by
+    // two, without a gap for one that's missing (as on the calendar).
+    most?.let { (label, value, sub) -> Fact(label, value, sub, look, Modifier.fillMaxWidth()) }
+    points.chunked(2).forEach { Facts(look, it[0], it.getOrNull(1)) }
     Text(moneyNote(s, m.trips, Online.isOn(Online.Service.EXCHANGE_RATES)), color = look.label, fontSize = 11.5.sp, lineHeight = 16.sp)
 }
 

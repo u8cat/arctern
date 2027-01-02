@@ -317,7 +317,7 @@ object Backup {
                 if (!o.has("grouped")) connectionsKnown = false
                 // A backup from before 0.1.8 doesn't say which durations the app estimated: judged once, by value, as the
                 // logbook's own were, whether it is restored or added.
-                flightFromJson(o).let { f -> if (ref != null && !o.has("durationEstimated")) Enricher.withOldDurationJudged(f, ref) else f }
+                flightFromJson(o, ref)
             }.toList()
             val ids = flights.map { it.id }.toSet()
             val tracks = list("tracks").mapNotNull { t ->
@@ -627,6 +627,20 @@ object Backup {
         put("durationEstimated", f.durationEstimated)
         if (f.payments.isNotEmpty()) put("payments", JSONArray().apply { f.payments.forEach { put(paymentToJson(it)) } })
     }
+
+    /**
+     * [flightFromJson], with [ref] a flight from before 0.1.8 (no `durationEstimated`) having its duration judged once,
+     * by value, as the logbook's own were ([Enricher.withOldDurationJudged]): a backup opened to be restored, the import
+     * conflict queue and the edit history kept over the update.
+     */
+    fun flightFromJson(o: JSONObject, ref: ReferenceData?): Flight =
+        flightFromJson(o).let { f -> if (ref != null && !o.has("durationEstimated")) Enricher.withOldDurationJudged(f, ref) else f }
+
+    /**
+     * Whether [text], flights as [flightToJson] writes them (a file of the import conflict queue or the edit history),
+     * says which durations the app estimated: from 0.1.8 on each flight does, before none did.
+     */
+    fun marksDurations(text: String): Boolean = "\"durationEstimated\"" in text
 
     /** The flight [flightToJson] wrote; fields missing from the file get the defaults. */
     fun flightFromJson(o: JSONObject): Flight {

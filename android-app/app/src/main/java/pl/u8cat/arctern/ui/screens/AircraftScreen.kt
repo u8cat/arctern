@@ -151,8 +151,9 @@ internal fun AircraftScreen(
     // The map just saved, shown until the database's copy arrives.
     var saved by remember { mutableStateOf<SeatMap?>(null) }
     val all by vm.aircraft.collectAsStateWithLifecycle()
-    val flights by vm.flights.collectAsStateWithLifecycle()
-    val flightsLoaded by vm.flightsLoaded.collectAsStateWithLifecycle()
+    val storedFlights by vm.storedFlights.collectAsStateWithLifecycle() // null until read
+    val flights = storedFlights.orEmpty()
+    val flightsLoaded = storedFlights != null
     val flown by vm.pastFlights.collectAsStateWithLifecycle()
     val ref by vm.refData.collectAsStateWithLifecycle()
     val key = Aircraft.key(registration)

@@ -104,12 +104,12 @@ internal fun LandTravelFormScreen(
     var depTime by rememberSaveable { mutableStateOf(clockText(depAtStart?.second)) }
     var arrDate by rememberSaveable { mutableStateOf(arrAtStart?.first) }
     var arrTime by rememberSaveable { mutableStateOf(clockText(arrAtStart?.second)) }
-    // Whether the arrival's date was picked for it (a stored one's counts): until then it follows the departure's.
-    var arrDatePicked by rememberSaveable { mutableStateOf(arrAtStart != null) }
+    // Whether the arrival's date was picked for it in this edit: until then it follows the departure's ([arrivalDateAfter]).
+    var arrDatePicked by rememberSaveable { mutableStateOf(false) }
 
     val airportOpts = suggestionsOf(Suggest.AIRPORTS, ref) // made off the main thread, once per reference data
-    val fromCode = fieldCode(from)
-    val toCode = fieldCode(to)
+    val fromCode = airportFieldCode(from, ref)
+    val toCode = airportFieldCode(to, ref)
     // Airports as on the travel's date (codes move between airports over the years).
     val fromAirport = LandTravels.airport(ref, fromCode, depDate ?: editing?.travelDate ?: today)
     val toAirport = LandTravels.airport(ref, toCode, arrDate ?: depDate ?: editing?.travelDate ?: today)
@@ -159,7 +159,7 @@ internal fun LandTravelFormScreen(
     // Whether it connects the legs around it, as it would be saved: checked off the main thread (it goes through every
     // flight), the last answer kept meanwhile.
     val current = if (problem == null) draft() else null
-    val issues by produceState(emptyList<Connections.LandIssue>(), current, flights, others) {
+    val issues by produceState(emptyList<Connections.LandIssue>(), current, flights, others, ref) {
         value = withContext(Dispatchers.Default) {
             current?.let { t -> Connections.landIssues(flights, others.filter { it.id != t.id } + t, ref)[t.id] }.orEmpty()
         }
@@ -215,8 +215,9 @@ internal fun LandTravelFormScreen(
             initial = (if (departing) depDate else arrDate ?: depDate) ?: nearWall(if (departing) depZone else arrZone)?.first ?: today,
             onPicked = { picked ->
                 if (departing) {
-                    // The arrival's date follows until one is picked for it: most journeys by land arrive the same day.
-                    if (!arrDatePicked) arrDate = picked
+                    // The arrival's date follows until one is picked for it in this edit: most journeys by land arrive
+                    // the same day, and a stored one keeps its length.
+                    if (!arrDatePicked) arrDate = arrivalDateAfter(depDate, arrDate, picked)
                     depDate = picked
                 } else {
                     arrDate = picked
@@ -348,6 +349,14 @@ internal fun LandTravelFormScreen(
     }
 }
 
+/**
+ * The arrival's date once the departure's moves from [depDate] to [picked], while no date was picked for the arrival in
+ * this edit: [arrDate] moved by as many days (a stored land travel keeps its length in days), else [picked] (a new one
+ * arrives the day it leaves until told otherwise).
+ */
+internal fun arrivalDateAfter(depDate: Long?, arrDate: Long?, picked: Long): Long =
+    if (depDate != null && arrDate != null) arrDate + (picked - depDate) else picked
+
 /** " · Paris": an end's airport in a picker's title, by its city (else name, else code); nothing without one. */
 private fun placeName(airport: Airport?, code: String): String =
     (airport?.city?.ifEmpty { airport.name } ?: code).takeIf { it.isNotEmpty() }?.let { " · $it" }.orEmpty()
@@ -397,7 +406,8 @@ internal fun LandTravelRow(travel: LandTravel, ref: ReferenceData?, enabled: Boo
                 "${Format.code(travel.departureIata, travel.departureIcao)} → ${Format.code(travel.arrivalIata, travel.arrivalIcao)}",
                 style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
             )
-            Text("${Format.dateShort(travel.travelDate)} · $times", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            // The date as a flight's card has it, with its year.
+            Text("${Format.dateWithWeekday(travel.travelDate)} · $times", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         }
         Text(Format.duration(LandTravels.minutes(travel)), style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
         if (error) IssueMarker(Connections.Level.ERROR)

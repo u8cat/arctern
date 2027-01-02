@@ -40,8 +40,9 @@ import pl.u8cat.arctern.ui.statusColors
 
 /**
  * A backup being restored, from the welcome screen or Settings: a sheet listing what it puts back, each ticked once
- * done, and how far it is in all (a seat map package's maps being added: how many are saved). It stays until the
- * restore is done: it can't be swiped away or closed with Back. While it closes it keeps the furthest step it showed.
+ * done, and how far it is in all once that can be counted (the tracks; a seat map package's maps being added: how many
+ * are saved), a running bar before. It stays until the restore is done: it can't be swiped away or closed with Back.
+ * While it closes it keeps the furthest step it showed.
  */
 @Composable
 internal fun RestoringSheet(given: RestoreProgress) {
@@ -57,7 +58,7 @@ internal fun RestoringSheet(given: RestoreProgress) {
         progress.settings && !progress.settingsDone -> 1
         else -> 2
     }
-    ProgressSheet(if (progress.seatMapPack) "Adding seat maps" else "Restoring the logbook", fraction = { shown }) {
+    ProgressSheet(if (progress.seatMapPack) "Adding seat maps" else "Restoring the logbook", fraction = if (measured(progress)) ({ shown }) else null) {
         if (progress.seatMapPack) {
             // Each map read, compared with the user's and saved in turn, counted from the first.
             Step(if (progress.seatMaps == 0) "Reading the package" else "Seat maps: ${progress.seatMapsDone} of ${progress.seatMaps}", done = false, active = true)
@@ -70,6 +71,12 @@ internal fun RestoringSheet(given: RestoreProgress) {
         }
     }
 }
+
+/**
+ * Whether a restore's bar shows how far it is ([RestoreProgress.fraction]): once the tracks (a package's maps) are being
+ * counted. Before, a step done at once (the flights, the settings) can't say how far it is, so the bar runs meanwhile.
+ */
+internal fun measured(p: RestoreProgress): Boolean = if (p.seatMapPack) p.seatMaps > 0 else p.flightsDone && (!p.settings || p.settingsDone)
 
 /** The furthest step a [RestoringSheet] has shown. */
 private class Reached(var progress: RestoreProgress? = null)

@@ -211,6 +211,47 @@ class DurationFlag018Test {
         assertEquals(listOf(conflict), ImportQueue.decode(ImportQueue.encode(listOf(conflict), emptyMap()))!!.first)
     }
 
+    @Test
+    fun anOlderEditHistoryOrConflictQueue_hasItsDurationsJudgedAsItIsRead() {
+        val base = Enricher.enrich(typed, then).copy(durationEstimated = false)
+        val airOnly = base.copy(id = "a", durationMinutes = 25) // an estimate before 0.1.7
+        val given = base.copy(id = "c", durationMinutes = 26) // typed
+        fun JSONObject.unmarked() = apply { remove("durationEstimated") }
+
+        // The edit history, as 0.1.7 wrote it: no mark.
+        val step = EditHistory.Change(
+            "Edited", listOf(EditHistory.Snapshot("a", airOnly, EditHistory.Track.Untouched)), listOf(EditHistory.Snapshot("c", given, EditHistory.Track.Untouched)),
+        )
+        val text = EditHistory.encode(listOf(step to 1L), emptyList())
+        assertTrue(Backup.marksDurations(text))
+        val older = JSONObject(text).apply {
+            getJSONArray("done").getJSONObject(0).let { o ->
+                o.getJSONArray("before").getJSONObject(0).getJSONObject("flight").unmarked()
+                o.getJSONArray("after").getJSONObject(0).getJSONObject("flight").unmarked()
+            }
+        }.toString()
+        assertFalse(Backup.marksDurations(older))
+        // Read with the reference data, as at the start after the update: judged as the logbook's own (and a backup's).
+        val judged = EditHistory.decode(older, null, moved).first.single().first
+        assertEquals(49 to true, judged.before.single().flight!!.duration)
+        assertEquals(26 to false, judged.after.single().flight!!.duration)
+        // Written again, it says so: never judged again.
+        val again = EditHistory.encode(listOf(judged to 1L), emptyList())
+        assertTrue(Backup.marksDurations(again))
+        assertEquals(judged.before.single().flight, EditHistory.decode(again, null, then).first.single().first.before.single().flight)
+
+        // The conflict queue, likewise.
+        val conflict = FlightMerge.Conflict(airOnly, given.copy(id = "new"))
+        val queue = JSONObject(ImportQueue.encode(listOf(conflict), emptyMap())).apply {
+            getJSONArray("conflicts").getJSONObject(0).let { it.getJSONObject("existing").unmarked(); it.getJSONObject("imported").unmarked() }
+        }.toString()
+        assertFalse(Backup.marksDurations(queue))
+        val back = ImportQueue.decode(queue, null, moved)!!.first.single()
+        assertEquals(49 to true, back.existing.duration)
+        assertEquals(26 to false, back.imported.duration)
+        assertTrue(Backup.marksDurations(ImportQueue.encode(listOf(back), emptyMap())))
+    }
+
     // CSV files.
 
     @Test

@@ -391,18 +391,21 @@ internal fun SeatMapList(
             listed.map { it to SeatMaps.relevance(typed, it.searched) }.filter { it.second > 0.0 }.sortedByDescending { it.second }.map { it.first }
         }
     }
-    val groups = remember(listed) {
-        listed.groupBy { it.map.airline.trim().lowercase(Locale.ROOT) }.toList().sortedWith(compareBy({ it.first.isEmpty() }, { it.first }))
-    }
+    // One group per airline: by its code where the app knows the name (an earlier name too), headed by the app's name.
+    val groups = remember(listed, ref) { SeatMaps.airlineGroups(listed, ref) { it.map.airline } }
     @Composable
     fun Entry(e: ListedMap) = SeatMapEntry(e, byAircraft, vm)
     LazyColumn(modifier, state = state, contentPadding = PaddingValues(16.dp)) {
         item(key = "about", contentType = "text") {
-            Text(
-                if ((summaries?.size ?: counted ?: 0) == 0) "No seat maps yet. Draw one of an airline's aircraft type, or open a seat map file someone shared."
-                else "Every seat map drawn or opened here. Aircraft use them from their pages. Backups keep them all.",
-                style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
-            )
+            // Nothing until the maps are counted or read: not "No seat maps yet" meanwhile.
+            val known = summaries?.size ?: counted
+            if (known != null) {
+                Text(
+                    if (known == 0) "No seat maps yet. Draw one of an airline's aircraft type, or open a seat map file someone shared."
+                    else "Every seat map drawn or opened here. Aircraft use them from their pages. Backups keep them all.",
+                    style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
+                )
+            }
         }
         item(key = "add", contentType = "button") {
             Spaced {
@@ -466,14 +469,16 @@ internal fun SeatMapList(
                 }
                 item(key = "airlines", contentType = "label") { Spaced { ListLabel("By airline") } }
                 // One card, drawn part by part ([CardPart]): each airline's line, and its maps while it is open.
-                groups.forEachIndexed { i, (key, inGroup) ->
+                groups.forEachIndexed { i, group ->
+                    val key = group.key
+                    val inGroup = group.items
                     val isOpen = key in opened
                     val lastGroup = i == groups.lastIndex
                     item(key = "airline:$key", contentType = "airline") {
                         Spaced(flush = i > 0) {
                             CardPart(first = i == 0, last = lastGroup && !isOpen) {
                                 if (i > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colors.outlineVariant)
-                                val airline = inGroup.first().map.airline.trim().ifEmpty { "No airline" }
+                                val airline = group.title.ifEmpty { "No airline" }
                                 Row(
                                     Modifier.fillMaxWidth().clickable(onClickLabel = if (isOpen) "Close $airline" else "Open $airline") {
                                         onOpened(if (isOpen) opened - key else opened + key)

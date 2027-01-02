@@ -361,9 +361,7 @@ private fun TimelineCard(f: Flight, now: Long, taxi: TaxiTimes?) {
     val toArrival = when {
         landing != null -> leg(f.landingUtc, f.actualArrUtc, "Taxi")
         takeoff != null -> null
-        else -> FlightTimes.minutesBetween(f)?.takeIf { it > 0 }?.let {
-            Leg("Flight time " + (if (FlightTimes.durationEstimated(f)) "~" else "") + Format.duration(it))
-        }
+        else -> flightMinutes(f)?.let { Leg("Flight time " + (if (FlightTimes.durationEstimated(f)) "~" else "") + Format.duration(it)) }
     }
     rows += toArrival to Stop(
         arrival.main, arrival.struck, arrival.tone, code = Format.code(f.arrivalIata, f.arrivalIcao),
@@ -644,6 +642,13 @@ private fun TileCard(tile: Tile, modifier: Modifier) {
 // ----------------------------------------------------------------------------------------------------------- numbers
 
 /**
+ * A flight's time gate to gate in its details: between its times ([FlightTimes.minutesBetween]), else its duration as
+ * its card shows it (a file's, or the app's estimate, "~" then: [FlightTimes.durationEstimated]); null when neither.
+ */
+internal fun flightMinutes(f: Flight): Int? =
+    FlightTimes.minutesBetween(f)?.takeIf { it > 0 } ?: f.durationMinutes.takeIf { it > 0 }
+
+/**
  * The flight in numbers, two by two: with a track, its distance and average speed along it in the air beside the
  * displacement and average velocity (straight from airport to airport); without, only those. Then gate to gate, in the
  * air, this seat's CO₂ and the flight's milestones.
@@ -659,9 +664,7 @@ private fun NumbersCard(f: Flight, milestones: List<String>, taxi: TaxiTimes?, d
         displacement?.let { add(Format.distance(it) to "Displacement") }
         if (tracked) speed(f.distance)?.let { add(it to "Average speed") }
         displacement?.let { d -> speed(d)?.let { add(it to "Average velocity") } }
-        FlightTimes.minutesBetween(f)?.takeIf { it > 0 }?.let {
-            add((if (FlightTimes.durationEstimated(f)) "~" else "") + Format.duration(it) to "Gate to gate")
-        }
+        flightMinutes(f)?.let { add((if (FlightTimes.durationEstimated(f)) "~" else "") + Format.duration(it) to "Gate to gate") }
         FlightTimes.span(f.takeoffUtc, f.landingUtc)?.takeIf { it > 0 }?.let { add(Format.duration(it) to "In the air") }
         Emissions.of(f)?.let { add("~" + Format.mass(it.co2) to "CO₂ for my seat") } // an estimate, always
     }

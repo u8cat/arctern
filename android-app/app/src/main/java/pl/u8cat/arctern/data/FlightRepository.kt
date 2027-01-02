@@ -177,14 +177,22 @@ class FlightRepository(
 
     /**
      * [putTrack] for several tracks at once, each with its original file copied from the file given (null, or one no
-     * longer there: none kept): the edit history's copies. The rows in one transaction, then the files.
+     * longer there: none kept): the edit history's copies. The rows in one transaction, then the files. A flight whose
+     * track is already this one keeps its original file when there is no copy to put back (one lost, or never made for
+     * want of space): a missing copy never costs a flight its original.
      */
     suspend fun putTracksFrom(list: List<Triple<FlightTrack, File?, TrackPreview>>) {
         if (list.isEmpty()) return
+        val copied = io { list.map { (_, original, _) -> original != null && original.isFile } }
+        val keep = list.filterIndexed { i, (t, _, _) -> !copied[i] && io { files.has(t.flightId) } && track(t.flightId) == t }
+            .mapTo(HashSet()) { it.first.flightId }
         tracks.putAll(list.map { it.first })
         io {
-            for ((track, original, preview) in list) {
-                if (original != null && original.isFile) files.saveFrom(track.flightId, original) else files.delete(track.flightId)
+            list.forEachIndexed { i, (track, original, preview) ->
+                when {
+                    copied[i] && original != null -> files.saveFrom(track.flightId, original)
+                    track.flightId !in keep -> files.delete(track.flightId)
+                }
                 previews.save(track.flightId, preview.toJson())
             }
         }

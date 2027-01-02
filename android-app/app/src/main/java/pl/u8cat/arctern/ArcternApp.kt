@@ -31,8 +31,11 @@ class ArcternApp : Application() {
         CardSettings.load(this)
         DashboardNotes.load(this)
         PassportSettings.load(this)
-        EditHistory.start(java.io.File(cacheDir, "edit-history.json")) // edits of the last 30 minutes, back after a restart
-        ImportQueue.start(java.io.File(filesDir, "import-conflicts.json")) // import conflicts still to settle
+        // Edits of the last 30 minutes, back after a restart; the copies of track files they keep outside the cache,
+        // which Android may clear while a step needs them. Files from before 0.1.8 need the reference data.
+        val reference: suspend () -> ReferenceData = { ReferenceData.get(this) }
+        EditHistory.start(java.io.File(cacheDir, "edit-history.json"), java.io.File(noBackupFilesDir, "edit-history-tracks"), reference)
+        ImportQueue.start(java.io.File(filesDir, "import-conflicts.json"), reference) // import conflicts still to settle
         // The airports and airlines, read from now on in the background while the first screen is made.
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { runCatching { ReferenceData.get(this@ArcternApp) } }
         // The payment methods and payees that prices name, wherever they are shown. The database is opened (and checked,

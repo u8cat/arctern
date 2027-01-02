@@ -4,6 +4,7 @@ import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.FlightTimes
 import pl.u8cat.arctern.data.Payment
 import pl.u8cat.arctern.data.PaymentBook
+import pl.u8cat.arctern.data.ReferenceData
 import java.io.File
 import java.time.Instant
 import java.time.ZoneOffset
@@ -26,11 +27,21 @@ object Csv {
      * "Payment breakdown" lists each payment ([Payments.breakdown]); "Purchase Date" is when it was bought, the earliest
      * payment date ([Payments.boughtOn]).
      */
-    fun serialize(flights: List<Flight>, book: PaymentBook = Payments.book, rates: ExchangeRates.History? = ExchangeRates.current): String =
-        buildString { serializeTo(this, flights, book, rates) }
+    fun serialize(
+        flights: List<Flight>,
+        book: PaymentBook = Payments.book,
+        rates: ExchangeRates.History? = ExchangeRates.current,
+        ref: ReferenceData? = ReferenceData.loaded(),
+    ): String = buildString { serializeTo(this, flights, book, rates, ref) }
 
     /** [serialize], written to [sb] row by row (a backup's CSV part goes straight into the ZIP, never one text). */
-    fun serializeTo(sb: Appendable, flights: List<Flight>, book: PaymentBook = Payments.book, rates: ExchangeRates.History? = ExchangeRates.current) {
+    fun serializeTo(
+        sb: Appendable,
+        flights: List<Flight>,
+        book: PaymentBook = Payments.book,
+        rates: ExchangeRates.History? = ExchangeRates.current,
+        ref: ReferenceData? = ReferenceData.loaded(),
+    ) {
         sb.appendLine(
             "Flight Date,Flight Number,Airline,From,To,Aircraft,Seat,Class,Notes,Distance,Registration," +
                 "Scheduled Dep Time (UTC),Scheduled Arr Time (UTC),Seat Type,Flight Reason," +
@@ -47,7 +58,7 @@ object Csv {
                 airlineCell(f),
                 Format.code(f.departureIata, f.departureIcao),
                 Format.code(f.arrivalIata, f.arrivalIcao),
-                f.aircraftName.ifEmpty { f.aircraftType },
+                aircraftCell(f, ref),
                 f.seatNumber,
                 f.cabinClass,
                 f.notes,
@@ -307,7 +318,18 @@ object Csv {
         return null
     }
 
-    /** Flightradar24 airline cell: "Air Berlin (AB/BER)", or "Inselflieger (/LFH)" without an IATA code. */
+    /**
+     * The Aircraft cell: the type's name, with its code after it in brackets as Flightradar24 writes it ("Boeing
+     * 767-300ER (B763)") when the name alone wouldn't be read back as that type ([aircraftOf]); the code alone without a
+     * name.
+     */
+    private fun aircraftCell(f: Flight, ref: ReferenceData?): String {
+        val name = f.aircraftName.trim()
+        val type = f.aircraftType.trim()
+        if (name.isEmpty() || type.isEmpty()) return name.ifEmpty { type }
+        return if (aircraftOf(name, ref).first.equals(type, ignoreCase = true)) name else "$name ($type)"
+    }
+
     /**
      * The Airline cell: "Hong Kong Express Airways (UO/HKE)", as Flightradar24 writes it, so the codes come back on
      * import; just the name (or code) when the ICAO code isn't known.
@@ -342,6 +364,30 @@ object Csv {
         val i = v.indexOf("($code", ignoreCase = true)
         return if (i > 0) v.substring(0, i).trim() else ""
     }
+
+    /**
+     * An Aircraft cell's type code and name. A cell that is a type's whole name as the app names it ([ref]'s
+     * [ReferenceData.planeByName], case aside) is that type, its ICAO code (else IATA) and the cell as its name, so a
+     * name holding a code-like part in brackets ("Boeing BBJ (737)", B73J) comes back as the type it was written for;
+     * else a code in its last brackets ([TRAILING_TYPE]) is the type and the text before it the name; else the code in it
+     * ([extractCode], 2 to 4 characters) is the type and the text before the code the name.
+     */
+    internal fun aircraftOf(raw: String, ref: ReferenceData?): Pair<String, String> {
+        val cell = raw.trim()
+        ref?.planeByName(cell)?.let { p -> p.icao.ifEmpty { p.iata }.takeIf { it.isNotEmpty() }?.let { return it.uppercase(Locale.ROOT) to cell } }
+        TRAILING_TYPE.find(cell)?.let { m ->
+            val code = m.groupValues[2].uppercase(Locale.ROOT)
+            if (code.length <= 4 || ref?.plane(code) != null) return code to m.groupValues[1].trim()
+        }
+        val code = extractCode(raw, 2)
+        return code to nameBeforeCode(raw, code)
+    }
+
+    /**
+     * "Name (CODE)", a type code in the last brackets, as the export writes a name and code: 2–4 letters or digits, or
+     * a longer code [ReferenceData.plane] knows ("P2012").
+     */
+    private val TRAILING_TYPE = Regex("""^(.*?)\s*\(([A-Za-z0-9]{2,8})\)$""")
 
     /** Flightradar24 exports a missing airline as "(/)" and a missing aircraft as "()". */
     private fun missingIfPlaceholder(value: String): String =
@@ -547,10 +593,14 @@ object Csv {
      * Only the flights of [read]: their payments' methods and payees are the file's own ids, so they must not be
      * saved like this (importing goes through [read] and FlightRepository.adopt).
      */
-    fun parseFlights(text: String, timesAreUtc: Boolean = false): List<Flight> = read(text, timesAreUtc).flights
+    fun parseFlights(text: String, timesAreUtc: Boolean = false, ref: ReferenceData? = ReferenceData.loaded()): List<Flight> =
+        read(text, timesAreUtc, ref).flights
 
-    /** The flights in a CSV file, with the payment methods and payees their payments name. */
-    fun read(text: String, timesAreUtc: Boolean = false): Imported {
+    /**
+     * The flights in a CSV file, with the payment methods and payees their payments name. [ref] knows the aircraft
+     * types' names ([aircraftOf]).
+     */
+    fun read(text: String, timesAreUtc: Boolean = false, ref: ReferenceData? = ReferenceData.loaded()): Imported {
         val rows = parse(text)
         if (rows.isEmpty()) return Imported(emptyList())
         val fileBook = Payments.FileBook()
@@ -649,7 +699,7 @@ object Csv {
             val airlineCode = fr24Airline?.groupValues?.get(2) ?: airlineCodeOf(airlineRaw)
             val airlineIcao = fr24Airline?.groupValues?.get(3) ?: ""
             val airlineName = fr24Airline?.groupValues?.get(1)?.trim() ?: nameBeforeCode(airlineRaw, airlineCode)
-            val aircraftCode = extractCode(aircraftRaw, 2)
+            val (aircraftCode, aircraftName) = aircraftOf(aircraftRaw, ref)
             val durationMinutes = if (colDuration >= 0) parseDurationMinutes(get(colDuration)) else 0
             val depTime = if (colDepTime >= 0) parseTimeCell(get(colDepTime), depTimeIsUtc) else null
             val arrTime = if (colArrTime >= 0) parseTimeCell(get(colArrTime), arrTimeIsUtc) else null
@@ -710,7 +760,7 @@ object Csv {
                 arrivalName = nameOf(arrLabel),
                 arrivalCity = cityOf(arrLabel),
                 aircraftType = aircraftCode,
-                aircraftName = nameBeforeCode(aircraftRaw, aircraftCode),
+                aircraftName = aircraftName,
                 registration = get(colRegistration),
                 seatNumber = get(colSeat),
                 cabinClass = get(colClass),

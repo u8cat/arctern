@@ -65,6 +65,8 @@ internal fun ColumnChart(
     labels: List<String>,
     height: Dp = 128.dp,
     minColumnWidth: Dp = 0.dp,
+    /** Said under the chart when it is wider than its panel and scrolls: what is off the screen. */
+    scrollNote: String? = null,
     onClick: ((Int) -> Unit)? = null,
 ) {
     val max = counts.maxOrNull()?.coerceAtLeast(1) ?: 1
@@ -80,44 +82,49 @@ internal fun ColumnChart(
         val scroll = rememberScrollState()
         val wide = minColumnWidth * counts.size > maxWidth
         LaunchedEffect(wide, scroll.maxValue) { if (wide) scroll.scrollTo(scroll.maxValue) }
-        Column(if (wide) Modifier.horizontalScroll(scroll).width(minColumnWidth * counts.size) else Modifier.fillMaxWidth()) {
-            Row(Modifier.fillMaxWidth().height(height), verticalAlignment = Alignment.Bottom) {
-                counts.forEachIndexed { i, count ->
-                    Column(
-                        Modifier
-                            .weight(1f)
-                            .clickable(enabled = onClick != null && count > 0, onClickLabel = "Show the flights") { onClick?.invoke(i) },
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        FitText(
-                            "$count",
-                            textStyle.copy(
-                                color = if (count > 0) colors.onSurface else colors.onSurfaceVariant,
-                                fontWeight = if (count > 0) FontWeight.SemiBold else FontWeight.Normal,
-                            ),
-                            Modifier.fillMaxWidth(),
-                        )
-                        Box(
+        Column {
+            Column(if (wide) Modifier.horizontalScroll(scroll).width(minColumnWidth * counts.size) else Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth().height(height), verticalAlignment = Alignment.Bottom) {
+                    counts.forEachIndexed { i, count ->
+                        Column(
                             Modifier
-                                .padding(top = 3.dp)
-                                .fillMaxWidth(0.75f)
-                                .height(if (count > 0) (barSpace * (count.toFloat() / max)).coerceAtLeast(6.dp) else 3.dp)
-                                .clip(RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp))
-                                .background(gradient),
+                                .weight(1f)
+                                .clickable(enabled = onClick != null && count > 0, onClickLabel = "Show the flights") { onClick?.invoke(i) },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            FitText(
+                                "$count",
+                                textStyle.copy(
+                                    color = if (count > 0) colors.onSurface else colors.onSurfaceVariant,
+                                    fontWeight = if (count > 0) FontWeight.SemiBold else FontWeight.Normal,
+                                ),
+                                Modifier.fillMaxWidth(),
+                            )
+                            Box(
+                                Modifier
+                                    .padding(top = 3.dp)
+                                    .fillMaxWidth(0.75f)
+                                    .height(if (count > 0) (barSpace * (count.toFloat() / max)).coerceAtLeast(6.dp) else 3.dp)
+                                    .clip(RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp))
+                                    .background(gradient),
+                            )
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                    counts.indices.forEach { i ->
+                        FitText(
+                            labels.getOrElse(i) { "" },
+                            textStyle.copy(color = colors.onSurfaceVariant),
+                            Modifier
+                                .weight(1f)
+                                .clickable(enabled = onClick != null && counts[i] > 0, onClickLabel = "Show the flights") { onClick?.invoke(i) },
                         )
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
-                counts.indices.forEach { i ->
-                    FitText(
-                        labels.getOrElse(i) { "" },
-                        textStyle.copy(color = colors.onSurfaceVariant),
-                        Modifier
-                            .weight(1f)
-                            .clickable(enabled = onClick != null && counts[i] > 0, onClickLabel = "Show the flights") { onClick?.invoke(i) },
-                    )
-                }
+            if (wide && scrollNote != null) {
+                Text(scrollNote, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             }
         }
     }

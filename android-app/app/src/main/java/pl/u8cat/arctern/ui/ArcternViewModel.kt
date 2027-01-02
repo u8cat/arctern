@@ -133,8 +133,12 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
     /** The seat maps' queries that read less than every map: a count, one map, their summaries. */
     private val seatMapDao = AppDatabase.get(application).seatMapDao()
 
-    /** Every flight as stored, null until they have been read. */
-    private val storedFlights: StateFlow<List<Flight>?> = repo.allFlights
+    /**
+     * Every flight as stored, null until they have been read: a screen that shows no empty logbook ("No flights yet",
+     * zeros) meanwhile tells so from the list it shows (this, [storedFlownFlights], [storedPastFlights]), never from
+     * another flow, which can come a moment before or after it.
+     */
+    val storedFlights: StateFlow<List<Flight>?> = repo.allFlights
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     /**
@@ -145,16 +149,12 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     /**
-     * Whether the flights have been read: until then the flight lists are empty, and the screens show no empty logbook
-     * ("No flights yet", zeros) meanwhile.
+     * Flights that took place, null until the flights have been read: cancelled ones stay in My Flights but are left out
+     * of statistics and the map.
      */
-    val flightsLoaded: StateFlow<Boolean> = storedFlights.map { it != null }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
-
-    /** Flights that took place: cancelled ones stay in My Flights but are left out of statistics and the map. */
-    val flownFlights: StateFlow<List<Flight>> = flights.map { list -> list.filter { !it.cancelled } }
+    val storedFlownFlights: StateFlow<List<Flight>?> = storedFlights.map { list -> list?.filter { !it.cancelled } }
         .flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     /** The flights with My Flights' cards ([listTrips]), worked out off the main thread; null until the flights are read. */
     internal val flightTrips: StateFlow<FlightTrips?> = storedFlights.map { list -> list?.let { FlightTrips(it, listTrips(it)) } }
@@ -169,13 +169,18 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), System.currentTimeMillis())
 
+    /** [pastFlights], null until the flights have been read. */
+    val storedPastFlights: StateFlow<List<Flight>?> =
+        combine(storedFlownFlights, now) { list, t -> list?.filter { FlightTimes.departedBy(it, t) } }
+            .distinctUntilChanged()
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
     /**
      * Flights that have left ([FlightTimes.departedBy]) and weren't cancelled: what the dashboard and statistics count.
      * Upcoming flights are listed apart in My Flights.
      */
-    val pastFlights: StateFlow<List<Flight>> = combine(flownFlights, now) { list, t -> list.filter { FlightTimes.departedBy(it, t) } }
-        .distinctUntilChanged()
-        .flowOn(Dispatchers.Default)
+    val pastFlights: StateFlow<List<Flight>> = storedPastFlights.map { it.orEmpty() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _refData = MutableStateFlow<ReferenceData?>(null)
@@ -196,8 +201,12 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
     val paymentBook: StateFlow<PaymentBook> = repo.paymentBook
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), PaymentBook())
 
+    /** Every aircraft as stored, null until they have been read. */
+    private val storedAircraft: StateFlow<List<Aircraft>?> = repo.aircraft
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
     /** Every aircraft, by registration. */
-    val aircraft: StateFlow<List<Aircraft>> = repo.aircraft
+    val aircraft: StateFlow<List<Aircraft>> = storedAircraft.map { it.orEmpty() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     /** Every seat map as stored, null until they have been read (off the main thread: there can be hundreds). */
@@ -366,6 +375,17 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         }
         if (changed.isNotEmpty()) repo.updateAll(changed)
         if (legacy) prefs.edit { remove(AppDatabase.DURATIONS_PENDING) }
+    }
+
+    /**
+     * Under the edit history's lock, before flights come in from a file (an import, a restore, the sample flights): the
+     * one-time judging of the durations stored before 0.1.8 ([resolvePendingTimes]), if the start-up pass hasn't done it
+     * yet. The file's flights say which durations the app estimated (or were judged as the file was read): never judged
+     * by value again after them.
+     */
+    private suspend fun judgePendingDurations(ref: ReferenceData) {
+        val prefs = getApplication<Application>().getSharedPreferences(AppDatabase.DATA_UPDATES, Context.MODE_PRIVATE)
+        if (prefs.getBoolean(AppDatabase.DURATIONS_PENDING, false)) resolvePendingTimes(ref)
     }
 
     private suspend fun ensureRef(): ReferenceData =
@@ -738,12 +758,12 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
     /**
      * The Map tab's routes, airports and routes' GeoJSON ([pl.u8cat.arctern.ui.map.MapData.layers]), worked out off the
      * main thread again only when the flights, the reference data or which flights are still to come change (not each
-     * minute); null until the reference data is read.
+     * minute); null until the reference data and the flights ([storedFlownFlights]) are read.
      */
-    internal val mapLayers: StateFlow<pl.u8cat.arctern.ui.map.MapLayers?> = combine(flownFlights, refData, now) { list, ref, t ->
-        Triple(list, ref, list.filterNot { FlightTimes.departedBy(it, t) }.mapTo(HashSet()) { it.id })
+    internal val mapLayers: StateFlow<pl.u8cat.arctern.ui.map.MapLayers?> = combine(storedFlownFlights, refData, now) { list, ref, t ->
+        Triple(list, ref, list?.filterNot { FlightTimes.departedBy(it, t) }?.mapTo(HashSet()) { it.id })
     }.distinctUntilChanged { a, b -> a.first === b.first && a.second === b.second && a.third == b.third }
-        .map { (list, ref, upcoming) -> ref?.let { pl.u8cat.arctern.ui.map.MapData.layers(list, it, upcoming) } }
+        .map { (list, ref, upcoming) -> if (list == null || upcoming == null) null else ref?.let { pl.u8cat.arctern.ui.map.MapData.layers(list, it, upcoming) } }
         .flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     init {
@@ -754,9 +774,12 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
     /** The statistics' and passports' cache, kept up to date in the background after each change ([LogbookCache]). */
     val logbookCache = pl.u8cat.arctern.util.LogbookCache(application)
 
-    /** What the statistics and passports are worked out from now; null until the reference data is read. */
+    /**
+     * What the statistics and passports are worked out from now; null until the reference data, the flights, the
+     * aircraft and the land travels are read (never an empty logbook meanwhile).
+     */
     val logbookInputs: StateFlow<pl.u8cat.arctern.util.LogbookInputs?> =
-        logbookCache.inputsOf(pastFlights, aircraft, refData, landTravels, now).stateIn(viewModelScope, SharingStarted.Eagerly, null)
+        logbookCache.inputsOf(storedPastFlights, storedAircraft, refData, storedLandTravels, now).stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     init {
         logbookCache.follow(viewModelScope, logbookInputs)
@@ -787,6 +810,7 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
     suspend fun importFlights(file: Csv.Imported, replace: Boolean, connectionsKnown: Boolean = false): ImportCheck.Report =
         viewModelScope.async {
             val ref = ensureRef()
+            EditHistory.between { judgePendingDurations(ref) }
             // Their payments refer to the user's payment methods and payees from now on, made where the user has none.
             val parsed = repo.adopt(file.flights, file.book)
             if (replace) {
@@ -954,6 +978,7 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
      */
     private suspend fun restoreLogbook(archive: Backup.Archive, replace: Boolean, ref: ReferenceData, icons: Int): ImportCheck.Report {
         _restoreProgress.value = RestoreProgress(archive.flights.size, archive.tracks.size, settings = replace && archive.settings != null)
+        judgePendingDurations(ref)
         if (replace) {
             // Stored as the backup has them; the connection rule, for a backup without the flags, once their times are
             // resolved (below).
@@ -1039,7 +1064,11 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
                 }
                 restoreStep { copy(tracksDone = tracksDone + 1) }
             }
-            return report.copy(tracks = restored, icons = icons, seatMaps = mapsAdded, seatMapsHad = mapsHad, landTravels = land.size)
+            return report.copy(
+                tracks = restored, icons = icons, seatMaps = mapsAdded, seatMapsHad = mapsHad,
+                // Those not added were here already (or twice in the backup, once added).
+                landTravels = land.size, landTravelsHad = archive.landTravels.size - land.size,
+            )
         } finally {
             // Only now, each with its track: a conflict settled while the tracks were still being read would lose its
             // track. Also when the rest failed (storage full, say): the flights are in, and their conflicts mustn't go.
@@ -1172,6 +1201,7 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
     fun replaceAllFlights(file: Csv.Imported) {
         viewModelScope.launch {
             val ref = ensureRef()
+            EditHistory.between { judgePendingDurations(ref) }
             val flights = repo.adopt(file.flights, file.book)
             val enriched = withContext(Dispatchers.Default) {
                 Groups.applyRule(flights.map { Enricher.enrich(it, ref) })

@@ -245,6 +245,32 @@ internal fun deletePhrase(n: Int, land: Int = 0) =
 internal fun deletedWhat(n: Int, land: Int): String =
     listOfNotNull(count(n, "flight").takeIf { n > 0 || land == 0 }, count(land, "land travel").takeIf { land > 0 }).joinToString(" and ")
 
+/** What the dialog for a CSV file of [n] flights asks: whether to add them (it, for one) or replace the logbook's flights. */
+internal fun importQuestion(n: Int): String =
+    "Add ${if (n == 1) "it" else "them"} to the current logbook, or replace all its flights, with their payments and tracks, " +
+        "with the file's? Land travels, aircraft details, seat maps and settings stay."
+
+/** What the dialog for a seat map package of [n] maps asks. */
+internal fun seatMapPackQuestion(n: Int): String =
+    if (n == 1) {
+        "It holds 1 seat map. Add it if no saved map has its airline and name, or also replace a saved one that has the " +
+            "same airline and name with the package's? Aircraft using a replaced map use the package's. Flights stay as they are."
+    } else {
+        "It holds ${count(n, "seat map")}. Add those whose airline and name no saved map has, or also replace saved ones " +
+            "that have the same airline and name with the package's? Aircraft using a replaced map use the package's. " +
+            "Flights stay as they are."
+    }
+
+/** What the dialog for an icon pack with icons for [n] airlines asks. */
+internal fun iconPackQuestion(n: Int): String =
+    if (n == 1) {
+        "It holds an icon for 1 airline. Add it if that airline has no icon added yet, or replace all added airline icons " +
+            "with it? Flights stay as they are."
+    } else {
+        "It holds icons for $n airlines. Add them for airlines that have no icon added yet, or replace all added airline " +
+            "icons with them? Flights stay as they are."
+    }
+
 /**
  * What the dialog for a [backup] (not an icon pack or seat map package) asks: what it holds, everything "Replace all"
  * replaces, and how adding goes. [landHere]: the user's land travels, which Replace all replaces even with a backup that
@@ -400,8 +426,9 @@ private fun GroupLine(icon: ImageVector, title: String, summary: String, danger:
 fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = false, onImportOpened: () -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val flights by vm.flights.collectAsStateWithLifecycle()
-    val flightsLoaded by vm.flightsLoaded.collectAsStateWithLifecycle()
+    val storedFlights by vm.storedFlights.collectAsStateWithLifecycle() // null until read
+    val flights = storedFlights.orEmpty()
+    val flightsLoaded = storedFlights != null
     val landTravels by vm.landTravels.collectAsStateWithLifecycle()
     // Null until read: sample flights are offered only once it is known there are none.
     val storedLand by vm.storedLandTravels.collectAsStateWithLifecycle()
@@ -1052,7 +1079,7 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     // Replace replaces only the flights (with their payments and tracks): what isn't in a CSV file stays.
-                    Text("Add them to the current logbook, or replace all its flights, with their payments and tracks, with the file's? Land travels, aircraft details, seat maps and settings stay.")
+                    Text(importQuestion(pending.count))
                     Text("Times in this file are", style = MaterialTheme.typography.labelLarge)
                     Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         for (mode in TimeMode.entries) {
@@ -1140,7 +1167,7 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                     }
                 } else if (backup.iconsOnly) {
                     if (replace) "The airline icons are now the pack's: ${airlines(report.icons)}."
-                    else "Added icons for ${airlines(report.icons)}. Airlines with an icon added earlier kept it."
+                    else "Added ${if (report.icons == 1) "an icon" else "icons"} for ${airlines(report.icons)}. Airlines with an icon added earlier kept it."
                 } else {
                     ImportCheck.summary(report, replace, backup = true, settings = replace && backup.settings)
                 }
@@ -1152,13 +1179,9 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
             text = {
                 Text(
                     if (backup.seatMapsOnly) {
-                        "It holds ${count(backup.seatMaps, "seat map")}. Add those whose airline and name no saved map has, " +
-                            "or also replace saved ones that have the same airline and name with the package's? Aircraft using " +
-                            "a replaced map use the package's. Flights stay as they are."
+                        seatMapPackQuestion(backup.seatMaps)
                     } else if (backup.iconsOnly) {
-                        "It holds icons for ${backup.icons} airline${if (backup.icons == 1) "" else "s"}. Add them for " +
-                            "airlines that have no icon added yet, or replace all added airline icons with them? " +
-                            "Flights stay as they are."
+                        iconPackQuestion(backup.icons)
                     } else {
                         restoreQuestion(backup, landTravels.size)
                     },

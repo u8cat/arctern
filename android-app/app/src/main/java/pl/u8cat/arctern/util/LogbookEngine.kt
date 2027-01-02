@@ -302,7 +302,8 @@ class LogbookEngine {
         this.books = booksNext
         this.bookAll = bookAllNext
         if (milestonesNow.isInitialized()) this.milestones = all to allMilestones
-        this.storeRead = this.storeRead || store != null
+        // An update without flights read no facts worth keeping: the next one with flights reads them.
+        this.storeRead = this.storeRead || (store != null && inputs.flights.isNotEmpty())
         val bookMap = LinkedHashMap<Int?, Passport.Book>().apply {
             put(null, bookAllNext.book)
             years.forEach { put(it, booksNext.getValue(it).book) }
@@ -450,6 +451,6 @@ class LogbookEngine {
 
     companion object {
         /** The layout of what is kept: a new one makes the kept facts and views of no use. */
-        const val FORMAT = 2
+        const val FORMAT = 3
     }
 }

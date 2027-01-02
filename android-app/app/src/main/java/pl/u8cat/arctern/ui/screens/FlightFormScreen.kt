@@ -132,9 +132,12 @@ internal fun AutoCompleteField(
     var fieldWidth by remember { mutableStateOf(0.dp) }
     val density = LocalDensity.current
     // The text with the cursor where the user puts it; a text set from outside (an entry picked from the list, the
-    // airports swapped) gets the cursor at its end, so that what is typed next goes after it, not into its middle.
-    var typed by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
-    val shown = if (typed.text == value) typed else TextFieldValue(value, TextRange(value.length))
+    // airports swapped) gets the cursor at its end while the field has focus, so that what is typed next goes after it,
+    // not into its middle. A field without focus shows its start ("AMS · Amsterdam…", not "…dam (Netherlands)"): a
+    // single line scrolls to its cursor, so the cursor goes to the start when the field loses focus.
+    var focused by remember { mutableStateOf(false) }
+    var typed by remember { mutableStateOf(TextFieldValue(value, TextRange.Zero)) }
+    val shown = if (typed.text == value) typed else TextFieldValue(value, TextRange(if (focused) value.length else 0))
     // Open while typing, and on a tap on the field or its arrow, whatever its text (a code typed in full as well).
     val open = expanded && enabled
     ExposedDropdownMenuBox(
@@ -159,7 +162,13 @@ internal fun AutoCompleteField(
             modifier = Modifier
                 .fillMaxWidth()
                 .menuAnchor(MenuAnchorType.PrimaryEditable)
-                .onFocusChanged { if (!it.isFocused) expanded = false }
+                .onFocusChanged {
+                    if (focused && !it.isFocused) {
+                        expanded = false
+                        typed = TextFieldValue(value, TextRange.Zero)
+                    }
+                    focused = it.isFocused
+                }
                 .onSizeChanged { fieldWidth = with(density) { it.width.toDp() } },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = open) },
         )
@@ -452,6 +461,17 @@ internal fun fieldCode(text: String, minLen: Int = 3, maxLen: Int = 4): String {
     return Csv.extractCode(text, minLen, maxLen)
 }
 
+/**
+ * The airport an airport field stands for ([fieldCode]), except that a word of 4 letters typed not all in capitals that
+ * is an airport's city or name ([ReferenceData.isPlaceName]: "Lima", "lima") is that name, no ICAO code ("LIMA" is
+ * Turin's): no airport until one is picked from the list. "LIMA" typed in capitals and "lhr" stay codes.
+ */
+internal fun airportFieldCode(text: String, ref: ReferenceData?): String {
+    val t = text.trim()
+    if (t.length == 4 && t.all { it.isLetter() } && t != t.uppercase(Locale.ROOT) && ref?.isPlaceName(t) == true) return ""
+    return fieldCode(text)
+}
+
 /** A list of texts kept in saved state: over a tab switch, a configuration change or the app being ended in the background. */
 internal val TextListSaver = listSaver<SnapshotStateList<String>, String>(save = { it.toList() }, restore = { it.toMutableStateList() })
 
@@ -616,7 +636,7 @@ fun FlightFormScreen(
     val planeOpts = suggestionsOf(Suggest.TYPES, ref)
 
     fun zoneOf(text: String): ZoneId? {
-        val code = fieldCode(text).takeIf { it.isNotEmpty() } ?: return null
+        val code = airportFieldCode(text, ref).takeIf { it.isNotEmpty() } ?: return null
         return ref?.let { r -> FlightTimes.zoneOf(r.airportOn(code, flightDate) ?: r.airport(code)) }
     }
 
@@ -646,8 +666,8 @@ fun FlightFormScreen(
     }
 
     fun save() {
-        val depCode = fieldCode(dep)
-        val arrCode = fieldCode(arr)
+        val depCode = airportFieldCode(dep, ref)
+        val arrCode = airportFieldCode(arr, ref)
         val airlineCode = fieldCode(airline, 2, 3) // airline IATA can be 2 chars (LH, AC, W6), ICAO 3; longer is a name
         val aircraftCode = fieldCode(aircraft, 2)
         if (depCode.isBlank() || arrCode.isBlank()) return
@@ -777,7 +797,7 @@ fun FlightFormScreen(
      * else at noon on the flight date.
      */
     fun placeLabel(text: String, fallback: String, departure: Boolean? = null): String {
-        val code = fieldCode(text)
+        val code = airportFieldCode(text, ref)
         val airport = if (code.isEmpty()) null else ref?.let { r -> r.airportOn(code, flightDate) ?: r.airport(code) }
         val city = airport?.city?.ifEmpty { airport.name }.orEmpty().ifEmpty { code.ifEmpty { fallback } }
         if (timeInUtc) return city
@@ -805,7 +825,7 @@ fun FlightFormScreen(
         if (timeInUtc) return null
         val c = parseClock(times[kind.ordinal]) ?: return null
         val d = shownDates[kind.ordinal] ?: return null
-        val code = fieldCode(if (kind.departureSide) dep else arr)
+        val code = airportFieldCode(if (kind.departureSide) dep else arr, ref)
         val airport = if (code.isEmpty()) null else ref?.let { r -> r.airportOn(code, flightDate) ?: r.airport(code) }
         val zone = FlightTimes.zoneOf(airport) ?: return null
         val local = java.time.LocalDateTime.of(java.time.LocalDate.ofEpochDay(Math.floorDiv(d, DAY_MS)), java.time.LocalTime.of(c / 60, c % 60))
@@ -882,7 +902,7 @@ fun FlightFormScreen(
         }
         else -> (price.isBlank() || parseAmount(price) != null) && (priceCurrency.isBlank() || currencyCode().isNotEmpty())
     }
-    val canSave = fieldCode(dep).isNotBlank() && fieldCode(arr).isNotBlank() && paymentsOk
+    val canSave = airportFieldCode(dep, ref).isNotBlank() && airportFieldCode(arr, ref).isNotBlank() && paymentsOk
     Scaffold(
         topBar = {
             ScreenTopBar(

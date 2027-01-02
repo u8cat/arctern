@@ -105,7 +105,7 @@ class GeneralPolishTest {
     fun aBackupsContents_leaveOutWhatItHasNoneOf() {
         assertEquals("71 flights, 794 seat maps and settings", ImportCheck.contents(71, 0, 794, settings = true, iconAirlines = 0))
         assertEquals("71 flights, 3 tracks, 794 seat maps and settings", ImportCheck.contents(71, 3, 794, settings = true, iconAirlines = 0))
-        assertEquals("1 flight, 1 track and icons for 1 airline", ImportCheck.contents(1, 1, 0, settings = false, iconAirlines = 1))
+        assertEquals("1 flight, 1 track and an icon for 1 airline", ImportCheck.contents(1, 1, 0, settings = false, iconAirlines = 1))
         assertEquals("12 flights", ImportCheck.contents(12, 0, 0, settings = false, iconAirlines = 0))
         assertEquals("5 seat maps and settings", ImportCheck.contents(0, 0, 5, settings = true, iconAirlines = 0))
         assertEquals("no flights", ImportCheck.contents(0, 0, 0, settings = false, iconAirlines = 0))
@@ -132,7 +132,7 @@ class GeneralPolishTest {
             ImportCheck.summary(report(5, merged = 5, marked = 1), replace = false, backup = true),
         )
         assertEquals("Restored the backup, which has no flights.", ImportCheck.summary(report(0), replace = true, backup = true))
-        assertEquals("The backup has no flights to add. Icons for 1 airline.", ImportCheck.summary(report(0, icons = 1), replace = false, backup = true))
+        assertEquals("The backup has no flights to add. An icon for 1 airline.", ImportCheck.summary(report(0, icons = 1), replace = false, backup = true))
     }
 
     @Test
@@ -142,7 +142,7 @@ class GeneralPolishTest {
             ImportCheck.summary(report(71, marked = 1, seatMaps = 47), replace = true, backup = true, settings = true),
         )
         assertEquals(
-            "Restored 2 flights and 1 seat map; 1 track attached. Icons for 1 airline.",
+            "Restored 2 flights and 1 seat map; 1 track attached. An icon for 1 airline.",
             ImportCheck.summary(report(2, tracks = 1, icons = 1, seatMaps = 1), replace = true, backup = true),
         )
         assertEquals("Restored 5 seat maps; the backup has no flights.", ImportCheck.summary(report(0, seatMaps = 5), replace = true, backup = true))
@@ -157,7 +157,7 @@ class GeneralPolishTest {
             ImportCheck.summary(report(4, merged = 1, tracks = 2, seatMaps = 5, seatMapsHad = 2), replace = false, backup = true),
         )
         assertEquals(
-            "Imported 1 flight: 1 new. Added 1 seat map. Icons for 1 airline.",
+            "Imported 1 flight: 1 new. Added 1 seat map. An icon for 1 airline.",
             ImportCheck.summary(report(1, icons = 1, seatMaps = 1), replace = false, backup = true),
         )
         assertEquals(

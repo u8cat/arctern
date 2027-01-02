@@ -114,8 +114,10 @@ import pl.u8cat.arctern.util.Units
  */
 @Composable
 fun DashboardScreen(vm: ArcternViewModel = viewModel(), onUndoable: (String, Undo) -> Unit = { _, _ -> }) {
-    val flights by vm.flights.collectAsStateWithLifecycle()
-    val loaded by vm.flightsLoaded.collectAsStateWithLifecycle()
+    // Null until read, so whether they are read comes with them: no note is let go for a list not read yet.
+    val stored by vm.storedFlights.collectAsStateWithLifecycle()
+    val flights = stored.orEmpty()
+    val loaded = stored != null
     val ref by vm.refData.collectAsStateWithLifecycle()
     val issues by vm.flightIssues.collectAsStateWithLifecycle()
     val milestones by vm.milestones.collectAsStateWithLifecycle()
@@ -142,8 +144,7 @@ fun DashboardScreen(vm: ArcternViewModel = viewModel(), onUndoable: (String, Und
 
     // A year's passport (open, or kept to come back to) whose year has no flight that counts any more, its last one
     // deleted, closes: its pages would be empty. Only once the flights are read, else every year would look empty; and
-    // as the list can come a moment after the flag saying they are read, an empty one only after a second (the logbook
-    // emptied meanwhile), as My Flights waits.
+    // for an empty list only after a second (the logbook emptied meanwhile), as My Flights waits.
     val yearGone = loaded && passport.let { p ->
         p != null && p != ALL_TIME && flights.none { !it.cancelled && Passport.year(it.flightDate) == p && FlightTimes.departedBy(it, now) }
     }

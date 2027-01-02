@@ -143,7 +143,10 @@ object EditHistory {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var file: File? = null
 
-    /** Where the steps keep their copies of track files ([Track.Kept.original]), next to the cache file. */
+    /**
+     * Where the steps keep their copies of track files ([Track.Kept.original]): not in the app's cache, which Android may
+     * clear while a step still needs them, and not in Android's backup.
+     */
     @Volatile private var tracksDir: File? = null
 
     /** The cache file's writes and deletions, one at a time, outside [lock]: edits don't wait for a write. */
@@ -151,14 +154,26 @@ object EditHistory {
     private var asked = 0L // under [lock]: counts the states of the history asked to be written (or deleted)
     private var written = 0L // under [writing]: the newest of them written; an older one isn't written after it
 
-    /** At the app's start: the history is kept in [cacheFile] between runs; what is saved there is read back now. */
-    fun start(cacheFile: File) {
+    /**
+     * At the app's start: the history is kept in [cacheFile] between runs, its copies of track files in [tracksDir]; what
+     * is saved there is read back now. A history from before 0.1.8, which doesn't say which durations the app estimated,
+     * has them judged by value as the logbook's own are ([Backup.flightFromJson]), with the [reference] data, read for
+     * it. Copies an older version kept next to the cache file are moved to [tracksDir].
+     */
+    fun start(cacheFile: File, tracksDir: File, reference: suspend () -> ReferenceData? = { null }) {
         file = cacheFile
-        tracksDir = File(cacheFile.parentFile, "edit-history-tracks")
+        this.tracksDir = tracksDir
+        val olderDir = File(cacheFile.parentFile, "edit-history-tracks")
         scope.launch {
             lock.withLock {
                 val text = runCatching { cacheFile.takeIf { it.exists() }?.readText() }.getOrNull()
-                val saved = text?.let { runCatching { decode(it) }.getOrNull() }
+                val ref = if (text != null && !Backup.marksDurations(text)) runCatching { reference() }.getOrNull() else null
+                val saved = text?.let { runCatching { decode(it, tracksDir, ref, olderDir) }.getOrNull() }
+                // Those an older version kept in the cache that no step took over.
+                if (olderDir.absoluteFile != tracksDir.absoluteFile) {
+                    olderDir.listFiles()?.forEach { it.delete() }
+                    olderDir.delete()
+                }
                 if (saved == null) {
                     if (text != null) cacheFile.delete() // unreadable (from another version, say): start afresh
                     sweep() // copies of a history not read back
@@ -493,15 +508,30 @@ object EditHistory {
 
     /**
      * The steps [encode] wrote; throws when the text isn't such a file. A kept track's original is its copy in [dir]
-     * (none when that is gone); one written into the file itself (`original`, before copies) is copied there now.
+     * (none when that is gone), or in [olderDir], where an older version kept them, moved to [dir] now; one written into
+     * the file itself (`original`, before copies) is copied there now. With [ref], a flight from before 0.1.8 has its
+     * duration judged by value ([Backup.flightFromJson]); without, it is read as given.
      */
-    internal fun decode(text: String, dir: File? = tracksDir): Pair<List<Pair<Change, Long>>, List<Pair<Change, Long>>> {
+    internal fun decode(
+        text: String, dir: File? = tracksDir, ref: ReferenceData? = null, olderDir: File? = null,
+    ): Pair<List<Pair<Change, Long>>, List<Pair<Change, Long>>> {
         val root = JSONObject(text)
         require(root.getInt("version") == 1)
+        // [old] moved (else copied) to [to]; null when neither can be done.
+        fun moved(old: File, to: File): File? = try {
+            to.parentFile?.mkdirs()
+            if (old.renameTo(to)) to else old.copyTo(to, overwrite = true)
+        } catch (e: java.io.IOException) {
+            to.delete()
+            null
+        }
         fun original(t: JSONObject): File? = when {
             // Only a name in the folder: the file holds no path.
-            !t.isNull("originalFile") -> dir?.let { d -> t.getString("originalFile").takeIf { it == File(it).name }?.let { File(d, it) } }
-                ?.takeIf { it.isFile }
+            !t.isNull("originalFile") -> dir?.let { d ->
+                t.getString("originalFile").takeIf { it == File(it).name }?.let { name ->
+                    File(d, name).takeIf { it.isFile } ?: olderDir?.let { File(it, name) }?.takeIf { it.isFile }?.let { moved(it, File(d, name)) }
+                }
+            }
             !t.isNull("original") -> dir?.let { d ->
                 d.mkdirs()
                 File(d, "${java.util.UUID.randomUUID()}.track").also { it.writeText(t.getString("original"), Charsets.UTF_8) }
@@ -520,7 +550,7 @@ object EditHistory {
                 )
                 else -> Track.Untouched
             }
-            return Snapshot(id, if (o.isNull("flight")) null else Backup.flightFromJson(o.getJSONObject("flight")), track)
+            return Snapshot(id, if (o.isNull("flight")) null else Backup.flightFromJson(o.getJSONObject("flight"), ref), track)
         }
         fun list(a: JSONArray) = List(a.length()) { a.getJSONObject(it) }
         fun land(o: JSONObject) = LandSnapshot(o.getString("id"), if (o.isNull("travel")) null else Backup.landTravelFromJson(o.getJSONObject("travel")))

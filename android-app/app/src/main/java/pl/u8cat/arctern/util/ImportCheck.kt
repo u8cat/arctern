@@ -31,6 +31,8 @@ object ImportCheck {
         val unchanged: Int = 0,
         /** A backup's land travels restored ("Replace all") or added, those already here left out ("Add"). */
         val landTravels: Int = 0,
+        /** A backup's land travels not added, as the user had them already ("Add"). */
+        val landTravelsHad: Int = 0,
     ) {
         val added: Int get() = imported - merged - conflicts - unchanged
     }
@@ -54,14 +56,14 @@ object ImportCheck {
                 count(landTravels, "land travel").takeIf { landTravels > 0 },
                 count(seatMaps, "seat map").takeIf { seatMaps > 0 },
                 "settings".takeIf { settings },
-                "icons for ${count(iconAirlines, "airline")}".takeIf { iconAirlines > 0 },
+                (if (iconAirlines == 1) "an icon for 1 airline" else "icons for ${count(iconAirlines, "airline")}").takeIf { iconAirlines > 0 },
             ),
         ).ifEmpty { "no flights" }
 
     /**
      * The message once the flights of a CSV file or a [backup] are in: how many, and with [replace] ("Replace all") that
      * they and the backup's seat maps took the logbook's place, else how they went in; then the tracks attached, the
-     * land travels restored or added, the seat maps added and those the user had already, the airlines given an icon,
+     * land travels restored or added and those the user had already, the seat maps likewise, the airlines given an icon,
      * the [settings] restored and the flights marked. What there is none of is left out.
      */
     fun summary(report: Report, replace: Boolean, backup: Boolean, settings: Boolean = false): String = buildString {
@@ -87,18 +89,28 @@ object ImportCheck {
             }
         }
         append(if (report.tracks > 0) "; ${count(report.tracks, "track")} attached." else ".")
-        if (report.landTravels > 0) append((if (replace) " Restored " else " Added ") + count(report.landTravels, "land travel") + ".")
-        if (!replace) {
-            val had = "${report.seatMapsHad} ${if (report.seatMapsHad == 1) "was" else "were"} already here"
-            when {
-                report.seatMaps > 0 && report.seatMapsHad > 0 -> append(" Added $maps; $had.")
-                report.seatMaps > 0 -> append(" Added $maps.")
-                report.seatMapsHad > 0 -> append(" No seat maps were added; $had.")
-            }
+        if (replace) {
+            if (report.landTravels > 0) append(" Restored " + count(report.landTravels, "land travel") + ".")
+        } else {
+            added(count(report.landTravels, "land travel"), report.landTravels, report.landTravelsHad, "land travels")
+            added(maps, report.seatMaps, report.seatMapsHad, "seat maps")
         }
-        if (report.icons > 0) append(" Icons for ${count(report.icons, "airline")}.")
+        if (report.icons > 0) append(if (report.icons == 1) " An icon for 1 airline." else " Icons for ${count(report.icons, "airline")}.")
         if (settings) append(" Settings restored.")
         if (report.marked > 0) append(" ${count(report.marked, "flight")} ${if (report.marked == 1) "is" else "are"} marked as possibly wrong in My Flights.")
+    }
+
+    /**
+     * What Add did with a backup's [things]: "Added 2 land travels; 1 was already here.", "Added 2 seat maps.", "No seat
+     * maps were added; 794 were already here.", with [counted] ([added] of them) as said; nothing when there were none.
+     */
+    private fun StringBuilder.added(counted: String, added: Int, had: Int, things: String) {
+        val already = "$had ${if (had == 1) "was" else "were"} already here"
+        when {
+            added > 0 && had > 0 -> append(" Added $counted; $already.")
+            added > 0 -> append(" Added $counted.")
+            had > 0 -> append(" No $things were added; $already.")
+        }
     }
 
     /** "1 flight", "3 flights". */

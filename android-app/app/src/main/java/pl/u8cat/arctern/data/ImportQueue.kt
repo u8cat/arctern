@@ -1,5 +1,6 @@
 package pl.u8cat.arctern.data
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -50,28 +51,48 @@ object ImportQueue {
     /** Where the waiting tracks' files are ([keep]), next to the queue's file. */
     @Volatile private var tracksDir: File? = null
 
-    /** At the app's start: the queue is kept in [queueFile]; what an earlier run left there is read back now. */
-    fun start(queueFile: File) {
+    /**
+     * Done once what an earlier run left was read back ([start]): the queue is written only after, so a write never
+     * leaves out the conflicts from before.
+     */
+    @Volatile private var loaded: CompletableDeferred<Unit>? = null
+
+    /**
+     * At the app's start: the queue is kept in [queueFile]; what an earlier run left there is read back now. A queue from
+     * before 0.1.8, which doesn't say which durations the app estimated, has them judged by value as the logbook's own
+     * are ([Backup.flightFromJson]), with the [reference] data, read for it.
+     */
+    fun start(queueFile: File, reference: suspend () -> ReferenceData? = { null }) {
         file = queueFile
         val dir = File(queueFile.parentFile, "import-conflict-tracks")
         tracksDir = dir
         val started = System.currentTimeMillis()
+        val done = CompletableDeferred<Unit>()
+        loaded = done
+        val clearedBefore = synchronized(this) { cleared }
         scope.launch {
-            saving.withLock {
-                val text = runCatching { queueFile.takeIf { it.exists() }?.readText() }.getOrNull()
-                val saved = text?.let { runCatching { decode(it, dir) }.getOrNull() }
-                if (text != null && saved == null) queueFile.delete() // unreadable: nothing to bring back
-                synchronized(this@ImportQueue) {
-                    if (saved != null) {
-                        // Conflicts queued meanwhile come after the ones from before.
-                        _conflicts.update { now -> saved.first + now.filter { it !in saved.first } }
-                        for ((id, t) in saved.second) tracks.putIfAbsent(id, t)
+            try {
+                saving.withLock {
+                    val text = runCatching { queueFile.takeIf { it.exists() }?.readText() }.getOrNull()
+                    val ref = if (text != null && !Backup.marksDurations(text)) runCatching { reference() }.getOrNull() else null
+                    val saved = text?.let { runCatching { decode(it, dir, ref) }.getOrNull() }
+                    if (text != null && saved == null) queueFile.delete() // unreadable: nothing to bring back
+                    synchronized(this@ImportQueue) {
+                        // Not after the queue was emptied meanwhile (the logbook replaced): those were for the old one.
+                        if (saved != null && cleared == clearedBefore) {
+                            // Conflicts queued meanwhile come after the ones from before.
+                            _conflicts.update { now -> saved.first + now.filter { it !in saved.first } }
+                            for ((id, t) in saved.second) tracks.putIfAbsent(id, t)
+                        }
+                        // Track files no conflict waits for any more: left by a run that ended before it deleted them
+                        // (or wrote the queue naming them). Those the queue holds now stay, and those kept in this run,
+                        // newer than its start.
+                        val held = tracks.values.mapTo(HashSet()) { it.file.name }
+                        dir.listFiles()?.forEach { if (it.name !in held && it.lastModified() < started) it.delete() }
                     }
-                    // Track files no conflict waits for any more: left by a run that ended before it deleted them.
-                    // Those kept in this run are newer than its start, and stay.
-                    val held = tracks.values.mapTo(HashSet()) { it.file.name }
-                    dir.listFiles()?.forEach { if (it.name !in held && it.lastModified() < started) it.delete() }
                 }
+            } finally {
+                done.complete(Unit)
             }
         }
     }
@@ -100,7 +121,8 @@ object ImportQueue {
 
     /**
      * Queues [conflicts] with a backup's [tracks] for their imported flights (by id), at once: a conflict settled as
-     * soon as it shows finds its track waiting.
+     * soon as it shows finds its track waiting. Written at once ([saveNow]): the flights are in, and their conflicts
+     * mustn't go if the app ends a moment later.
      */
     fun add(conflicts: List<FlightMerge.Conflict>, tracks: Map<String, Track> = emptyMap()) {
         if (conflicts.isEmpty()) return
@@ -108,7 +130,7 @@ object ImportQueue {
             this.tracks.putAll(tracks)
             _conflicts.update { it + conflicts }
         }
-        saveSoon()
+        saveNow()
     }
 
     /** Takes [conflicts] off the queue, with the tracks waiting for them: the import that brought them was undone. */
@@ -124,7 +146,7 @@ object ImportQueue {
 
     fun addTrack(flightId: String, track: Track) {
         synchronized(this) { tracks[flightId] = track }
-        saveSoon()
+        saveNow()
     }
 
     /**
@@ -141,19 +163,20 @@ object ImportQueue {
         return track
     }
 
-    /** Empties the queue: the logbook it was waiting for was deleted or replaced. */
+    /** Empties the queue: the logbook it was waiting for was deleted or replaced. Written at once ([saveNow]). */
     fun clear() {
         synchronized(this) {
+            cleared++
             _conflicts.value = emptyList()
             tracks.values.forEach { discard(it) }
             tracks.clear()
         }
-        saveSoon()
+        saveNow()
     }
 
     /**
-     * Writes the queue [SAVE_DELAY_MS] after its last change (settling many conflicts in a row writes it once), as it is
-     * when the write starts, so the last write has the latest state.
+     * Writes the queue [SAVE_DELAY_MS] after the last change that took conflicts or tracks off it (settling many
+     * conflicts in a row writes it once), as it is when the write starts, so the last write has the latest state.
      */
     private fun saveSoon() {
         if (file == null) return
@@ -166,6 +189,16 @@ object ImportQueue {
         }
     }
 
+    /** Writes the queue now, as it is when the write starts: a write waiting ([saveSoon]) is done by this one. */
+    private fun saveNow() {
+        if (file == null) return
+        synchronized(this) {
+            pending?.cancel()
+            pending = null
+            scope.launch { save(again = false) }
+        }
+    }
+
     /**
      * Writes the queue as it is now. One that fails (storage full, say) leaves the last file whole and the queue in
      * memory, and is tried again a minute later, up to [MAX_RETRIES] times; the queue's next change tries afresh.
@@ -173,6 +206,7 @@ object ImportQueue {
      */
     private suspend fun save(again: Boolean) {
         val target = file ?: return
+        loaded?.await()
         saving.withLock {
             if (!again) failures = 0
             val part = File(target.path + ".part")
@@ -206,6 +240,7 @@ object ImportQueue {
     }
 
     private var pending: Job? = null // the write after the last change; guarded by `this`
+    private var cleared = 0 // how many times the queue was emptied ([clear]); guarded by `this`
     private var retry: Job? = null // under [saving]
     private var failures = 0 // writes failed in a row since the queue last changed; under [saving]
     private const val SAVE_DELAY_MS = 1_000L
@@ -225,14 +260,15 @@ object ImportQueue {
 
     /**
      * The queue [encode] wrote; null for another version. A waiting track is its file in [dir] (left out when that is
-     * gone); one written into the queue's file itself (`text`, before the files) is written to [dir] now.
+     * gone); one written into the queue's file itself (`text`, before the files) is written to [dir] now. With [ref], a
+     * flight from before 0.1.8 has its duration judged by value ([Backup.flightFromJson]); without, it is read as given.
      */
-    internal fun decode(text: String, dir: File? = tracksDir): Pair<List<FlightMerge.Conflict>, Map<String, Track>>? {
+    internal fun decode(text: String, dir: File? = tracksDir, ref: ReferenceData? = null): Pair<List<FlightMerge.Conflict>, Map<String, Track>>? {
         val o = JSONObject(text)
         if (o.optInt("version") != 1) return null
         val conflicts = o.getJSONArray("conflicts").let { a ->
             (0 until a.length()).map { i ->
-                a.getJSONObject(i).let { FlightMerge.Conflict(Backup.flightFromJson(it.getJSONObject("existing")), Backup.flightFromJson(it.getJSONObject("imported"))) }
+                a.getJSONObject(i).let { FlightMerge.Conflict(Backup.flightFromJson(it.getJSONObject("existing"), ref), Backup.flightFromJson(it.getJSONObject("imported"), ref)) }
             }
         }
         val tracks = LinkedHashMap<String, Track>()

@@ -254,11 +254,12 @@ abstract class AppDatabase : RoomDatabase() {
                     val columns = db.rawQuery("PRAGMA table_info(`flights`)", null).use { c -> buildSet { while (c.moveToNext()) add(c.getString(1)) } }
                     if (columns.isEmpty()) return@use false
                     if ("durationEstimated" in columns) return@use true
+                    // Before the column: ended in between, the durations are still judged (once more, if need be: harmless).
+                    judgeDurations(context)
                     db.transaction {
                         execSQL(ADD_DURATION_ESTIMATED)
                         execSQL("DROP TABLE IF EXISTS room_master_table")
                     }
-                    judgeDurations(context)
                     true
                 }
             }.getOrDefault(false)

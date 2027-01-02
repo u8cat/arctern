@@ -2,6 +2,7 @@ package pl.u8cat.arctern
 
 import pl.u8cat.arctern.data.Payment
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -120,5 +121,34 @@ class EditHistoryTest {
         assertEquals(kept.preview!!.toJson(), track.preview!!.toJson())
         assertEquals(EditHistory.Track.None, back.after[0].track)
         assertTrue(back.before[1].track === EditHistory.Track.Untouched)
+    }
+
+    @Test
+    fun aCopyAnOlderVersionKeptInTheCache_isMovedToTheHistorysFolder() {
+        val base = java.nio.file.Files.createTempDirectory(java.io.File("build").apply { mkdirs() }.toPath(), "edit-history-older").toFile()
+        try {
+            val cache = java.io.File(base, "cache-copies").apply { mkdirs() }
+            val dir = java.io.File(base, "copies")
+            val copy = java.io.File(cache, "copy.track").apply { writeText("<gpx/>") }
+            val points = listOf(Tracks.Point(51.47, -0.45), Tracks.Point(1.36, 103.99))
+            val flight = Flight(id = "x", flightDate = 1_709_424_000_000L, departureIata = "LHR", arrivalIata = "SIN")
+            val kept = EditHistory.Track.Kept(FlightTrack("x", "trip.gpx", Tracks.encode(points)), copy, TrackPreview.of(points))
+            val change = EditHistory.Change(
+                "Edited", listOf(EditHistory.Snapshot("x", flight, kept)), listOf(EditHistory.Snapshot("x", flight.copy(notes = "n"), kept)),
+            )
+            val text = EditHistory.encode(listOf(change to minute), emptyList())
+            // Read where copies are kept now: the one in the cache moved there, both snapshots keeping it.
+            val back = EditHistory.decode(text, dir, olderDir = cache).first.single().first
+            val moved = java.io.File(dir, "copy.track")
+            assertEquals(moved, (back.before.single().track as EditHistory.Track.Kept).original)
+            assertEquals(moved, (back.after.single().track as EditHistory.Track.Kept).original)
+            assertEquals("<gpx/>", moved.readText())
+            assertFalse(copy.exists())
+            // Gone from both: none kept.
+            moved.delete()
+            assertNull((EditHistory.decode(text, dir, olderDir = cache).first.single().first.before.single().track as EditHistory.Track.Kept).original)
+        } finally {
+            base.walkBottomUp().forEach { it.delete() }
+        }
     }
 }

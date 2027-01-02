@@ -6,6 +6,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -114,8 +117,10 @@ internal object MapPrefs {
 
 @Composable
 fun MapScreen(vm: ArcternViewModel = viewModel()) {
-    val flights by vm.flownFlights.collectAsStateWithLifecycle() // cancelled flights are left out
-    val loaded by vm.flightsLoaded.collectAsStateWithLifecycle()
+    // Cancelled flights left out; null until read, so whether they are read comes with them.
+    val stored by vm.storedFlownFlights.collectAsStateWithLifecycle()
+    val flights = stored.orEmpty()
+    val loaded = stored != null
     val ref by vm.refData.collectAsStateWithLifecycle()
     val issues by vm.flightIssues.collectAsStateWithLifecycle()
     // The routes, their airports and their GeoJSON, worked out off the main thread (a long logbook means thousands of
@@ -132,7 +137,8 @@ fun MapScreen(vm: ArcternViewModel = viewModel()) {
     // Read each time the tab opens, so choices restored from a backup show.
     var viewId by remember { mutableStateOf(MapPrefs.viewId(context)) }
     var markerColor by remember { mutableIntStateOf(MapPrefs.markerColor(context)) }
-    var showSettings by rememberSaveable { mutableStateOf(false) }
+    // Open until a tap outside it, Back or the tab being left (not kept with the tab's saved state), as a menu.
+    var showSettings by remember { mutableStateOf(false) }
 
     // Flight opened from an airport's or a route's card; drawn over the map so the map keeps its place.
     var detailId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -164,9 +170,10 @@ fun MapScreen(vm: ArcternViewModel = viewModel()) {
         }
     }
 
+    // The last one enabled wins: a flight's details first, then the settings panel, then an airport's or route's card.
+    BackHandler(enabled = detail == null && (selected != null || route != null)) { selected = null; route = null }
     BackHandler(enabled = showSettings) { showSettings = false }
     BackHandler(enabled = detail != null) { detailId = null }
-    BackHandler(enabled = detail == null && (selected != null || route != null)) { selected = null; route = null }
 
     Box(Modifier.fillMaxSize()) {
         Scaffold(
@@ -233,20 +240,6 @@ fun MapScreen(vm: ArcternViewModel = viewModel()) {
                     },
                 )
 
-                if (showSettings) {
-                    MapSettingsPanel(
-                        viewId = viewId,
-                        markerColor = markerColor,
-                        dark = dark,
-                        onView = { viewId = it; MapPrefs.setViewId(context, it) },
-                        onMarkerColor = { markerColor = it; MapPrefs.setMarkerColor(context, it) },
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(top = 4.dp, end = 8.dp)
-                            .width(210.dp),
-                    )
-                }
-
                 selected?.let { a ->
                     AirportCard(
                         airport = a,
@@ -263,6 +256,33 @@ fun MapScreen(vm: ArcternViewModel = viewModel()) {
                         onToggle = { expanded = !expanded },
                         onFlightClick = { detailId = it.id },
                         modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp),
+                    )
+                }
+
+                if (showSettings) {
+                    // A touch anywhere outside the panel (on the map or a card) closes it, and goes no further.
+                    Box(
+                        Modifier.fillMaxSize().pointerInput(Unit) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false).consume()
+                                do {
+                                    val event = awaitPointerEvent()
+                                    event.changes.forEach { it.consume() }
+                                } while (event.changes.any { it.pressed })
+                                showSettings = false
+                            }
+                        },
+                    )
+                    MapSettingsPanel(
+                        viewId = viewId,
+                        markerColor = markerColor,
+                        dark = dark,
+                        onView = { viewId = it; MapPrefs.setViewId(context, it) },
+                        onMarkerColor = { markerColor = it; MapPrefs.setMarkerColor(context, it) },
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 4.dp, end = 8.dp)
+                            .width(210.dp),
                     )
                 }
 

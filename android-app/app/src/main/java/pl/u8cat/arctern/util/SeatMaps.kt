@@ -31,6 +31,34 @@ object SeatMaps {
     /** Longest type code of a map kept. */
     const val MAX_TYPE = 8
 
+    /** One airline's line in Settings' list of maps: its [key], the [title] shown, and its [items] in the list's order. */
+    class AirlineGroup<T>(val key: String, val title: String, val items: List<T>)
+
+    /**
+     * [items] by airline ([airline] gives each one's, as its map has it), as Settings lists them: one group per airline
+     * code where [ref] knows the name ([ReferenceData.airlineCodeByName]: "HK Express" and its earlier "Hong Kong Express
+     * Airways" are UO), headed by the name the app's airline list gives that code ([ReferenceData.airlineListName]);
+     * else one per name, case and surrounding spaces aside, headed by the first item's. Alphabetically by heading, case
+     * aside; those without an airline last, headed "". Items keep their order within a group.
+     */
+    fun <T> airlineGroups(items: List<T>, ref: ReferenceData?, airline: (T) -> String): List<AirlineGroup<T>> {
+        val codes = HashMap<String, String?>() // each name looked up once
+        fun keyOf(name: String): String {
+            val n = name.trim()
+            if (n.isEmpty()) return ""
+            val code = ref?.let { r -> codes.getOrPut(n.lowercase(Locale.ROOT)) { r.airlineCodeByName(n) } }
+            return if (code != null) "code:$code" else "name:" + n.lowercase(Locale.ROOT)
+        }
+        return items.groupBy { keyOf(airline(it)) }.map { (key, inGroup) ->
+            val title = when {
+                key.isEmpty() -> ""
+                key.startsWith("code:") -> ref?.airlineListName(key.removePrefix("code:")) ?: airline(inGroup.first()).trim()
+                else -> airline(inGroup.first()).trim()
+            }
+            AirlineGroup(key, title, inGroup)
+        }.sortedWith(compareBy<AirlineGroup<T>>({ it.key.isEmpty() }).thenBy(String.CASE_INSENSITIVE_ORDER) { it.title })
+    }
+
     /**
      * A new map's name: its type ([typeCode], else [model]) and the first letter from A that no map of [maps] with the
      * same [airline] has after it ("A388A", "A388B", …); "Seat map A" without either.

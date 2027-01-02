@@ -128,6 +128,19 @@ class ReferenceData(
         (airportHistory.values.flatten() + airports.values).distinct()
     }
 
+    /** Whether [text] is the city or the name of an airport (historical ones too), case aside ([nameKey]). */
+    fun isPlaceName(text: String): Boolean = nameKey(text.trim()) in placeNames
+
+    /** [allAirports]' cities and names by [nameKey]. */
+    private val placeNames: Set<String> by lazy {
+        HashSet<String>().also { out ->
+            for (a in allAirports) {
+                if (a.city.isNotBlank()) out += nameKey(a.city.trim())
+                if (a.name.isNotBlank()) out += nameKey(a.name.trim())
+            }
+        }
+    }
+
     /** Every airline, historical ones first, for offering those that flew on a flight's date. */
     val allAirlines: List<Airline> by lazy {
         (airlineHistory.values.flatten() + airlines.values).distinct()
@@ -170,10 +183,45 @@ class ReferenceData(
         HashMap<String, Airline>().also { out -> for (a in airlines.values) out.putIfAbsent(nameKey(a.name), a) }
     }
 
-    fun planeByName(name: String?): Plane? =
-        name?.takeIf { it.isNotEmpty() }?.let { n ->
-            planes.values.firstOrNull { it.name.equals(n, ignoreCase = true) }
+    /**
+     * The code (IATA, else ICAO) of the airline called [name], case and surrounding spaces aside: a current airline's
+     * ([airlineByName]); else, for an earlier name, its code when the code's airline today is the same one renamed (it
+     * took the code over the day that name ended, or [airlineNames] has both names). Null when neither.
+     */
+    fun airlineCodeByName(name: String): String? {
+        val n = name.trim().takeIf { it.isNotEmpty() } ?: return null
+        airlineByName(n)?.let { a -> return a.iata.ifEmpty { a.icao }.takeIf { it.isNotEmpty() }?.uppercase(Locale.ROOT) }
+        for (old in allAirlinesByName[nameKey(n)].orEmpty()) {
+            val code = old.iata.ifEmpty { old.icao }.takeIf { it.isNotEmpty() }?.uppercase(Locale.ROOT) ?: continue
+            val now = airline(code) ?: continue
+            if ((old.validTo != null && now.validFrom == old.validTo) || now.name in airlineNames(old)) return code
         }
+        return null
+    }
+
+    /** [allAirlines] by name ([nameKey], surrounding spaces aside). */
+    private val allAirlinesByName: Map<String, List<Airline>> by lazy { allAirlines.groupBy { nameKey(it.name.trim()) } }
+
+    /**
+     * The name the app's list of today's airlines gives [code] (one airline per code, IATA else ICAO, as the aircraft
+     * editor and seat maps offer them); null for a code it doesn't have.
+     */
+    fun airlineListName(code: String): String? = airlineListNames[code.trim().uppercase(Locale.ROOT)]
+
+    private val airlineListNames: Map<String, String> by lazy {
+        HashMap<String, String>().also { out ->
+            for (a in airlines.values) a.iata.ifEmpty { a.icao }.takeIf { it.isNotEmpty() }?.let { out.putIfAbsent(it.uppercase(Locale.ROOT), a.name) }
+        }
+    }
+
+    /** The type named [name], case aside: the first in [planes]' order with that name (a type's name as the app gives it). */
+    fun planeByName(name: String?): Plane? =
+        name?.takeIf { it.isNotEmpty() }?.let { n -> planesByName[nameKey(n)] }
+
+    /** [planes] by name, case aside ([nameKey]): for each name the first in [planes]' order. */
+    private val planesByName: Map<String, Plane> by lazy {
+        HashMap<String, Plane>().also { out -> for (p in planes.values) out.putIfAbsent(nameKey(p.name), p) }
+    }
 
     companion object {
         @Volatile

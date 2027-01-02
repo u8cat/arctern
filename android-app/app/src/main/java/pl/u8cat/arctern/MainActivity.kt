@@ -245,8 +245,13 @@ private fun ArcternRoot(start: StartWith, message: String?, onStarted: () -> Uni
         }
     }
 
+    // A snackbar belongs to the tab it was shown on: leaving the tab dismisses it (an Undo it offered is then not taken),
+    // so it never covers another tab's buttons. Not the first tab's coming in, which the start-up message may be shown on.
+    var shownRoute by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(currentRoute) {
         bottomBarVisible = true
+        if (shownRoute != null && currentRoute != shownRoute) snackbar.currentSnackbarData?.dismiss()
+        shownRoute = currentRoute
     }
 
     // The activity's, here outside the NavHost: every tab's screen gets its view model from it, so all share one

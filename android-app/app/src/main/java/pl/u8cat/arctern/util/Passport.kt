@@ -102,7 +102,10 @@ object Passport {
         val favoriteSeat: String?, val favoriteSeatTimes: Int,
         val positions: List<Stats.Ranked>,
         val cabins: List<Stats.Ranked>,
+        /** Flights with neither a seat number nor a seat type. */
         val withoutSeat: Int,
+        /** Flights with a seat number but no seat type (window, middle or aisle): in [positions] they are none. */
+        val seatWithoutType: Int,
         val delays: TimeStats.Delays,
         val punctual: List<TimeStats.DelayGroup>,
         /** What the flights cost; null when none has a payment. */
@@ -187,6 +190,7 @@ object Passport {
                     positions = Stats.seatPositions(taken),
                     cabins = Stats.cabinClasses(taken),
                     withoutSeat = taken.count { it.seatNumber.isBlank() && it.seatType.isBlank() },
+                    seatWithoutType = taken.count { it.seatNumber.isNotBlank() && it.seatType.isBlank() },
                     delays = delays,
                     punctual = TimeStats.delaysBy(delays) { CardSettings.airline(it) }.filter { it.label.isNotEmpty() && it.delays.count >= MIN_PUNCTUAL },
                     spending = spending(taken, year, currency, rates, payments),

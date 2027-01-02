@@ -100,6 +100,7 @@ internal object PassportBuild {
             positions = Stats.seatPositions(flights),
             cabins = Stats.cabinClasses(flights),
             withoutSeat = flights.count { it.seatNumber.isBlank() && it.seatType.isBlank() },
+            seatWithoutType = flights.count { it.seatNumber.isNotBlank() && it.seatType.isBlank() },
             delays = delays,
             punctual = TimeStats.delaysBy(delays) { CardSettings.airline(it) }.filter { it.label.isNotEmpty() && it.delays.count >= Passport.MIN_PUNCTUAL },
             spending = spending(taken, year, currency),

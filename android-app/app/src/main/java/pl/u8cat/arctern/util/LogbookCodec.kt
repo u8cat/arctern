@@ -282,7 +282,7 @@ internal object LogbookCodec {
             opt(b.tail) { t -> string(t.registration); string(t.type); w.refs(t.flights) }
             opt(b.oldest) { w.aged(it) }; opt(b.newest) { w.aged(it) }
             opt(b.favoriteSeat) { string(it) }; int(b.favoriteSeatTimes)
-            ranked(this, b.positions); ranked(this, b.cabins); int(b.withoutSeat)
+            ranked(this, b.positions); ranked(this, b.cabins); int(b.withoutSeat); int(b.seatWithoutType)
             w.delays(b.delays); w.groups(b.punctual)
             opt(b.spending) { p ->
                 spend(this, p.spend); int(p.trips); int(p.flights)
@@ -328,7 +328,7 @@ internal object LogbookCodec {
                 tail = opt { Passport.Tail(string(), string(), r.refs()) },
                 oldest = opt { r.aged() }, newest = opt { r.aged() },
                 favoriteSeat = opt { string() }, favoriteSeatTimes = int(),
-                positions = ranked(this), cabins = ranked(this), withoutSeat = int(),
+                positions = ranked(this), cabins = ranked(this), withoutSeat = int(), seatWithoutType = int(),
                 delays = r.delays(), punctual = r.groups(),
                 spending = opt {
                     Passport.Spending(

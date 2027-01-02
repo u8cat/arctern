@@ -144,21 +144,12 @@ class LogbookCache(context: Context) {
 
     /**
      * What the statistics and passports are worked out from, as the app's state changes: [flights] taken, [aircraft],
-     * [ref] (none until read), [land] travels (those that have left by [now]), and the settings they read.
+     * [ref], [land] travels (those that have left by [now]), and the settings they read. Null until the reference data,
+     * the flights, the aircraft and the land travels are read (each null until then): never an empty logbook, whose
+     * update would delete the kept files.
      */
-    fun inputsOf(flights: Flow<List<Flight>>, aircraft: Flow<List<Aircraft>>, ref: Flow<ReferenceData?>, land: Flow<List<LandTravel>>, now: Flow<Long>): Flow<LogbookInputs?> {
-        val landTaken = combine(land, now) { l, t -> l.filter { LandTravels.departedBy(it, t) } }.distinctUntilChanged()
-        // The day, not the minute: the passports of the current year and all time are redone once a day.
-        val settings = combine(
-            snapshotFlow { Settings(Units.currency, ExchangeRates.current, Payments.book, CardSettings.codeshare, Units.dates) },
-            now.map { Math.floorDiv(it, 86_400_000L) }.distinctUntilChanged(),
-        ) { s, _ -> s }
-        return combine(flights, aircraft, ref, landTaken, settings) { f, a, r, l, s ->
-            r?.let {
-                LogbookInputs(f, a, it, shared.refId, s.currency, s.rates, s.payments, s.codeshare, l, System.currentTimeMillis(), s.dates, Locale.getDefault().toLanguageTag())
-            }
-        }
-    }
+    fun inputsOf(flights: Flow<List<Flight>?>, aircraft: Flow<List<Aircraft>?>, ref: Flow<ReferenceData?>, land: Flow<List<LandTravel>?>, now: Flow<Long>): Flow<LogbookInputs?> =
+        inputsOf(flights, aircraft, ref, land, now, shared.refId)
 
     /** The process's engine, its files and newest result, and the lock one update at a time holds. */
     private class Shared(context: Context) {
@@ -191,6 +182,25 @@ class LogbookCache(context: Context) {
         val codeshare: Codeshare,
         val dates: DateStyle,
     )
+
+    internal companion object {
+        /** [LogbookCache.inputsOf] for the build [refId]. */
+        fun inputsOf(
+            flights: Flow<List<Flight>?>, aircraft: Flow<List<Aircraft>?>, ref: Flow<ReferenceData?>, land: Flow<List<LandTravel>?>, now: Flow<Long>,
+            refId: String,
+        ): Flow<LogbookInputs?> {
+            val landTaken = combine(land, now) { l, t -> l?.filter { LandTravels.departedBy(it, t) } }.distinctUntilChanged()
+            // The day, not the minute: the passports of the current year and all time are redone once a day.
+            val settings = combine(
+                snapshotFlow { Settings(Units.currency, ExchangeRates.current, Payments.book, CardSettings.codeshare, Units.dates) },
+                now.map { Math.floorDiv(it, 86_400_000L) }.distinctUntilChanged(),
+            ) { s, _ -> s }
+            return combine(flights, aircraft, ref, landTaken, settings) { f, a, r, l, s ->
+                if (f == null || a == null || r == null || l == null) null
+                else LogbookInputs(f, a, r, refId, s.currency, s.rates, s.payments, s.codeshare, l, System.currentTimeMillis(), s.dates, Locale.getDefault().toLanguageTag())
+            }
+        }
+    }
 
     /** Keeps the cache up to date with [inputs] in [scope]: 2 s after the last change, a newer change stopping an update. */
     @OptIn(FlowPreview::class)
