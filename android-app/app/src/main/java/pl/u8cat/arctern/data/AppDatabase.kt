@@ -2,6 +2,7 @@ package pl.u8cat.arctern.data
 
 import android.content.Context
 import androidx.core.content.edit
+import androidx.core.database.sqlite.transaction
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
@@ -36,6 +37,19 @@ abstract class AppDatabase : RoomDatabase() {
 
         /** In [DATA_UPDATES]: the connection rule waits for the times of the flights logged before v2 to be in UTC. */
         internal const val CONNECTIONS_PENDING = "connectionsPending"
+
+        /**
+         * In [DATA_UPDATES]: the durations stored before v7, which don't say whether the app estimated them, wait to be
+         * judged once by their values (Enricher.refreshDerived with `legacy`, run by the view model's start-up pass).
+         */
+        internal const val DURATIONS_PENDING = "durationsPending"
+
+        /** Flights' [Flight.durationEstimated], as Room declares it (no default of Room's own, so any is accepted). */
+        internal const val ADD_DURATION_ESTIMATED = "ALTER TABLE flights ADD COLUMN durationEstimated INTEGER NOT NULL DEFAULT 0"
+
+        /** Sets [DURATIONS_PENDING], for the durations stored so far. */
+        private fun judgeDurations(context: Context) =
+            context.getSharedPreferences(DATA_UPDATES, Context.MODE_PRIVATE).edit(commit = true) { putBoolean(DURATIONS_PENDING, true) }
 
         /**
          * v2 (app 0.1.1): seat type and flight reason; times stored in UTC (existing local times stay in depHour/arrHour
@@ -162,13 +176,17 @@ abstract class AppDatabase : RoomDatabase() {
         }
 
         /**
-         * v7 (app 0.1.8): `land_travels`, the journeys by land the user records (see [LandTravel]). Any other change to
-         * the schema in 0.1.8 goes in here too: one database version per app version. The statement is Room's own for
-         * this schema.
+         * v7 (app 0.1.8): `land_travels`, the journeys by land the user records (see [LandTravel]); `flights`'
+         * `durationEstimated`, whether the app estimated a flight's duration. Nothing said so before, so the durations
+         * already stored are judged once by their values ([DURATIONS_PENDING]). Any other change to the schema in 0.1.8
+         * goes in here too: one database version per app version. The table's statement is Room's own, the column is
+         * of the type Room gives it.
          */
-        internal val MIGRATION_6_7 = object : Migration(6, 7) {
+        private fun migration6To7(context: Context) = object : Migration(6, 7) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(CREATE_LAND_TRAVELS)
+                db.execSQL(ADD_DURATION_ESTIMATED)
+                judgeDurations(context)
             }
         }
 
@@ -222,14 +240,37 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * A v7 database whose flights lack `durationEstimated` gets the column and the one-time judging of its durations,
+         * as [migration6To7] gives them; Room then checks its schema anew instead of its recorded identity. Any other
+         * database is left as it is.
+         */
+        private fun upgradeV7(context: Context) {
+            val file = context.getDatabasePath("arctern.db")
+            if (!file.exists()) return
+            runCatching {
+                android.database.sqlite.SQLiteDatabase.openDatabase(file.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READWRITE).use { db ->
+                    if (db.version != 7) return@use
+                    val columns = db.rawQuery("PRAGMA table_info(`flights`)", null).use { c -> buildSet { while (c.moveToNext()) add(c.getString(1)) } }
+                    if (columns.isEmpty() || "durationEstimated" in columns) return@use
+                    db.transaction {
+                        execSQL(ADD_DURATION_ESTIMATED)
+                        execSQL("DROP TABLE IF EXISTS room_master_table")
+                    }
+                    judgeDurations(context)
+                }
+            }
+        }
+
         fun get(context: Context): AppDatabase =
             instance ?: synchronized(this) {
                 instance ?: run {
                     upgradeV6(context.applicationContext)
+                    upgradeV7(context.applicationContext)
                     Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "arctern.db")
                         .addMigrations(
                             migration1To2(context.applicationContext), MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5,
-                            migration5To6(context.applicationContext), MIGRATION_6_7,
+                            migration5To6(context.applicationContext), migration6To7(context.applicationContext),
                         )
                         .addCallback(object : Callback() {
                             override fun onCreate(db: SupportSQLiteDatabase) {

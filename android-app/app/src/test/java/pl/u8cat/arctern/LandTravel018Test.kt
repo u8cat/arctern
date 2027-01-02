@@ -82,6 +82,9 @@ class LandTravel018Test {
         val text = impl.readText()
         assertTrue("Room makes land_travels otherwise", text.contains("connection.execSQL(\"${AppDatabase.CREATE_LAND_TRAVELS}\")"))
         assertTrue("the database isn't version 7", text.contains("RoomOpenDelegate(7,"))
+        // The same migration adds flights' durationEstimated, as Room declares it (DurationFlag018Test has the details).
+        assertTrue("Room declares durationEstimated otherwise", text.contains("`durationEstimated` INTEGER NOT NULL"))
+        assertTrue(AppDatabase.ADD_DURATION_ESTIMATED.startsWith("ALTER TABLE flights ADD COLUMN durationEstimated INTEGER NOT NULL "))
     }
 
     @Test
@@ -336,14 +339,14 @@ class LandTravel018Test {
         val issues = Connections.landIssues(listOf(outOfBru, intoAms), listOf(train)).getValue("l")
         assertEquals(listOf(Connections.LandIssue(true, "LHR", "AMS", intoAms), Connections.LandIssue(false, "CDG", "BRU", outOfBru)), issues)
         assertEquals(
-            listOf("This land travel starts at LHR, but the flight before it landed at AMS.", "This land travel ends at CDG, but the flight after it leaves from BRU."),
-            issues.map(LandTravels::issueText),
+            listOf("This land travel starts at LHR, but the flight before it lands at AMS.", "This land travel ends at CDG, but the flight after it leaves from BRU."),
+            issues.map { LandTravels.issueText(it) },
         )
         // Between two land travels: each names the other.
         val bus = byLand("b", "AMS", "LHR", "2025-03-14T04:00:00Z")
         val both = Connections.landIssues(emptyList(), listOf(train, bus.copy(arrivalIata = "STN")))
         assertEquals("This land travel ends at STN, but the land travel after it starts at LHR.", LandTravels.issueText(both.getValue("b").single()))
-        assertEquals("This land travel starts at LHR, but the land travel before it ended at STN.", LandTravels.issueText(both.getValue("l").single()))
+        assertEquals("This land travel starts at LHR, but the land travel before it ends at STN.", LandTravels.issueText(both.getValue("l").single()))
         // The flights around it are left alone: the error is the land travel's.
         assertEquals(setOf("l", "b"), both.keys)
     }

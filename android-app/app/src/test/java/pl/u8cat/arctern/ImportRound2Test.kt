@@ -1,6 +1,8 @@
 package pl.u8cat.arctern
 
 import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -21,6 +23,8 @@ import pl.u8cat.arctern.util.Groups
 import pl.u8cat.arctern.util.ImportCheck
 import java.io.File
 import java.time.Instant
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlin.math.roundToInt
 
 /**
@@ -64,18 +68,24 @@ class ImportRound2Test {
 
     private fun airOnly(km: Double) = (km / 800.0 * 60.0).roundToInt()
 
-    /** Logged while the list had only the old name, the estimate then without the taxiing. */
+    /** Logged while the list had only the old name, the estimate then without the taxiing, and not marked as one. */
     private val logged = listOf(timed, dateOnly).map { Enricher.enrich(it, before) }
-        .map { f -> if (f.depUtc == null) f.copy(durationMinutes = airOnly(f.distance)) else f }
+        .map { f -> if (f.depUtc == null) f.copy(durationMinutes = airOnly(f.distance), durationEstimated = false) else f }
 
-    /** As the app stores them now: brought up to date by the start-up pass. */
-    private val stored = logged.map { Enricher.refreshDerived(it, now) }
+    /** As the app stores them now: brought up to date by the start-up pass, which judged the old durations once. */
+    private val stored = logged.map { Enricher.refreshDerived(it, now, legacy = true) }
 
-    private fun backupOf(flights: List<Flight>): List<Flight> = runBlocking {
+    /** A backup's flights as the restore reads them; [older]: one from before 0.1.8, which doesn't mark estimates. */
+    private fun backupOf(flights: List<Flight>, older: Boolean = false): List<Flight> = runBlocking {
         val file = File.createTempFile("own", ".zip", scratch)
         try {
-            file.outputStream().use { out -> Backup.write(out, flights, emptyList(), "test") }
-            Backup.open(file).use { it.flights }
+            if (older) ZipOutputStream(file.outputStream()).use { z ->
+                val list = flights.map { Backup.flightToJson(it).apply { remove("durationEstimated") } }
+                z.putNextEntry(ZipEntry(Backup.MANIFEST))
+                z.write(JSONObject().put("format", Backup.FORMAT).put("version", Backup.VERSION).put("flights", JSONArray(list)).toString().toByteArray())
+                z.closeEntry()
+            } else file.outputStream().use { out -> Backup.write(out, flights, emptyList(), "test") }
+            Backup.open(file, ref = now).use { it.flights }
         } finally {
             file.delete()
         }
@@ -103,8 +113,8 @@ class ImportRound2Test {
         assertEquals(stored, plan.unchanged)
         assertEquals(mapOf("copy-t" to "t", "copy-d" to "d"), plan.matched) // tracks and notes still find their flights
 
-        // A backup made before the start-up pass (the old estimate in it) finds them too.
-        assertEquals(stored, added(backupOf(logged)).unchanged)
+        // A backup made before the update (the old estimate in it, unmarked) finds them too.
+        assertEquals(stored, added(backupOf(logged, older = true)).unchanged)
 
         // Enriched as a CSV file's flights are, both 2023 flights take the name of 2023, the airline's later name: the
         // same airline, so the stored name stays and they are already there (the emulator once showed two conflicts).
@@ -176,16 +186,18 @@ class ImportRound2Test {
         val taxied = ReferenceData(mapOf("LHR" to lhr, "CDG" to cdg), emptyMap(), emptyMap(), taxiTimes = TaxiTimes(mapOf("LHR" to (20 to 9), "CDG" to (18 to 8))))
         assertEquals(air + 20 + 8, Enricher.enrich(typed, taxied).durationMinutes)
 
-        // A stored estimate without the taxiing gets it at start-up, once; a duration given in a file is kept as given.
-        val old = f.copy(durationMinutes = air)
-        val refreshed = Enricher.refreshDerived(old, ref)
+        // A stored estimate without the taxiing (unmarked, as from before 0.1.8) gets it in the one-time judging after
+        // the update; a duration given in a file is kept as given.
+        val old = f.copy(durationMinutes = air, durationEstimated = false)
+        val refreshed = Enricher.refreshDerived(old, ref, legacy = true)
         assertEquals(f.durationMinutes, refreshed.durationMinutes)
         assertEquals(refreshed, Enricher.refreshDerived(refreshed, ref))
         assertEquals(f, Enricher.refreshDerived(f, ref))
         assertEquals(air, Enricher.enrich(old, ref).durationMinutes)
+        assertEquals(air, Enricher.refreshDerived(old, ref).durationMinutes) // judged only in that one pass
         // Any other duration stays: a file's, or one from the clocks.
-        assertEquals(75, Enricher.refreshDerived(f.copy(durationMinutes = 75), ref).durationMinutes)
-        assertEquals(75, Enricher.enrich(f.copy(durationMinutes = 75), ref).durationMinutes)
+        assertEquals(75, Enricher.refreshDerived(old.copy(durationMinutes = 75), ref, legacy = true).durationMinutes)
+        assertEquals(75, Enricher.enrich(old.copy(durationMinutes = 75), ref).durationMinutes)
         val clocks = old.copy(depHour = 10, depMinute = 0, arrHour = 10, arrMinute = 26)
         assertEquals(air, Enricher.refreshDerived(clocks, ReferenceData(emptyMap(), emptyMap(), emptyMap())).durationMinutes)
         // Measured between times, it isn't an estimate's.

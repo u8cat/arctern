@@ -97,6 +97,10 @@ data class Flight @Ignore constructor(
     val depLocalDate: Long? = null,
     // DB v4: the aircraft flown ([Aircraft]), linked by the registration when saved (FlightRepository).
     val aircraftId: Long? = null,
+    // DB v7: durationMinutes is an estimate the app made (from the distance, or from two clocks while a time zone is
+    // unknown), worked out again when what it follows from changes; false for one given (typed, or a file's) or
+    // measured, which an estimate never replaces (Enricher).
+    val durationEstimated: Boolean = false,
     // DB v4: how the price was paid, in order (table `prices`, read and written with the flight by FlightRepository); a
     // trip's payments are on its first flight. Replaces the single price and currency of earlier versions.
     @Ignore val payments: List<Payment> = emptyList(),
@@ -169,8 +173,9 @@ data class Flight @Ignore constructor(
         dataSource: String,
         depLocalDate: Long?,
         aircraftId: Long?,
+        durationEstimated: Boolean,
     ) : this(
-        id, flightDate, flightNumber, airlineIata, airlineIcao, airlineName, departureIata, departureIcao, departureName, departureCity, departureCountry, arrivalIata, arrivalIcao, arrivalName, arrivalCity, arrivalCountry, aircraftType, aircraftName, registration, seatNumber, cabinClass, seatType, flightReason, notes, depHour, depMinute, arrHour, arrMinute, depUtc, arrUtc, depUtcOffset, arrUtcOffset, durationMinutes, distance, confirmed, actualDepUtc, actualArrUtc, takeoffUtc, landingUtc, actualDepLocal, actualArrLocal, takeoffLocal, landingLocal, depTerminal, depGate, depRunway, arrTerminal, arrGate, arrRunway, baggageBelt, bookingReference, cancelled, divertedTo, operatingAirlineCode, operatingAirlineName, operatingFlightNumber, trackDistance, scheduledEstimated, arrLocalDate, grouped, dataSource, depLocalDate, aircraftId,
+        id, flightDate, flightNumber, airlineIata, airlineIcao, airlineName, departureIata, departureIcao, departureName, departureCity, departureCountry, arrivalIata, arrivalIcao, arrivalName, arrivalCity, arrivalCountry, aircraftType, aircraftName, registration, seatNumber, cabinClass, seatType, flightReason, notes, depHour, depMinute, arrHour, arrMinute, depUtc, arrUtc, depUtcOffset, arrUtcOffset, durationMinutes, distance, confirmed, actualDepUtc, actualArrUtc, takeoffUtc, landingUtc, actualDepLocal, actualArrLocal, takeoffLocal, landingLocal, depTerminal, depGate, depRunway, arrTerminal, arrGate, arrRunway, baggageBelt, bookingReference, cancelled, divertedTo, operatingAirlineCode, operatingAirlineName, operatingFlightNumber, trackDistance, scheduledEstimated, arrLocalDate, grouped, dataSource, depLocalDate, aircraftId, durationEstimated,
         emptyList(),
     )
 }

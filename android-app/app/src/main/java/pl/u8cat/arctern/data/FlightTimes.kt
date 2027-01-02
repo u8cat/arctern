@@ -230,12 +230,13 @@ object FlightTimes {
     fun arrivalEstimated(f: Flight): Boolean = f.scheduledEstimated && f.actualArrUtc == null
 
     /**
-     * The flight's duration is an estimate: unless it is measured between two known instants with no estimated end
-     * ([gates]), it comes from local clocks without a known time zone, from a file without times, or from the distance.
+     * The flight's duration is an estimate: measured between two known instants, when an end is estimated ([gates]);
+     * without them, when the app estimated it ([Flight.durationEstimated]: from the distance, or from local clocks
+     * without a known time zone), not when it was given (typed, or from a file).
      */
     fun durationEstimated(f: Flight): Boolean {
         val g = gates(f)
-        return if (span(g.departure, g.arrival) != null) g.estimated else f.durationMinutes > 0
+        return if (span(g.departure, g.arrival) != null) g.estimated else f.durationEstimated && f.durationMinutes > 0
     }
 
     /** Actual minus scheduled gate time in minutes (positive = late); null when unknown or the schedule is estimated. */

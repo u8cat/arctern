@@ -50,7 +50,7 @@ class BackupTest {
         cancelled = true, divertedTo = "BOS",
         operatingAirlineCode = "UA", operatingAirlineName = "United Airlines", operatingFlightNumber = "UA9001",
         trackDistance = 11500.123, scheduledEstimated = true, arrLocalDate = 1_709_510_400_000L, grouped = true,
-        dataSource = "Airline e-mail; boarding pass", depLocalDate = 1_709_337_600_000L, aircraftId = 7,
+        dataSource = "Airline e-mail; boarding pass", depLocalDate = 1_709_337_600_000L, aircraftId = 7, durationEstimated = true,
         payments = listOf(
             Payment(1234.5, "CNY", method = 3, adjustment = -0.01, payee = Payee.TICKET_AIRLINE, date = 1_708_300_800_000L),
             Payment(-20.0, "CNY", item = Payment.Item.SEAT),

@@ -101,12 +101,16 @@ object PassportMap {
     }
 
     /** How many of the [routes] (their two ends' longitudes) run across the map's edge at longitude [edge]. */
-    fun crossings(routes: List<Pair<Double, Double>>, edge: Double): Int =
-        routes.mapNotNull { span(it.first, it.second) }.count { (start, length) -> east(edge, start).let { it > 0.0 && it < length } }
+    fun crossings(routes: List<Pair<Double, Double>>, edge: Double): Int = crossed(routes.mapNotNull { span(it.first, it.second) }, edge)
+
+    /** How many of the [spans] ([span]) run across the map's edge at longitude [edge]. */
+    private fun crossed(spans: List<Pair<Double, Double>>, edge: Double): Int =
+        spans.count { (start, length) -> east(edge, start).let { it > 0.0 && it < length } }
 
     /**
      * The map's middle longitude: its edge (the opposite meridian) crossed by the fewest [routes] (each as drawn, once),
-     * kept up to 2° off any route's end; among equal ones the middle nearest [home] (none: 0°, the usual map).
+     * kept 2° off any route's end where the gap between ends allows, else midway; among equal ones the middle nearest
+     * [home] (none: 0°, the usual map).
      */
     fun middle(routes: List<Pair<Double, Double>>, home: Double?): Double {
         val spans = routes.mapNotNull { span(it.first, it.second) }
@@ -120,7 +124,7 @@ object PassportMap {
             val lo = cuts[i]
             val hi = if (i + 1 < cuts.size) cuts[i + 1] else cuts[0] + 360.0
             if (hi - lo < 1e-9) continue
-            val count = crossings(routes, wrap(want + (lo + hi) / 2))
+            val count = crossed(spans, wrap(want + (lo + hi) / 2))
             // The arc's point nearest the wanted edge (0 or 360 east of it), up to 2° inside the arc.
             val margin = minOf(2.0, (hi - lo) / 2)
             val near = if (lo < 360.0 && hi > 360.0) 360.0 else if (lo + margin <= 360.0 - (hi - margin)) lo + margin else hi - margin

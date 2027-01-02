@@ -225,13 +225,13 @@ object Enricher {
     /**
      * Only the derived values of [enrich], for flights already saved (e.g. after a reference data update or the v2
      * migration): converts kept local times to UTC where the airports' zones are now known, recomputes duration and
-     * distance (a duration estimated without the taxiing, from the distance now or an older one, is estimated again
-     * with it), and fills missing airline codes from the flight number or the airline's name. Airport and airline
-     * names, cities and countries stay as stored,
-     * since the user may have changed them; other fields are left alone. A backup's flights, which are stored flights,
-     * come in by this too, so that a logbook's own backup finds its flights as they are.
+     * distance (a duration the app estimated from the distance follows today's, [reestimated]; a given one stays), and
+     * fills missing airline codes from the flight number or the airline's name. Airport and airline names, cities and
+     * countries stay as stored, since the user may have changed them; other fields are left alone. A backup's flights,
+     * which are stored flights, come in by this too, so that a logbook's own backup finds its flights as they are.
+     * [legacy]: the one-time judging of durations kept before the app said which it estimated ([reestimated]).
      */
-    fun refreshDerived(stored: Flight, ref: ReferenceData): Flight {
+    fun refreshDerived(stored: Flight, ref: ReferenceData, legacy: Boolean = false): Flight {
         val flight = stored.withoutNullCodes()
         val depCode = flight.departureIata.ifEmpty { flight.departureIcao }
         val arrCode = flight.arrivalIata.ifEmpty { flight.arrivalIcao }
@@ -243,13 +243,28 @@ object Enricher {
         // Missing airline codes, from the flight number or the name (flights imported without them).
         val airline = if (flight.airlineIata.isEmpty() || flight.airlineIcao.isEmpty()) airlineOn(flight, ref) else null
         val distance = distanceOf(timed, dep, arr)
+        // Measured between times, it is no estimate any more.
+        val (minutes, estimated) = FlightTimes.minutesBetween(timed)?.let { it to false }
+            ?: reestimated(timed, distance, dep, arr, ref, legacy)
+            ?: (timed.durationMinutes to timed.durationEstimated)
         return timed.copy(
             airlineIata = timed.airlineIata.ifEmpty { airline?.iata.orEmpty() },
             airlineIcao = timed.airlineIcao.ifEmpty { airline?.icao.orEmpty() },
-            durationMinutes = FlightTimes.minutesBetween(timed) ?: reestimated(timed, distance, dep, arr, ref) ?: timed.durationMinutes,
+            durationMinutes = minutes,
+            durationEstimated = estimated,
             distance = distance,
             trackDistance = timed.trackDistance?.takeIf { it.isFinite() },
         )
+    }
+
+    /**
+     * A flight of a backup from before 0.1.8, which doesn't say which durations the app estimated: its duration judged
+     * once, as the start-up pass judges those stored before then ([refreshDerived] with `legacy`); the rest as it is.
+     */
+    fun withOldDurationJudged(f: Flight, ref: ReferenceData): Flight {
+        if (f.durationEstimated) return f
+        val judged = refreshDerived(f, ref, legacy = true)
+        return if (judged.durationEstimated) f.copy(durationMinutes = judged.durationMinutes, durationEstimated = true) else f
     }
 
     /** The speed in the air of a duration estimated from the distance. */
@@ -267,27 +282,29 @@ object Enricher {
     private fun airOnlyMinutes(distanceKm: Double): Int = (distanceKm / ESTIMATE_KMH * 60.0).roundToInt()
 
     /**
-     * How many minutes a stored duration may be off the time in the air alone and still be taken for such an estimate:
-     * one made from an older distance (airport positions since updated) is a minute or two off today's.
+     * A stored or imported duration without times it can be measured between, and whether it is an estimate, where
+     * that changes: one the app estimated from the distance ([Flight.durationEstimated], not both scheduled clocks,
+     * which give it) is estimated again from [distance] and today's taxi times ([estimatedMinutes]), so it follows a
+     * distance since changed. A duration given (not marked) is never touched, except in the one-time [legacy] judging of
+     * durations kept before the mark existed, which has only their values to go by: exactly an estimate as the app once
+     * made it, the time in the air alone (before 0.1.7) or with the taxiing (0.1.7), by the flight's distance (as given,
+     * or now) or its airports', is taken for one and estimated again; exactly what two clocks give while a time zone is
+     * unknown is marked as the estimate it is ([byClocks]). Null: the duration stays as it is.
      */
-    private const val AIR_ONLY_SLACK = 2
-
-    /**
-     * A stored or imported duration that is an estimate from the distance made without the taxiing (as estimates once
-     * were), estimated again with it ([estimatedMinutes]): no times it can be measured between, nor two clocks, within
-     * [AIR_ONLY_SLACK] minutes of the time in the air alone by the flight's distance (as given, or now) or its airports',
-     * and not already within as much of the estimate with the taxiing (so a duration estimated again stays). Null for
-     * any other duration, which stays: a file's, or one measured.
-     */
-    private fun reestimated(f: Flight, distance: Double, dep: Airport?, arr: Airport?, ref: ReferenceData): Int? {
+    private fun reestimated(f: Flight, distance: Double, dep: Airport?, arr: Airport?, ref: ReferenceData, legacy: Boolean): Pair<Int, Boolean>? {
         val d = f.durationMinutes
-        if (d <= 0 || distance <= 0 || FlightTimes.minutesBetween(f) != null) return null
-        if ((f.depUtc != null || f.depHour >= 0) && (f.arrUtc != null || f.arrHour >= 0)) return null // from the clocks
-        val estimate = estimatedMinutes(distance, f.departureIata.ifEmpty { dep?.iata.orEmpty() }, f.arrivalIata.ifEmpty { arr?.iata.orEmpty() }, ref.taxiTimes)
-        if (abs(d - estimate) <= AIR_ONLY_SLACK) return null
-        val airOnly = listOfNotNull(f.distance, distance, airportDistanceKm(dep, arr))
-            .any { it > 0 && it.isFinite() && abs(d - airOnlyMinutes(it)) <= AIR_ONLY_SLACK }
-        return estimate.takeIf { airOnly }
+        if (d <= 0 || (!f.durationEstimated && !legacy)) return null
+        if ((f.depUtc != null || f.depHour >= 0) && (f.arrUtc != null || f.arrHour >= 0)) { // the clocks give it
+            return if (f.durationEstimated) null else byClocks(f, dep, arr)?.takeIf { it.second && it.first == d }
+        }
+        if (distance <= 0) return null
+        val from = f.departureIata.ifEmpty { dep?.iata.orEmpty() }
+        val to = f.arrivalIata.ifEmpty { arr?.iata.orEmpty() }
+        val estimate = estimatedMinutes(distance, from, to, ref.taxiTimes) to true
+        if (f.durationEstimated) return estimate
+        val old = listOfNotNull(f.distance, distance, airportDistanceKm(dep, arr)).filter { it > 0 && it.isFinite() }
+            .any { d == airOnlyMinutes(it) || d == estimatedMinutes(it, from, to, ref.taxiTimes) }
+        return estimate.takeIf { old }
     }
 
     /**
@@ -299,14 +316,26 @@ object Enricher {
 
     /**
      * Duration from the UTC times when both are known (they are the source of truth), else the stored or imported
-     * duration, else the local clocks (assuming one shared zone when a zone is unknown).
+     * duration unless the app estimated it (that one is worked out again), else the local clocks ([byClocks]); with
+     * whether it is an estimate. 0 when none of these gives one.
      */
-    private fun durationOf(f: Flight, dep: Airport?, arr: Airport?): Int {
-        FlightTimes.minutesBetween(f)?.let { return it }
-        if (f.durationMinutes > 0) return f.durationMinutes
-        val d = FlightTimes.departure(f, inUtc = false) ?: return 0
-        val a = FlightTimes.arrival(f, inUtc = false) ?: return 0
-        return durationMinutes(f.depLocalDate ?: f.flightDate, d.hour, d.minute, a.hour, a.minute, dep.takeIf { !d.utc }, arr.takeIf { !a.utc })
+    private fun durationOf(f: Flight, dep: Airport?, arr: Airport?): Pair<Int, Boolean> {
+        FlightTimes.minutesBetween(f)?.let { return it to false }
+        if (f.durationMinutes > 0 && !f.durationEstimated) return f.durationMinutes to false
+        return byClocks(f, dep, arr) ?: (0 to false)
+    }
+
+    /**
+     * The duration between the two scheduled clocks, and whether it is an estimate: read in one shared zone when a
+     * zone is unknown, so it may be off by the difference. Null without both, or when they give none.
+     */
+    private fun byClocks(f: Flight, dep: Airport?, arr: Airport?): Pair<Int, Boolean>? {
+        val d = FlightTimes.departure(f, inUtc = false) ?: return null
+        val a = FlightTimes.arrival(f, inUtc = false) ?: return null
+        val from = dep.takeIf { !d.utc }
+        val to = arr.takeIf { !a.utc }
+        val minutes = durationMinutes(f.depLocalDate ?: f.flightDate, d.hour, d.minute, a.hour, a.minute, from, to)
+        return if (minutes > 0) minutes to (FlightTimes.zoneOf(from) == null || FlightTimes.zoneOf(to) == null) else null
     }
 
     /**
@@ -344,11 +373,13 @@ object Enricher {
         val distance = distanceOf(flight, dep, arr)
         val operating = flight.operatingAirlineCode.takeIf { it.isNotEmpty() }?.let { ref.airlineOn(it, flight.flightDate) ?: ref.airline(it) }
 
-        // A duration given (a file's, the form's) is kept as given: only stored estimates are estimated again (refreshDerived).
-        var duration = durationOf(timed, dep, arr)
+        // A duration given (a file's, the form's, a stored one the app didn't estimate) is kept as given; one the app
+        // estimated is worked out again, as if there were none.
+        var (duration, estimated) = durationOf(timed, dep, arr)
         // Estimated from the distance when no times are available, gate to gate with the taxiing.
         if (duration <= 0 && distance > 0) {
             duration = estimatedMinutes(distance, timed.departureIata.ifEmpty { dep?.iata.orEmpty() }, timed.arrivalIata.ifEmpty { arr?.iata.orEmpty() }, ref.taxiTimes)
+            estimated = true
         }
 
         return timed.copy(
@@ -381,6 +412,7 @@ object Enricher {
             distance = distance,
             trackDistance = flight.trackDistance?.takeIf { it.isFinite() },
             durationMinutes = duration,
+            durationEstimated = estimated,
         )
     }
 }

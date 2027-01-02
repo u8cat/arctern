@@ -38,6 +38,15 @@ class PassportMapMiddleTest {
     }
 
     @Test
+    fun theMiddlesEdge_isCrossedByNoMoreRoutesThanAnyOther() {
+        val rnd = java.util.Random(18)
+        val routes = List(80) { (360.0 * rnd.nextDouble() - 180.0) to (360.0 * rnd.nextDouble() - 180.0) }
+        val middle = PassportMap.middle(routes, home = 21.0)
+        val fewest = (0 until 3600).minOf { PassportMap.crossings(routes, it / 10.0 - 180.0) }
+        assertEquals(true, PassportMap.crossings(routes, PassportMap.wrap(middle + 180.0)) <= fewest)
+    }
+
+    @Test
     fun aRouteIsSplitOnlyWhereItCrossesTheEdge_ofTheMapItIsDrawnOn() {
         val jfkLat = 40.64
         val hndLat = 35.55

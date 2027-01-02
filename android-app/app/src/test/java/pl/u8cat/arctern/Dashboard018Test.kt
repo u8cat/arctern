@@ -1,17 +1,27 @@
 package pl.u8cat.arctern
 
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import pl.u8cat.arctern.data.DashboardNotes
 import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.FlightNote
-import pl.u8cat.arctern.ui.screens.codeTyped
+import pl.u8cat.arctern.ui.screens.bookingTyped
 import pl.u8cat.arctern.ui.screens.flightLine
+import pl.u8cat.arctern.ui.screens.registrationTyped
+import pl.u8cat.arctern.ui.screens.withNoteBack
 import pl.u8cat.arctern.util.CardSettings
 import pl.u8cat.arctern.util.Codeshare
 
-/** The Dashboard's fixes for 0.1.8: codeshares as the cards show them, the progress once landed, booking references. */
+/**
+ * The Dashboard's fixes for 0.1.8: codeshares as the cards show them, the progress once landed, booking references and
+ * registrations, a deleted flight's note back with its Undo.
+ */
 class Dashboard018Test {
     private val minute = 60_000L
     private val hour = 60 * minute
@@ -64,9 +74,33 @@ class Dashboard018Test {
 
     @Test
     fun aBookingReference_takesOnlyLettersDigitsAndDashes_inCapitals() {
-        assertEquals("ABC123", codeTyped("abc123"))
-        assertEquals("AB-C12", codeTyped(" ab-c 1.2!"))
-        assertEquals("X12Y", codeTyped("xÿé12/Y")) // letters A–Z only
-        assertEquals("", codeTyped("#*_ "))
+        assertEquals("ABC123", bookingTyped("abc123"))
+        assertEquals("AB-C12", bookingTyped(" ab-c 1.2!"))
+        // Letters of any alphabet: a booking code of Russia's Sirena system can be Cyrillic.
+        assertEquals("ЖК5ФЛ2", bookingTyped("жк5фл2"))
+        assertEquals("XŸÉ12Y", bookingTyped("xÿé12/Y"))
+        assertEquals("", bookingTyped("#*_ "))
+    }
+
+    @Test
+    fun aRegistration_takesOnlyLettersAToZDigitsAndDashes_inCapitals() {
+        assertEquals("ZZ-9Q", registrationTyped("zz-9q"))
+        assertEquals("X12Y", registrationTyped("xÿé12/Y"))
+        assertEquals("ZZ", registrationTyped("ЖzzК"))
+    }
+
+    @Test
+    fun undoingADeletionFromTheDashboard_putsItsNoteBack_onceTheFlightIsBack() = runBlocking {
+        val flight = Flight(id = "d", flightDate = day0, depUtc = now + hour)
+        val note = FlightNote(departs = now + 2 * hour, arrives = now + 5 * hour, dismissed = true)
+        val flights = MutableStateFlow(emptyList<Flight>())
+        var restored: FlightNote? = null
+        // The list shows the flight a moment after the undo restored it, as the database's does.
+        withNoteBack({ launch { delay(50); flights.value = listOf(flight) } }, "d", note, flights) { restored = it }()
+        assertEquals(note, restored)
+        // An Undo that came too late (another change since) restores nothing: no note for a flight not back.
+        restored = null
+        withNoteBack({}, "e", note, flights, wait = 100) { restored = it }()
+        assertNull(restored)
     }
 }

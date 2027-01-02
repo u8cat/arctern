@@ -230,8 +230,16 @@ private enum class SettingsPage(val title: String, val icon: ImageVector) {
     ABOUT("About", Icons.Outlined.Info),
 }
 
-/** What has to be typed to delete all [n] flights: "Delete 1 flight!", "Delete 128 flights!". */
-internal fun deletePhrase(n: Int) = "Delete $n flight${if (n == 1) "" else "s"}!"
+/**
+ * What has to be typed to delete all [n] flights: "Delete 1 flight!", "Delete 128 flights!"; with no flights, all [land]
+ * travels: "Delete 2 land travels!".
+ */
+internal fun deletePhrase(n: Int, land: Int = 0) =
+    if (n == 0 && land > 0) "Delete ${count(land, "land travel")}!" else "Delete $n flight${if (n == 1) "" else "s"}!"
+
+/** What deleting all [n] flights and [land] travels deletes: "5 flights and 2 land travels", "5 flights", "2 land travels". */
+internal fun deletedWhat(n: Int, land: Int): String =
+    listOfNotNull(count(n, "flight").takeIf { n > 0 || land == 0 }, count(land, "land travel").takeIf { land > 0 }).joinToString(" and ")
 
 /**
  * What the dialog for a [backup] (not an icon pack or seat map package) asks: what it holds, everything "Replace all"
@@ -277,7 +285,7 @@ internal fun restoreQuestion(backup: PendingBackup, landHere: Int = 0): String {
 
 /**
  * Settings → Backup & Restore → Danger zone: deleting all [total] flights (past and upcoming), and the [land] travels
- * with them, takes typing [deletePhrase] for them, so it can't happen by a slip. [onBackup] saves a full backup first,
+ * with them (or those alone, without flights), takes typing [deletePhrase] for them, so it can't happen by a slip. [onBackup] saves a full backup first,
  * and [message] says how that goes. Delete waits while a save is [saving], and after a backup [failed] until the failure is acknowledged
  * ([onAcknowledge]), so the flights can't go before a backup of them is safe.
  */
@@ -295,7 +303,7 @@ private fun DangerZoneScreen(
 ) {
     BackHandler(onBack = onBack)
     val colors = MaterialTheme.colorScheme
-    val phrase = deletePhrase(total)
+    val phrase = deletePhrase(total, land)
     var typed by rememberSaveable { mutableStateOf("") }
     Scaffold(
         topBar = {
@@ -312,13 +320,18 @@ private fun DangerZoneScreen(
         ) {
             PanelCard {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Delete all flights", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = colors.error)
-                    if (total == 0) {
-                        Text("There are no flights to delete.", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        if (total == 0 && land > 0) "Delete all land travels" else "Delete all flights",
+                        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = colors.error,
+                    )
+                    if (total == 0 && land == 0) {
+                        Text("There are no flights or land travels to delete.", style = MaterialTheme.typography.bodyMedium)
                     } else {
+                        val lands = if (land == 1) "the land travel" else "all $land land travels"
                         Text(
-                            "This deletes all ${count(total, "flight")}, past and upcoming, with their payments and attached tracks" +
-                                (if (land > 0) ", and ${if (land == 1) "the land travel" else "all $land land travels"}" else "") +
+                            (if (total == 0) "This deletes $lands"
+                            else "This deletes all ${count(total, "flight")}, past and upcoming, with their payments and attached tracks" +
+                                (if (land > 0) ", and $lands" else "")) +
                                 ". It can't be undone. Aircraft details, seat maps and settings stay.",
                             style = MaterialTheme.typography.bodyMedium,
                         )
@@ -331,7 +344,7 @@ private fun DangerZoneScreen(
                         Button(
                             onClick = onDelete, enabled = typed.trim() == phrase && !saving && !failed, modifier = Modifier.fillMaxWidth(),
                             colors = ButtonDefaults.buttonColors(containerColor = colors.error, contentColor = colors.onError),
-                        ) { Text("Delete ${count(total, "flight")}") }
+                        ) { Text("Delete ${deletedWhat(total, land)}") }
                     }
                 }
             }
@@ -386,6 +399,8 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
     val flights by vm.flights.collectAsStateWithLifecycle()
     val flightsLoaded by vm.flightsLoaded.collectAsStateWithLifecycle()
     val landTravels by vm.landTravels.collectAsStateWithLifecycle()
+    // Null until read: sample flights are offered only once it is known there are none.
+    val storedLand by vm.storedLandTravels.collectAsStateWithLifecycle()
     val paymentBook by vm.paymentBook.collectAsStateWithLifecycle()
     val seatMaps by vm.seatMaps.collectAsStateWithLifecycle()
     val seatMapCount by vm.seatMapCount.collectAsStateWithLifecycle()
@@ -606,9 +621,10 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
             },
             onDelete = {
                 val n = flights.size
+                val m = landTravels.size
                 vm.clearAll()
                 dangerZone = false
-                message = "Deleted ${count(n, "flight")}"
+                message = "Deleted ${deletedWhat(n, m)}"
             },
         )
         return
@@ -903,8 +919,9 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                         }
                     }
 
-                    // Only while there are no flights: loading them replaces the logbook.
-                    if (flightsLoaded && flights.isEmpty()) {
+                    // Only while there are neither flights nor land travels: loading them replaces the logbook; next to
+                    // real land travels they would be errors, and deleting them in the Danger zone would delete those too.
+                    if (flightsLoaded && flights.isEmpty() && storedLand?.isEmpty() == true) {
                         PanelCard {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("Sample data", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -1016,7 +1033,7 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     // Replace replaces only the flights (with their payments and tracks): what isn't in a CSV file stays.
-                    Text("Add them to the current logbook, or replace all its flights, with their payments and tracks, with the file's? Aircraft details, seat maps and settings stay.")
+                    Text("Add them to the current logbook, or replace all its flights, with their payments and tracks, with the file's? Land travels, aircraft details, seat maps and settings stay.")
                     Text("Times in this file are", style = MaterialTheme.typography.labelLarge)
                     Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         for (mode in TimeMode.entries) {

@@ -82,7 +82,10 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import pl.u8cat.arctern.data.DashboardNotes
 import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.FlightNote
@@ -128,7 +131,8 @@ fun DashboardScreen(vm: ArcternViewModel = viewModel(), onUndoable: (String, Und
     var passport by rememberSaveable { mutableStateOf<Int?>(null) }
     var passports by rememberSaveable { mutableStateOf(false) }
     val scroll = rememberScrollState()
-    // The list of passports' place, kept while a passport opened from it is open (it leaves the screen meanwhile).
+    // The list of passports' place, kept while a passport opened from it is open (it leaves the screen meanwhile); opened
+    // anew from here, it starts at the top (onMore).
     val passportsGrid = rememberLazyGridState()
 
     // Notes of flights gone from the logbook, or that arrived more than two days ago, are let go.
@@ -207,9 +211,14 @@ fun DashboardScreen(vm: ArcternViewModel = viewModel(), onUndoable: (String, Und
                 onOpenFlight = { detailId = it.id },
                 onEdit = { editingId = detail.id },
                 // As from My Flights: a step of the edit history, and back to the Dashboard, where a snackbar offers to
-                // undo it (Undo on My Flights is a tab away).
+                // undo it (Undo on My Flights is a tab away). Its note goes with the flight (notes are pruned to the
+                // logbook's flights), so the Undo puts that back too.
                 onDelete = {
-                    vm.deleteFlight(detail.id, onUndo = onUndoable)
+                    val id = detail.id
+                    val note = DashboardNotes.notes[id]
+                    vm.deleteFlight(id) { label, undo ->
+                        onUndoable(label, note?.let { withNoteBack(undo, id, it, vm.flights) { n -> DashboardNotes.set(context, id, n) } } ?: undo)
+                    }
                     detailId = null
                 },
             )
@@ -266,7 +275,7 @@ fun DashboardScreen(vm: ArcternViewModel = viewModel(), onUndoable: (String, Und
                         )
                     }
                 }
-                MyPassports(years, onOpen = { passport = it ?: ALL_TIME }, onMore = { passports = true })
+                MyPassports(years, onOpen = { passport = it ?: ALL_TIME }, onMore = { passportsGrid.requestScrollToItem(0); passports = true })
             }
         }
     }
@@ -290,6 +299,21 @@ fun DashboardScreen(vm: ArcternViewModel = viewModel(), onUndoable: (String, Und
 private const val MINUTE = 60_000L
 private const val DAY = 24 * 60 * MINUTE
 
+/** How long an Undo of a deletion waits for the flight to be back before it gives up putting back its note. */
+private const val NOTE_BACK_WAIT_MS = 10_000L
+
+/**
+ * [undo] of deleting flight [id] from the Dashboard, then its [note] put back ([restore]) once the flight is in [flights]
+ * again: put back sooner, the notes' pruning would drop it while the list still lacks the flight. An Undo that came too
+ * late (another change since) brings back neither: after [wait] the note is given up.
+ */
+internal fun withNoteBack(
+    undo: Undo, id: String, note: FlightNote, flights: Flow<List<Flight>>, wait: Long = NOTE_BACK_WAIT_MS, restore: (FlightNote) -> Unit,
+): Undo = {
+    undo()
+    if (withTimeoutOrNull(wait) { flights.first { list -> list.any { it.id == id } } } != null) restore(note)
+}
+
 /** A detail of a flight to fill in or change from the Dashboard: one of its fields, or one of its four times. */
 private sealed interface Edit { val flightId: String }
 private data class FieldEdit(override val flightId: String, val field: Field) : Edit
@@ -309,10 +333,14 @@ private enum class Field(val label: String, val maxLength: Int, val chip: (Strin
     LANDING_RUNWAY("Landing runway", 12, { "Landed on $it" });
 
     /**
-     * [text] as it can be typed: a registration or booking reference only letters, digits and "-", in capitals
-     * ([codeTyped]); none longer than [maxLength].
+     * [text] as it can be typed: a registration only letters A–Z, digits and "-" ([registrationTyped]), a booking reference
+     * letters of any alphabet too ([bookingTyped]), in capitals; none longer than [maxLength].
      */
-    fun typed(text: String): String = (if (this == AIRCRAFT || this == BOOKING) codeTyped(text) else text).take(maxLength)
+    fun typed(text: String): String = when (this) {
+        AIRCRAFT -> registrationTyped(text)
+        BOOKING -> bookingTyped(text)
+        else -> text
+    }.take(maxLength)
 
     fun value(f: Flight): String = when (this) {
         TERMINAL -> f.depTerminal
@@ -345,11 +373,14 @@ private enum class Field(val label: String, val maxLength: Int, val chip: (Strin
     }
 }
 
+/** [text] with only what a registration holds: letters A–Z, digits and "-", in capitals, as the Dashboard takes it. */
+internal fun registrationTyped(text: String): String = text.filter { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '-' }.uppercase()
+
 /**
- * [text] with only what a registration or booking reference holds: letters A–Z, digits and "-", in capitals. The
- * Dashboard's fields and the flight form's booking reference take what is typed through it.
+ * [text] with only what a booking reference holds: letters of any alphabet (Russia's Sirena system gives Cyrillic ones),
+ * digits and "-", in capitals. The Dashboard's field and the flight form's take what is typed through it.
  */
-internal fun codeTyped(text: String): String = text.filter { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '-' }.uppercase()
+internal fun bookingTyped(text: String): String = text.filter { it.isLetter() || it in '0'..'9' || it == '-' }.uppercase()
 
 /** A flight's four times, as they happen: stamped with Now, or typed. */
 private enum class Step(val label: String, val departing: Boolean) {

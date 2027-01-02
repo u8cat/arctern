@@ -59,16 +59,25 @@ class FlightRepository(
         io { files.delete(id); previews.delete(id) }
     }
 
-    /** Deletes every flight, and every land travel with them: a new logbook. */
+    /** Deletes every flight, and every land travel with them (one transaction, so neither stays without the other): a new logbook. */
     suspend fun clear() {
-        dao.clearAll()
-        landDao.clear()
+        db.withTransaction {
+            dao.clearAll()
+            landDao.clear()
+        }
         tracks.clear()
         io { files.clear(); previews.clear(); logbookReplaced() }
     }
 
-    suspend fun replaceAll(flights: List<Flight>) {
-        dao.replaceAll(flights)
+    /**
+     * Every flight becomes one of [flights]. The land travels stay (a CSV file holds flights only), unless [landTravels]
+     * are given (a backup's, restored with Replace): then they become those, in the flights' transaction.
+     */
+    suspend fun replaceAll(flights: List<Flight>, landTravels: List<LandTravel>? = null) {
+        db.withTransaction {
+            dao.replaceAll(flights)
+            landTravels?.let { landDao.replaceAll(it) }
+        }
         tracks.clear()
         io { files.clear(); previews.clear(); logbookReplaced() }
     }
@@ -131,9 +140,6 @@ class FlightRepository(
     suspend fun saveLandTravels(travels: List<LandTravel>) = landDao.upsert(travels)
 
     suspend fun deleteLandTravel(id: String) = landDao.delete(id)
-
-    /** Every land travel becomes one of [travels] (a backup's, restored with Replace; none from a backup without them). */
-    suspend fun replaceLandTravels(travels: List<LandTravel>) = landDao.replaceAll(travels)
 
     // Payment methods (points programs among them) and payees.
 
@@ -199,10 +205,14 @@ class FlightRepository(
     }
 
     /**
-     * Replaces the whole logbook with a backup's: its flights, payment methods, payees, aircraft and seat maps (all with
-     * their ids; the built-in payees stay). Tracks go; the backup's are restored after. Gives how many seat maps it stored.
+     * Replaces the whole logbook with a backup's: its flights, payment methods, payees, aircraft, seat maps (all with
+     * their ids; the built-in payees stay) and [landTravels] (none from a backup without them), in one transaction.
+     * Tracks go; the backup's are restored after. Gives how many seat maps it stored.
      */
-    suspend fun replaceLogbook(flights: List<Flight>, book: PaymentBook, aircraft: List<Aircraft>, seatMaps: List<SeatMap> = emptyList()): Int {
+    suspend fun replaceLogbook(
+        flights: List<Flight>, book: PaymentBook, aircraft: List<Aircraft>, seatMaps: List<SeatMap> = emptyList(),
+        landTravels: List<LandTravel> = emptyList(),
+    ): Int {
         val stored = db.withTransaction {
             dao.clear() // with every payment
             paymentDao.clearMethods()
@@ -218,6 +228,7 @@ class FlightRepository(
             // Photos come after, with [setPhoto].
             aircraft.forEach { aircraftDao.insert(it.copy(photo = "", seatMapId = it.seatMapId?.takeIf { id -> id in maps })) }
             dao.save(flights, insert = true, keepBare = true) // the photos come after: see deleteBareAircraft
+            landDao.replaceAll(landTravels)
             maps.size
         }
         tracks.clear()

@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FlightTakeoff
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
@@ -110,6 +111,8 @@ import pl.u8cat.arctern.util.Connections
 import pl.u8cat.arctern.util.Groups
 import pl.u8cat.arctern.util.Format
 import pl.u8cat.arctern.util.LandTravels
+import pl.u8cat.arctern.util.TimeMode
+import pl.u8cat.arctern.util.Units
 
 private val sortOptions = listOf(
     "date" to "Date",
@@ -168,6 +171,8 @@ fun FlightsScreen(
     // Null until read: an editor kept open finds its land travel once they are.
     val storedLand by vm.storedLandTravels.collectAsStateWithLifecycle()
     val landTravels = storedLand.orEmpty()
+    // The flights and the land travels are read apart, in either order: the list waits for both.
+    val allRead = loaded && storedLand != null
     val landIssues by vm.landIssues.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     // The form and the flights open over the list are kept over a tab switch, a configuration change or the app being
@@ -222,13 +227,13 @@ fun FlightsScreen(
         attentionTrips.sumOf { trip -> trip.count { Attention.needed(it, issues[it.id]) } } + attentionLand.size
     }
     // "Upcoming" with nothing left in it (e.g. after a restore), or a year kept from an older version, goes back to
-    // "Past", once the flights have loaded. "Needs attention" stays when nothing is left in it, saying so.
+    // "Past", once the flights and land travels are read. "Needs attention" stays when nothing is left in it, saying so.
     val viewIsEmpty = when (view) {
         UPCOMING -> upcomingTrips.isEmpty() && upcomingLand.isEmpty()
         ATTENTION, PAST -> false
         else -> true
     }
-    if ((trips.isNotEmpty() || landTravels.isNotEmpty()) && viewIsEmpty) {
+    if (allRead && (trips.isNotEmpty() || landTravels.isNotEmpty()) && viewIsEmpty) {
         view = PAST
     }
     val display = remember(pastTrips, upcomingTrips, attentionTrips, sortKey, view, query) {
@@ -408,8 +413,12 @@ fun FlightsScreen(
         val id = landEditingId
         val editingLand = id?.let { i -> landTravels.find { it.id == i } }
         // It waits for the airports' time zones, and for the land travels to be read; one deleted meanwhile (undone, say)
-        // closes its form.
-        if (ref == null || id != null && storedLand == null) return
+        // closes its form. Back closes it while it waits.
+        if (ref == null || id != null && storedLand == null) {
+            BackHandler(onBack = ::closeLandForm)
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            return
+        }
         if (id != null && editingLand == null) {
             closeLandForm()
         } else {
@@ -481,7 +490,7 @@ fun FlightsScreen(
             if (view == ATTENTION && problems.isNotEmpty()) {
                 Column(Modifier.padding(start = 4.dp, end = 4.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     problems.forEach {
-                        Text(LandTravels.issueText(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(LandTravels.issueText(it, ref, Units.time == TimeMode.UTC), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -584,7 +593,9 @@ fun FlightsScreen(
             }
         },
     ) { pad ->
-        if (!loaded) return@Scaffold // a moment, while the flights are read: not "No flights yet" meanwhile
+        // A moment, while the flights and land travels are read: not "No flights yet" meanwhile, and the list's place kept
+        // is applied to the whole list.
+        if (!allRead) return@Scaffold
         if (flights.isEmpty() && landTravels.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(pad), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -667,7 +678,8 @@ fun FlightsScreen(
                                 items(views) { v ->
                                     val label = when (v) {
                                         ATTENTION -> "Needs attention ($attentionCount)"
-                                        UPCOMING -> "Upcoming (${upcomingTrips.sumOf { it.size }})"
+                                        // What it lists: land travels only in date order.
+                                        UPCOMING -> "Upcoming (${upcomingTrips.sumOf { it.size } + if (sortKey == "date") upcomingLand.size else 0})"
                                         else -> "Past"
                                     }
                                     YearChip(label, selected = view == v, onClick = { view = v })
@@ -680,7 +692,7 @@ fun FlightsScreen(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline)
 
                 Text(
-                    "${display.sumOf { it.size }} of " + count(flights.size, "flight"),
+                    listedCount(display.sumOf { it.size }, flights.size, shownLand.size, landTravels.size),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
@@ -747,6 +759,19 @@ fun FlightsScreen(
 }
 
 private fun Set<String>.toggled(id: String): Set<String> = if (id in this) this - id else this + id
+
+/**
+ * Above the list: the [shown] flights of all [flights], and the [landShown] land travels when some are listed ("3 of 72
+ * flights · 1 land travel"); a logbook of land travels alone counts those of all [land] ("1 of 2 land travels").
+ */
+internal fun listedCount(shown: Int, flights: Int, landShown: Int, land: Int): String {
+    val counted = "$shown of " + count(flights, "flight")
+    return when {
+        flights == 0 -> "$landShown of " + count(land, "land travel")
+        landShown == 0 -> counted
+        else -> counted + " · " + count(landShown, "land travel")
+    }
+}
 
 /**
  * Above a trip in "Needs attention": why, one line per flight that needs it ("XQ123: No departure time"), its problems

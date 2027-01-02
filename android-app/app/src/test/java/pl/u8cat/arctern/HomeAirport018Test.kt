@@ -9,6 +9,7 @@ import java.time.ZoneOffset
 import pl.u8cat.arctern.data.Airport
 import pl.u8cat.arctern.data.Enricher
 import pl.u8cat.arctern.data.Flight
+import pl.u8cat.arctern.data.FlightTimes
 import pl.u8cat.arctern.data.LandTravel
 import pl.u8cat.arctern.data.ReferenceData
 import pl.u8cat.arctern.data.TaxiTimes
@@ -307,5 +308,64 @@ class HomeAirport018Test {
         // Leaving at New Year and now before the landing: no stay anywhere yet, so the one departure decides.
         assertEquals("ZRH", home(one, now = "2026-01-01T00:30:00Z"))
         assertNull(Passport.home(emptyList(), null, null, at("2026-12-31T12:00:00Z")))
+    }
+
+    @Test
+    fun airportsMoreThanADegreeApartNorthToSouth_areNeverNearby() {
+        // The home airport skips the geodesic for them: a degree of latitude is at least 110.57 km, at the equator.
+        assertEquals(110.574, Enricher.geodesicKm(0.0, 0.0, 1.0, 0.0), 0.001)
+        val rnd = java.util.Random(18)
+        repeat(10_000) {
+            val lat = -89.0 + 177.0 * rnd.nextDouble()
+            val km = Enricher.geodesicKm(lat, 360.0 * rnd.nextDouble() - 180.0, lat + 1.0 + 1e-9, 360.0 * rnd.nextDouble() - 180.0)
+            assertEquals(true, km > Passport.NEARBY_KM)
+        }
+    }
+
+    @Test
+    fun aLargeLogbooksHome_isAsWhenTheTimeAroundEachAirportIsWorkedOutAfresh() {
+        // Made-up airports, 20 places of 3 each up to 1.2° off its middle north to south and 0.8° east to west: some
+        // within 100 km of each other, some just more than a degree of latitude apart.
+        val rnd = java.util.Random(18)
+        val codes = List(60) { "Q" + "$it".padStart(2, '0') }
+        val middles = List(20) { (110.0 * rnd.nextDouble() - 50.0) to (360.0 * rnd.nextDouble() - 180.0) }
+        val ref = ReferenceData(codes.mapIndexed { i, code ->
+            val (lat, lon) = middles[i / 3]
+            code to Airport(code, "", code, code, "", lat + 1.2 * (2 * rnd.nextDouble() - 1), lon + 0.8 * (2 * rnd.nextDouble() - 1))
+        }.toMap(), emptyMap(), emptyMap())
+        var t = at("2025-01-01T06:00:00Z")
+        var here = 0
+        val flights = List(300) { i ->
+            // Mostly on from where it landed; else from another airport of that place, or from anywhere (a trip by land).
+            val from = when (rnd.nextInt(10)) { 0 -> here / 3 * 3 + rnd.nextInt(3); 1 -> rnd.nextInt(60); else -> here }
+            here = rnd.nextInt(60)
+            val out = t + (1 + rnd.nextInt(20 * 24)) * 3_600_000L
+            t = out + 3 * 3_600_000L
+            Flight(id = "q$i", flightDate = out - Math.floorMod(out, 86_400_000L), departureIata = codes[from], arrivalIata = codes[here], depUtc = out, arrUtc = t)
+        }
+        val now = at("2035-01-01T00:00:00Z")
+        // As the home airport was picked before: each candidate's time around it summed again for every comparison.
+        fun afresh(year: Int?): String? {
+            val taken = if (year == null) flights else flights.filter { Passport.year(it.flightDate) == year }
+            val names = Stats.AirportNames(taken)
+            val from = day("${year ?: Passport.year(taken.minOf { FlightTimes.departureOrDate(it) })}-01-01")
+            val until = minOf(now, year?.let { day("${it + 1}-01-01") } ?: Long.MAX_VALUE)
+            val stay = Passport.stays(taken, names, from, until, emptyList(), ref)
+            fun around(code: String): Long = stay.entries.sumOf { (c, ms) ->
+                val a = ref.airport(code)!!
+                val b = ref.airport(c)!!
+                if (c == code || Enricher.geodesicKm(a.lat, a.lon, b.lat, b.lon) <= Passport.NEARBY_KM) ms else 0L
+            }
+            val departures = taken.groupingBy { names.departure(it) }.eachCount()
+            val lastOut = taken.groupBy { names.departure(it) }.mapValues { (_, l) -> l.maxOf { FlightTimes.departureOrDate(it) } }
+            return taken.flatMap { listOf(names.departure(it), names.arrival(it)) }.distinct()
+                .maxWithOrNull(compareBy({ around(it) }, { stay[it] ?: 0L }, { departures[it] ?: 0 }, { lastOut[it] ?: Long.MIN_VALUE }))
+        }
+        val years = flights.map { Passport.year(it.flightDate) }.distinct()
+        assertEquals(true, years.size > 3)
+        for (year in years + listOf(null)) {
+            val taken = if (year == null) flights else flights.filter { Passport.year(it.flightDate) == year }
+            assertEquals("$year", afresh(year), Passport.home(taken, ref, year, now))
+        }
     }
 }

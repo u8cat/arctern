@@ -40,7 +40,11 @@ object FlightFields {
     private fun arrival(f: Flight): String =
         f.arrUtc?.let(::minute) ?: if (f.arrHour >= 0) "local ${f.arrLocalDate ?: ""} ${f.arrHour}:${f.arrMinute}" else ""
 
-    /** With both times known the duration follows from them, so it is not compared on its own. */
+    /**
+     * With both times known the duration follows from them, so it is not compared on its own. Only its minutes are
+     * compared: the same duration estimated on one side and given on the other is no conflict, and the side that is
+     * kept keeps its mark ([Flight.durationEstimated], copied with the minutes).
+     */
     private fun duration(f: Flight): String =
         if (FlightTimes.minutesBetween(f) != null) "" else f.durationMinutes.takeIf { it > 0 }?.toString() ?: ""
 
@@ -107,7 +111,9 @@ object FlightFields {
         )),
         Field(Key.NOTES, "Notes", listOf(text(Flight::notes, { copy(notes = it) }, String::trim))),
         Field(Key.DATA_SOURCE, "Data source", listOf(text(Flight::dataSource, { copy(dataSource = it) }, String::trim))),
-        Field(Key.DURATION, "Duration", listOf(Part(::duration) { to, from -> to.copy(durationMinutes = from.durationMinutes) })),
+        Field(Key.DURATION, "Duration", listOf(Part(::duration) { to, from ->
+            to.copy(durationMinutes = from.durationMinutes, durationEstimated = from.durationEstimated)
+        })),
     )
 
     /** Fields where the two flights differ at all, including where only one of them has a value. */

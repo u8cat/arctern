@@ -273,18 +273,46 @@ object Passport {
         val from = yearStart(year ?: Passport.year(taken.minOf { FlightTimes.departureOrDate(it) }))
         val until = minOf(now, year?.let { yearStart(it + 1) } ?: Long.MAX_VALUE)
         val stay = stays(taken, names, from, until, land, ref)
-        val places = HashMap<String, Airport?>()
-        fun place(code: String) = places.getOrPut(code) { ref?.airport(code)?.takeIf { it.lat != 0.0 || it.lon != 0.0 } }
-        fun around(code: String): Long {
-            val a = place(code)
-            return stay.entries.sumOf { (c, ms) ->
-                val near = c == code || a != null && place(c)?.let { b -> Enricher.geodesicKm(a.lat, a.lon, b.lat, b.lon) <= NEARBY_KM } == true
-                if (near) ms else 0L
-            }
-        }
+        val places = Places(ref)
+        // Each candidate's once: the comparisons below ask for both sides' again and again.
+        val around = candidates.associateWith { code -> stay.entries.sumOf { (c, ms) -> if (c == code || places.near(code, c)) ms else 0L } }
         val departures = taken.groupingBy { names.departure(it) }.eachCount()
         val lastOut = taken.groupBy { names.departure(it) }.mapValues { (_, l) -> l.maxOf { FlightTimes.departureOrDate(it) } }
-        return candidates.maxWithOrNull(compareBy({ around(it) }, { stay[it] ?: 0L }, { departures[it] ?: 0 }, { lastOut[it] ?: Long.MIN_VALUE }))
+        return candidates.maxWithOrNull(compareBy({ around.getValue(it) }, { stay[it] ?: 0L }, { departures[it] ?: 0 }, { lastOut[it] ?: Long.MIN_VALUE }))
+    }
+
+    /**
+     * Airports' places by code ([ref]'s; none at 0°, 0°, where one without coordinates sits) and the geodesic from one to
+     * another, each worked out once: a book asks about the same airports again and again, and the geodesic is iterative.
+     */
+    private class Places(private val ref: ReferenceData?) {
+        private val places = HashMap<String, Airport?>()
+        private val distances = HashMap<Pair<String, String>, Double>()
+
+        fun of(code: String): Airport? =
+            if (code in places) places[code] else ref?.airport(code)?.takeIf { it.lat != 0.0 || it.lon != 0.0 }.also { places[code] = it }
+
+        /**
+         * The geodesic from [a] to [b] in km, that way round (the other way it may differ in the last digit); null
+         * without both places.
+         */
+        fun km(a: String, b: String): Double? {
+            val p = of(a) ?: return null
+            val q = of(b) ?: return null
+            return distances.getOrPut(a to b) { Enricher.geodesicKm(p.lat, p.lon, q.lat, q.lon) }
+        }
+
+        /**
+         * Whether [b] is within [NEARBY_KM] of [a] ([km]); not without both places. A degree of latitude is at least
+         * 110.57 km (at the equator) and no way between two latitudes is shorter than the meridian's, so airports more
+         * than a degree apart north to south are farther, without working out the geodesic.
+         */
+        fun near(a: String, b: String): Boolean {
+            val p = of(a) ?: return false
+            val q = of(b) ?: return false
+            if (abs(p.lat - q.lat) > 1.0) return false
+            return km(a, b)?.let { it <= NEARBY_KM } == true
+        }
     }
 
     /** A land journey's distance by road or rail over the straight (great-circle) one (Newell 1980; Ballou et al. 2002). */
@@ -304,17 +332,14 @@ object Passport {
     /**
      * [waits] with each trip by land's end that has no stay of its own (no wait at it alone among [waits]) given its
      * [minimalStayDays] as a stay of its own, at most half the trip: the trip's first part at the airport arrived at, its
-     * last part at the one left from; the rest stays a trip by land for [splits]. Without the two airports' places, none.
+     * last part at the one left from; the rest stays a trip by land for [splits]. Without the two airports' [places], none.
      */
-    private fun withMinimalStays(waits: List<Wait>, ref: ReferenceData?): List<Wait> {
-        ref ?: return waits
+    private fun withMinimalStays(waits: List<Wait>, places: Places): List<Wait> {
         val own = waits.filter { it.at == it.next }.map { it.at }.toSet()
-        fun place(code: String) = ref.airport(code)?.takeIf { it.lat != 0.0 || it.lon != 0.0 }
         return waits.flatMap { w ->
             if (w.at == w.next || w.at.isEmpty() || w.next.isEmpty()) return@flatMap listOf(w)
-            val a = place(w.at); val b = place(w.next)
-            if (a == null || b == null) return@flatMap listOf(w)
-            val least = (minimalStayDays(Enricher.geodesicKm(a.lat, a.lon, b.lat, b.lon)) * DAY_MS).toLong()
+            val km = places.km(w.at, w.next) ?: return@flatMap listOf(w)
+            val least = (minimalStayDays(km) * DAY_MS).toLong()
             val half = (w.end - w.start) / 2
             val first = if (w.at in own) 0L else minOf(least, half)
             val last = if (w.next in own) 0L else minOf(least, half)
@@ -326,20 +351,14 @@ object Passport {
     /**
      * [waits] with each wait between two airports within [NEARBY_KM] of each other (landed at JFK, the next leg from
      * EWR) as stays, half at each: the traveler stayed around that city, not on a trip by land to estimate; so a city's
-     * airports have stays of their own when trips by land elsewhere are shared. Without the two airports' places, as is.
+     * airports have stays of their own when trips by land elsewhere are shared. Without the two airports' [places], as is.
      */
-    private fun withSameCityStays(waits: List<Wait>, ref: ReferenceData?): List<Wait> {
-        ref ?: return waits
-        fun place(code: String) = ref.airport(code)?.takeIf { it.lat != 0.0 || it.lon != 0.0 }
-        return waits.flatMap { w ->
-            if (w.at == w.next) return@flatMap listOf(w)
-            val a = place(w.at) ?: return@flatMap listOf(w)
-            val b = place(w.next) ?: return@flatMap listOf(w)
-            if (Enricher.geodesicKm(a.lat, a.lon, b.lat, b.lon) > NEARBY_KM) return@flatMap listOf(w)
+    private fun withSameCityStays(waits: List<Wait>, places: Places): List<Wait> =
+        waits.flatMap { w ->
+            if (w.at == w.next || !places.near(w.at, w.next)) return@flatMap listOf(w)
             val mid = w.start + (w.end - w.start) / 2
             listOf(Wait(w.at, w.at, w.start, mid), Wait(w.next, w.next, mid, w.end)).filter { it.end > it.start }
         }
-    }
 
     /** Most rounds of [splits]; they stop sooner once no airport's time moves by a minute. */
     internal const val SPLIT_ROUNDS = 1000
@@ -425,7 +444,8 @@ object Passport {
         fun add(code: String, start: Long, end: Long) {
             if (code.isNotEmpty() && end > start) stays[code] = (stays[code] ?: 0L) + (end - start)
         }
-        val waits = withMinimalStays(withSameCityStays(waits(flights, names, from, until, land), ref), ref)
+        val places = Places(ref)
+        val waits = withMinimalStays(withSameCityStays(waits(flights, names, from, until, land), places), places)
         val share = splits(waits).share
         waits.forEachIndexed { i, w ->
             if (w.at == w.next) add(w.at, w.start, w.end)

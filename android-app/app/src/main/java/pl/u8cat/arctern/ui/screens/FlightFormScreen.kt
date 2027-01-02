@@ -664,6 +664,11 @@ fun FlightFormScreen(
             if (same(FlightTimes.Kind.ACTUAL_ARRIVAL)) kept = kept.copy(actualArrUtc = editing.actualArrUtc, actualArrLocal = editing.actualArrLocal)
             if (same(FlightTimes.Kind.TAKEOFF)) kept = kept.copy(takeoffUtc = editing.takeoffUtc, takeoffLocal = editing.takeoffLocal)
             if (same(FlightTimes.Kind.LANDING)) kept = kept.copy(landingUtc = editing.landingUtc, landingLocal = editing.landingLocal)
+            // A given duration (typed, or from a file; not the app's estimate) stays while the date, the airports and
+            // every time are as they were: the form has no field for it, so it would otherwise be estimated afresh.
+            if (!editing.durationEstimated && editing.durationMinutes > 0 && FlightTimes.Kind.entries.all { same(it) }) {
+                kept = kept.copy(durationMinutes = editing.durationMinutes)
+            }
             kept
         }
         onSave(flight)
@@ -954,9 +959,9 @@ fun FlightFormScreen(
                         }
                     }
                 }
-                // Only letters, digits and "-", in capitals, as the Dashboard takes it ([codeTyped]).
+                // Only letters (of any alphabet), digits and "-", in capitals, as the Dashboard takes it ([bookingTyped]).
                 OutlinedTextField(
-                    value = shownBooking, onValueChange = { booking = codeTyped(it) }, label = { Text("Booking reference") },
+                    value = shownBooking, onValueChange = { booking = bookingTyped(it) }, label = { Text("Booking reference") },
                     singleLine = true, enabled = !inTrip,
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
                     modifier = Modifier.fillMaxWidth(),

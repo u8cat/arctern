@@ -2,6 +2,7 @@ package pl.u8cat.arctern.util
 
 import pl.u8cat.arctern.data.Aircraft
 import pl.u8cat.arctern.data.DashboardNotes
+import pl.u8cat.arctern.data.Enricher
 import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.FlightNote
 import pl.u8cat.arctern.data.LandTravel
@@ -277,7 +278,8 @@ object Backup {
 
     /**
      * Opens a backup ZIP, an airline icon pack or a seat map package, checking it is one this version understands. [ref]
-     * names the types of the flights of aircraft using seat maps from before the grid without a type of their own.
+     * names the types of the flights of aircraft using seat maps from before the grid without a type of their own, and
+     * judges the durations of a backup from before 0.1.8 ([Enricher.withOldDurationJudged]).
      */
     fun open(file: File, maxEntryBytes: Long = MAX_ENTRY_BYTES, ref: ReferenceData? = null): Archive {
         val zip = try {
@@ -313,7 +315,9 @@ object Backup {
             var connectionsKnown = true
             val flights = (if (iconsOnly) emptySequence() else manifest.objects("flights")).map { o ->
                 if (!o.has("grouped")) connectionsKnown = false
-                flightFromJson(o)
+                // A backup from before 0.1.8 doesn't say which durations the app estimated: judged once, by value, as the
+                // logbook's own were, whether it is restored or added.
+                flightFromJson(o).let { f -> if (ref != null && !o.has("durationEstimated")) Enricher.withOldDurationJudged(f, ref) else f }
             }.toList()
             val ids = flights.map { it.id }.toSet()
             val tracks = list("tracks").mapNotNull { t ->
@@ -620,6 +624,7 @@ object Backup {
         put("dataSource", f.dataSource)
         putIfKnown("depLocalDate", f.depLocalDate)
         putIfKnown("aircraftId", f.aircraftId)
+        put("durationEstimated", f.durationEstimated)
         if (f.payments.isNotEmpty()) put("payments", JSONArray().apply { f.payments.forEach { put(paymentToJson(it)) } })
     }
 
@@ -693,6 +698,8 @@ object Backup {
             dataSource = str("dataSource"),
             depLocalDate = long("depLocalDate"),
             aircraftId = long("aircraftId"),
+            // Missing (written before 0.1.8): given; a backup's are judged by value when opened to be restored ([open]).
+            durationEstimated = o.optBoolean("durationEstimated"),
             // Backups before 0.1.4 have one price and its currency instead. Their purchase date is the date of the
             // payments that have none.
             payments = (o.optJSONArray("payments")?.let { a -> (0 until a.length()).map { paymentFromJson(a.getJSONObject(it)) } }

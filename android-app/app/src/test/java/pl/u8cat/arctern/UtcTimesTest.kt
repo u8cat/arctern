@@ -324,8 +324,10 @@ class UtcTimesTest {
         val waiting = f.copy(scheduledEstimated = true, actualDepLocal = dep + 3_600_000L)
         assertTrue(FlightTimes.departureEstimated(waiting))
         assertFalse(FlightTimes.departureEstimated(waiting.copy(actualDepUtc = dep)))
-        // A duration without two known instants: from local clocks, a file, or the distance.
-        assertTrue(FlightTimes.durationEstimated(f.copy(depUtc = null, arrUtc = null, durationMinutes = 780)))
-        assertFalse(FlightTimes.durationEstimated(f.copy(depUtc = null, arrUtc = null, durationMinutes = 0)))
+        // A duration without two known instants: an estimate when the app made it (from local clocks whose zone is
+        // unknown, or the distance), not when it was given (typed, or a file's).
+        assertTrue(FlightTimes.durationEstimated(f.copy(depUtc = null, arrUtc = null, durationMinutes = 780, durationEstimated = true)))
+        assertFalse(FlightTimes.durationEstimated(f.copy(depUtc = null, arrUtc = null, durationMinutes = 780)))
+        assertFalse(FlightTimes.durationEstimated(f.copy(depUtc = null, arrUtc = null, durationMinutes = 0, durationEstimated = true)))
     }
 }

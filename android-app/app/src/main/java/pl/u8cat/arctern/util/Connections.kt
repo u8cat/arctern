@@ -1,5 +1,6 @@
 package pl.u8cat.arctern.util
 
+import pl.u8cat.arctern.data.Airport
 import pl.u8cat.arctern.data.Enricher
 import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.FlightTimes
@@ -31,7 +32,7 @@ import kotlin.math.roundToInt
  *   air, a cancelled flight with actual times or a track, departure and arrival at one airport, a payment up to
  *   [PAID_AFTER_DAYS] days after the flight date (time zones far apart can make it real), and an A seat that isn't a
  *   window seat. Money back (a negative payment) can come at any time;
- * - land travels ([landIssues]): an error for one that doesn't connect the legs around it.
+ * - land travels ([landIssues]): an error for one that doesn't connect the legs around it, in place or in time.
  */
 object Connections {
     const val IMPOSSIBLE_KMH = 200.0
@@ -92,43 +93,95 @@ object Connections {
 
     /**
      * A land travel that doesn't connect the legs around it ([landIssues]), always an error: it starts ([departure]) or
-     * ends at [at], but the leg before it arrived at, or the one after it leaves from, [there]; that leg is [flight], or
-     * a land travel when null.
+     * ends at [at], but the leg before it arrives at, or the one after it leaves from, [there]; that leg is [flight], or
+     * a land travel when null. With [time] and [otherTime], it is the times that don't connect instead: it leaves at
+     * [time] before the leg before it arrives ([otherTime]), or arrives at [time] after the leg after it leaves.
      */
-    data class LandIssue(val departure: Boolean, val at: String, val there: String, val flight: Flight?)
+    data class LandIssue(
+        val departure: Boolean,
+        val at: String,
+        val there: String,
+        val flight: Flight?,
+        val time: Long? = null,
+        val otherTime: Long? = null,
+    )
 
     /**
      * The land travels that don't connect the legs around them, by id: with the flights (not cancelled; a diverted one
      * arriving where it was diverted to) and the land travels in time order (a flight by [FlightTimes.departureOrDate], a
      * land travel by its departure; at the same moment a flight first), a land travel must leave from the airport the
-     * leg before it arrived at, and arrive at the one the leg after it leaves from: else the traveler would have been in
-     * two places. Codes as [Stats.AirportNames] has them (IATA, else ICAO). No leg on a side, or no code there: nothing
-     * to check on that side. Nothing else is checked: a land travel's times are the user's.
+     * leg before it arrives at, and arrive at the one the leg after it leaves from, or one within [Passport.NEARBY_KM] of
+     * it (the same city; positions from [ref], codes alone without it); and it can't leave before the leg before it
+     * arrives, or arrive after the leg after it leaves, where both times are known: else the traveler would have been in
+     * two places. Codes as [Stats.AirportNames] has them (IATA, else ICAO). No leg on a side, or no code there: no
+     * airport to check on that side. A flight with no departure instant (only a date, or local times whose zone isn't
+     * known) goes at the start of its date, but may leave any time that day: dated within a day of a land travel, it may
+     * come on either side of it, so that land travel isn't checked at all; a side whose leg is such a flight sharing its
+     * date with another isn't either (which of them comes last isn't known).
      */
-    fun landIssues(flights: List<Flight>, land: List<LandTravel>): Map<String, List<LandIssue>> {
+    fun landIssues(flights: List<Flight>, land: List<LandTravel>, ref: ReferenceData? = null): Map<String, List<LandIssue>> {
         if (land.isEmpty()) return emptyMap()
         val flown = flights.filter { !it.cancelled }
         val names = Stats.AirportNames(flown)
-        class Leg(val time: Long, val from: String, val to: String, val flight: Flight?, val travel: LandTravel?)
+        // [date]: the day its airports are looked up on; [leaves] and [arrives]: its instants, where known (a flight's at
+        // the gate, else on the runway, else as planned).
+        class Leg(
+            val time: Long, val from: String, val to: String, val date: Long, val leaves: Long?, val arrives: Long?,
+            val flight: Flight?, val travel: LandTravel?,
+        )
         val legs = (flown.map { f ->
             val landed = f.divertedTo.trim().takeIf { it.isNotEmpty() }?.let { names.of(it, "") } ?: names.arrival(f)
-            Leg(FlightTimes.departureOrDate(f), names.departure(f), landed, f, null)
-        } + land.map { t -> Leg(t.departureUtc, names.of(t.departureIata, t.departureIcao), names.of(t.arrivalIata, t.arrivalIcao), null, t) })
-            .sortedWith(compareBy({ it.time }, { if (it.travel == null) 0 else 1 }, { it.travel?.id.orEmpty() }))
+            Leg(FlightTimes.departureOrDate(f), names.departure(f), landed, f.flightDate,
+                f.actualDepUtc ?: f.takeoffUtc ?: f.depUtc, f.actualArrUtc ?: f.landingUtc ?: f.arrUtc, f, null)
+        } + land.map { t ->
+            Leg(t.departureUtc, names.of(t.departureIata, t.departureIcao), names.of(t.arrivalIata, t.arrivalIcao), t.travelDate,
+                t.departureUtc, t.arrivalUtc, null, t)
+        }).sortedWith(compareBy({ it.time }, { if (it.travel == null) 0 else 1 }, { it.travel?.id.orEmpty() }))
+        val unordered = flown.filter { FlightTimes.effectiveDeparture(it) == null }
+        val sharedDates = unordered.groupingBy { it.flightDate }.eachCount().filterValues { it > 1 }.keys
+        fun known(leg: Leg): Boolean {
+            val f = leg.flight ?: return true
+            return FlightTimes.effectiveDeparture(f) != null || f.flightDate !in sharedDates
+        }
+        val places = HashMap<Pair<String, Long>, Airport?>()
+        fun place(code: String, date: Long) = places.getOrPut(code to date) {
+            LandTravels.airport(ref, code, date)?.takeIf { it.lat != 0.0 || it.lon != 0.0 }
+        }
+        // The same airport, or one of the same city: landed at LHR, on by train from LCY.
+        fun connects(a: String, aDate: Long, b: String, bDate: Long): Boolean {
+            if (a.isEmpty() || b.isEmpty() || a == b) return true
+            val p = place(a, aDate) ?: return false
+            val q = place(b, bDate) ?: return false
+            return Enricher.geodesicKm(p.lat, p.lon, q.lat, q.lon) <= Passport.NEARBY_KM
+        }
         val out = HashMap<String, MutableList<LandIssue>>()
         legs.forEachIndexed { i, leg ->
             val t = leg.travel ?: return@forEachIndexed
-            val before = legs.getOrNull(i - 1)
-            if (before != null && before.to.isNotEmpty() && leg.from.isNotEmpty() && before.to != leg.from) {
-                out.getOrPut(t.id) { mutableListOf() } += LandIssue(true, leg.from, before.to, before.flight)
+            // Its dates (the departure's local one, and UTC's at each end), a day either side.
+            val first = minOf(t.travelDate, Math.floorDiv(t.departureUtc, DAY) * DAY) - DAY
+            val last = Math.floorDiv(maxOf(t.departureUtc, t.arrivalUtc), DAY) * DAY + DAY
+            if (unordered.any { it.flightDate in first..last }) return@forEachIndexed
+            val found = mutableListOf<LandIssue>()
+            legs.getOrNull(i - 1)?.takeIf(::known)?.let { before ->
+                if (!connects(before.to, before.date, leg.from, leg.date)) found += LandIssue(true, leg.from, before.to, before.flight)
+                val arrived = before.arrives
+                if (arrived != null && t.departureUtc < arrived) {
+                    found += LandIssue(true, leg.from, before.to, before.flight, t.departureUtc, arrived)
+                }
             }
-            val after = legs.getOrNull(i + 1)
-            if (after != null && after.from.isNotEmpty() && leg.to.isNotEmpty() && after.from != leg.to) {
-                out.getOrPut(t.id) { mutableListOf() } += LandIssue(false, leg.to, after.from, after.flight)
+            legs.getOrNull(i + 1)?.takeIf(::known)?.let { after ->
+                if (!connects(leg.to, leg.date, after.from, after.date)) found += LandIssue(false, leg.to, after.from, after.flight)
+                val leaves = after.leaves
+                if (leaves != null && t.arrivalUtc > leaves) {
+                    found += LandIssue(false, leg.to, after.from, after.flight, t.arrivalUtc, leaves)
+                }
             }
+            if (found.isNotEmpty()) out[t.id] = found
         }
         return out
     }
+
+    private const val DAY = 86_400_000L
 
     /** The marker to show: error for any error, warning unless the user confirmed the flight, else null. */
     fun marker(f: Flight, issues: List<Issue>?): Level? = when {

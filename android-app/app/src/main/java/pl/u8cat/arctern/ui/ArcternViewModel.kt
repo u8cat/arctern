@@ -324,14 +324,18 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
     /**
      * Converts local times kept while an airport's time zone was unknown (and all times after the v2 migration) to
      * UTC, now that the reference data may know the zone, and brings distances (WGS-84 geodesic since app 0.1.1) and
-     * durations estimated without the taxiing up to date; names stay as stored (see [Enricher.refreshDerived]). A no-op
-     * for flights that are already up to date.
+     * the durations the app estimated from them up to date; names stay as stored (see [Enricher.refreshDerived]). Once
+     * after the v7 migration, the durations stored before it are judged by their values ([AppDatabase.DURATIONS_PENDING]),
+     * the mark removed only when that is done. A no-op for flights that are already up to date.
      */
     private suspend fun resolvePendingTimes(ref: ReferenceData) {
+        val prefs = getApplication<Application>().getSharedPreferences(AppDatabase.DATA_UPDATES, Context.MODE_PRIVATE)
+        val legacy = prefs.getBoolean(AppDatabase.DURATIONS_PENDING, false)
         val changed = withContext(Dispatchers.Default) {
-            repo.getAll().mapNotNull { f -> Enricher.refreshDerived(f, ref).takeIf { it != f } }
+            repo.getAll().mapNotNull { f -> Enricher.refreshDerived(f, ref, legacy).takeIf { it != f } }
         }
         if (changed.isNotEmpty()) repo.updateAll(changed)
+        if (legacy) prefs.edit { remove(AppDatabase.DURATIONS_PENDING) }
     }
 
     private suspend fun ensureRef(): ReferenceData =
@@ -688,9 +692,12 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         .map { (list, ref, t) -> if (ref == null) emptyMap() else Connections.check(list, ref, t) }
         .flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
-    /** The land travels that don't connect the legs around them, by id ([Connections.landIssues]): errors each. */
+    /**
+     * The land travels that don't connect the legs around them, by id ([Connections.landIssues]): errors each. None until
+     * the reference data is read, as [flightIssues]: without the airports' places, a city's other airport would be one.
+     */
     val landIssues: StateFlow<Map<String, List<Connections.LandIssue>>> =
-        combine(flights, landTravels) { f, l -> Connections.landIssues(f, l) }
+        combine(flights, landTravels, refData) { f, l, ref -> if (ref == null) emptyMap() else Connections.landIssues(f, l, ref) }
             .flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
     /** Milestones of the flights taken, oldest first (see [Milestones]); again when the codeshare setting changes. */
@@ -895,16 +902,16 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
             // resolved (below).
             val flights = archive.flights
             // A backup from before 0.1.4 has prices but no payment methods or aircraft: those of the user's are kept.
+            // The land travels in the flights' transaction: the logbook is all the backup's, or left as it was.
             val maps = if (!archive.hasBook) {
-                repo.replaceAll(repo.adopt(flights, archive.book))
+                repo.replaceAll(repo.adopt(flights, archive.book), archive.landTravels)
                 0
             } else {
-                val stored = repo.replaceLogbook(flights, archive.book, archive.aircraft, archive.seatMaps)
+                val stored = repo.replaceLogbook(flights, archive.book, archive.aircraft, archive.seatMaps, archive.landTravels)
                 for (a in archive.aircraft) if (a.photo.isNotEmpty()) withContext(Dispatchers.IO) { archive.photo(a) }?.let { repo.setPhoto(a.id, it, a.photoCredit) }
                 repo.deleteBareAircraft() // after the photos, which keep an aircraft of nothing else
                 stored
             }
-            repo.replaceLandTravels(archive.landTravels)
             resolvePendingTimes(ref) // codes, names and times brought up to date now, not at the next start
             // Judged on UTC times: a backup from before 0.1.1 holds local ones, which only now are converted.
             if (!archive.connectionsKnown) applyConnectionRule()

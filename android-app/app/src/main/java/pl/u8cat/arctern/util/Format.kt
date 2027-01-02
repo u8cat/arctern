@@ -151,7 +151,7 @@ object Format {
         return if (text != "—" && FlightTimes.isEstimated(f, kind)) "~$text" else text
     }
 
-    /** The flight's duration, with "~" in front when it follows from an estimated time. */
+    /** The flight's duration, with "~" in front when it is an estimate ([FlightTimes.durationEstimated]). */
     fun flightDuration(f: Flight): String {
         val text = duration(f.durationMinutes)
         return if (text != "—" && FlightTimes.durationEstimated(f)) "~$text" else text

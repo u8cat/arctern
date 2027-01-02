@@ -101,6 +101,8 @@ internal fun LandTravelFormScreen(
     var depTime by rememberSaveable { mutableStateOf(clockText(depAtStart?.second)) }
     var arrDate by rememberSaveable { mutableStateOf(arrAtStart?.first) }
     var arrTime by rememberSaveable { mutableStateOf(clockText(arrAtStart?.second)) }
+    // Whether the arrival's date was picked for it (a stored one's counts): until then it follows the departure's.
+    var arrDatePicked by rememberSaveable { mutableStateOf(arrAtStart != null) }
 
     val airportOpts = remember(ref) { airportSuggestions(ref) }
     val fromCode = fieldCode(from)
@@ -114,10 +116,13 @@ internal fun LandTravelFormScreen(
         val minutes = parseClock(time) ?: return null
         return date?.let { LandTravels.instant(it, minutes, zone) }
     }
+    // An airport left as it was: its code, however the field shows it (picked again from the list, typed in lower case).
+    val fromSame = editing != null && fromCode == fromShown
+    val toSame = editing != null && toCode == toShown
     // An end left as it was, at an airport left as it was, keeps exactly its stored instant (read again from its clock,
     // a time in the hour the clocks went back could move).
-    val depSame = editing != null && from == fromShown && depDate == depAtStart?.first && depTime == clockText(depAtStart?.second)
-    val arrSame = editing != null && to == toShown && arrDate == arrAtStart?.first && arrTime == clockText(arrAtStart?.second)
+    val depSame = fromSame && depDate == depAtStart?.first && depTime == clockText(depAtStart?.second)
+    val arrSame = toSame && arrDate == arrAtStart?.first && arrTime == clockText(arrAtStart?.second)
     val departure = if (depSame) editing!!.departureUtc else instant(depDate, depTime, depZone)
     val arrival = if (arrSame) editing!!.arrivalUtc else instant(arrDate, arrTime, arrZone)
     val problem = LandTravels.problem(fromAirport, toAirport, departure, arrival)
@@ -131,17 +136,15 @@ internal fun LandTravelFormScreen(
         val arr = arrival ?: return null
         val a = fromAirport ?: return null
         val b = toAirport ?: return null
-        val keepFrom = editing != null && from == fromShown
-        val keepTo = editing != null && to == toShown
         return LandTravel(
             id = editing?.id ?: newId,
             // The departure's local date, whatever the time mode (UTC only where the airport's zone is unknown).
             travelDate = if (depSame) editing!!.travelDate else LandTravels.travelDate(dep, LandTravels.zone(a, utc = false)),
-            departureIata = if (keepFrom) editing!!.departureIata else a.iata,
-            departureIcao = if (keepFrom) editing!!.departureIcao else a.icao,
+            departureIata = if (fromSame) editing!!.departureIata else a.iata,
+            departureIcao = if (fromSame) editing!!.departureIcao else a.icao,
             departureUtc = dep,
-            arrivalIata = if (keepTo) editing!!.arrivalIata else b.iata,
-            arrivalIcao = if (keepTo) editing!!.arrivalIcao else b.icao,
+            arrivalIata = if (toSame) editing!!.arrivalIata else b.iata,
+            arrivalIcao = if (toSame) editing!!.arrivalIcao else b.icao,
             arrivalUtc = arr,
         )
     }
@@ -153,11 +156,12 @@ internal fun LandTravelFormScreen(
     // Whether it connects the legs around it, as it would be saved.
     val current = if (problem == null) draft() else null
     val issues = remember(current, flights, others) {
-        current?.let { t -> Connections.landIssues(flights, others.filter { it.id != t.id } + t)[t.id] }.orEmpty()
+        current?.let { t -> Connections.landIssues(flights, others.filter { it.id != t.id } + t, ref)[t.id] }.orEmpty()
     }
 
-    // What the form holds, to tell a change before leaving; kept in saved state with the form.
-    val formNow = listOf(from, to, depDate, depTime, arrDate, arrTime)
+    // What the form holds, to tell a change before leaving; kept in saved state with the form. The airports by their
+    // codes: one picked again, or typed otherwise, is no change.
+    val formNow = listOf(fromCode, toCode, depDate, depTime, arrDate, arrTime)
     val formAtStart = rememberSaveable { ArrayList(formNow) }
     var leaving by remember { mutableStateOf(false) }
     // Read when leaving, not captured: Back's handler can be one from an earlier composition, which saw the form unchanged.
@@ -206,10 +210,11 @@ internal fun LandTravelFormScreen(
             onPicked = { picked ->
                 if (departing) {
                     // The arrival's date follows until one is picked for it: most journeys by land arrive the same day.
-                    if (arrDate == null) arrDate = picked
+                    if (!arrDatePicked) arrDate = picked
                     depDate = picked
                 } else {
                     arrDate = picked
+                    arrDatePicked = true
                 }
             },
             onDismiss = { pickingDate = null },
@@ -265,7 +270,7 @@ internal fun LandTravelFormScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     IssueMarker(Connections.Level.ERROR, Modifier.padding(top = 1.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        issues.forEach { Text(LandTravels.issueText(it), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
+                        issues.forEach { Text(LandTravels.issueText(it, ref, timeInUtc), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
                     }
                 }
             }

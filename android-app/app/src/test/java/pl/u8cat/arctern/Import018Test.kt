@@ -17,9 +17,10 @@ import java.time.Instant
 import kotlin.math.roundToInt
 
 /**
- * Two minor issues fixed: a duration estimated without the taxiing from an older distance is found at start-up too, and
- * a logbook's own CSV export read back finds its flights under their stored airline names when the file names the same
- * airline otherwise. Made-up airlines and flights only.
+ * Two minor issues fixed: a duration estimated without the taxiing is found by the one-time judging of unmarked
+ * durations only at its exact value (one a minute or two off is a file's), and a logbook's own CSV export read back finds
+ * its flights under their stored airline names when the file names the same airline otherwise. Made-up airlines and
+ * flights only.
  */
 class Import018Test {
 
@@ -28,7 +29,7 @@ class Import018Test {
 
     private fun airOnly(km: Double) = (km / 800.0 * 60.0).roundToInt()
 
-    // --- A duration estimated without the taxiing, from an older distance ---
+    // --- A duration estimated without the taxiing ---
 
     /** A made-up airport on the equator, where the distance between two is exactly 6,378.137 km times the angle. */
     private fun equator(code: String, lon: Double) = Airport(code, "X$code", "$code Field", code, "Nowhere", 0.0, lon)
@@ -39,40 +40,39 @@ class Import018Test {
     private val typed = Flight(id = "1", flightDate = day("2019-04-01"), departureIata = "XAA", arrivalIata = "XBB")
 
     @Test
-    fun anEstimateFromAnOlderDistance_isEstimatedAgain_once() {
-        val then = refWith(13.0) // 333.96 km: 25 minutes in the air
-        val moved = refWith(13.2) // XBB since placed farther: 356.22 km, 27 minutes
-        val oldAir = airOnly(Enricher.enrich(typed, then).distance)
-        // Stored back then as the time in the air alone; a later start-up brought only its distance up to date.
-        val stored = Enricher.enrich(typed, moved).copy(durationMinutes = oldAir)
-        assertEquals(25, oldAir)
-        assertEquals(27, airOnly(stored.distance))
-        val estimate = Enricher.estimatedMinutes(stored.distance, "XAA", "XBB", moved.taxiTimes)
-        assertEquals(Enricher.enrich(typed, moved).durationMinutes, estimate)
-
-        val refreshed = Enricher.refreshDerived(stored, moved)
+    fun anEstimateWithoutTheTaxiing_isEstimatedAgainInTheOneTimeJudging_onlyAtItsExactValue() {
+        val moved = refWith(13.2) // 356.22 km: 27 minutes in the air
+        val now = Enricher.enrich(typed, moved)
+        assertEquals(27, airOnly(now.distance))
+        val estimate = Enricher.estimatedMinutes(now.distance, "XAA", "XBB", moved.taxiTimes)
+        assertEquals(now.durationMinutes, estimate)
+        // Stored as the time in the air alone (as estimates once were), unmarked: estimated again when judged, once.
+        val stored = now.copy(durationMinutes = 27, durationEstimated = false)
+        val refreshed = Enricher.refreshDerived(stored, moved, legacy = true)
         assertEquals(estimate, refreshed.durationMinutes)
-        assertEquals(refreshed, Enricher.refreshDerived(refreshed, moved)) // once: a new estimate isn't found again
-        // Two minutes over is one too; a duration 3 minutes off stays.
-        assertEquals(estimate, Enricher.refreshDerived(stored.copy(durationMinutes = 29), moved).durationMinutes)
-        val farther = refWith(13.3) // 367.35 km: 28 minutes
-        val off = Enricher.enrich(typed, farther).copy(durationMinutes = oldAir)
-        assertEquals(28, airOnly(off.distance))
-        assertEquals(oldAir, Enricher.refreshDerived(off, farther).durationMinutes)
+        assertTrue(refreshed.durationEstimated)
+        assertEquals(refreshed, Enricher.refreshDerived(refreshed, moved))
+        // Any other start-up pass leaves an unmarked duration as it is.
+        assertEquals(stored, Enricher.refreshDerived(stored, moved))
+        // A minute or two off (a file's duration) stays as it is, judged or not.
+        for (d in listOf(25, 26, 28, 29)) {
+            assertEquals(d, Enricher.refreshDerived(stored.copy(durationMinutes = d), moved, legacy = true).durationMinutes)
+        }
     }
 
     @Test
     fun aDurationNearTheTimeInTheAir_staysWhereItIsMeasured_orGiven() {
         val moved = refWith(13.2)
-        val stored = Enricher.enrich(typed, moved).copy(durationMinutes = 26)
+        val stored = Enricher.enrich(typed, moved).copy(durationMinutes = 26, durationEstimated = false)
         // Both scheduled clocks (the zones unknown): the duration is theirs.
         val clocks = stored.copy(depHour = 10, depMinute = 0, arrHour = 10, arrMinute = 26)
-        assertEquals(26, Enricher.refreshDerived(clocks, moved).durationMinutes)
+        assertEquals(26, Enricher.refreshDerived(clocks, moved, legacy = true).durationMinutes)
         // Measured between times.
         val measured = stored.copy(depUtc = utc("2019-04-01T07:00:00Z"), arrUtc = utc("2019-04-01T07:26:00Z"))
         assertEquals(26, Enricher.refreshDerived(measured, moved).durationMinutes)
-        // Given in a file or the form: kept as given; only the start-up pass estimates stored ones again.
+        // Given in a file or the form: kept as given; only a duration the app estimated is estimated again.
         assertEquals(26, Enricher.enrich(stored, moved).durationMinutes)
+        assertEquals(49, Enricher.enrich(stored.copy(durationEstimated = true), moved).durationMinutes)
     }
 
     // --- Airline names read back from a CSV file ---

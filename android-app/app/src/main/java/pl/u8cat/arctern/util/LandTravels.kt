@@ -139,12 +139,15 @@ object LandTravels {
     }
 
     /**
-     * Where the form's pickers start for a new land travel: the latest arrival by [now] of [flights] (not cancelled) at
+     * Where the form's pickers start for a new land travel: the latest arrival by [now] of [flights] (not cancelled, and
+     * left by then as the time rules have it, [FlightTimes.departedBy]: one with only a date once its date is over) at
      * the airport [code] (IATA or ICAO) when one arrived there, else of any; null when none has arrived by then. A
      * journey by land most often starts from where a flight landed.
      */
     fun startNear(flights: List<Flight>, code: String, now: Long): Long? {
-        val arrived = flights.filter { !it.cancelled }.mapNotNull { f -> arrival(f).takeIf { it <= now }?.let { f to it } }
+        // Left first: a flight with only a date would otherwise count as arrived in its date's first hours ([arrival]).
+        val arrived = flights.filter { !it.cancelled && FlightTimes.departedBy(it, now) }
+            .mapNotNull { f -> arrival(f).takeIf { it <= now }?.let { f to it } }
         val c = code.trim().uppercase(Locale.ROOT)
         val there = if (c.isEmpty()) emptyList() else arrived.filter { (f, _) ->
             f.arrivalIata.equals(c, ignoreCase = true) || f.arrivalIcao.equals(c, ignoreCase = true)
@@ -153,12 +156,30 @@ object LandTravels {
     }
 
     /**
-     * Why a land travel doesn't connect the legs around it ([Connections.landIssues]), for the user: "This land travel
-     * starts at LHR, but the flight before it landed at AMS."
+     * Why a land travel doesn't connect the legs around it ([Connections.landIssues]), for the user, in the present tense
+     * (the legs may be still to come): "This land travel starts at LHR, but the flight before it lands at AMS." Times
+     * ("This land travel leaves at 09:00, but the flight before it arrives at 10:30.") are both on the clocks of the land
+     * travel's end ([ref] for its zone), or in UTC ([utc], or where that zone is unknown, said so), with their dates
+     * when these differ.
      */
-    fun issueText(i: Connections.LandIssue): String {
+    fun issueText(i: Connections.LandIssue, ref: ReferenceData? = null, utc: Boolean = false): String {
         val leg = if (i.flight != null) "flight" else "land travel"
-        return if (i.departure) "This land travel starts at ${i.at}, but the $leg before it ${if (i.flight != null) "landed" else "ended"} at ${i.there}."
+        val mine = i.time
+        val theirs = i.otherTime
+        if (mine != null && theirs != null) {
+            val a = airport(ref, i.at, Math.floorDiv(mine, DAY) * DAY)
+            val clocks = zone(a, utc)
+            val marked = !utc && FlightTimes.zoneOf(a) == null
+            val (myDate, myMinutes) = wall(mine, clocks)
+            val (theirDate, theirMinutes) = wall(theirs, clocks)
+            fun text(date: Long, minutes: Int) = Format.time(minutes / 60, minutes % 60) + (if (marked) " UTC" else "") +
+                if (myDate != theirDate) " on ${Format.dateShort(date)}" else ""
+            val at = text(myDate, myMinutes)
+            val other = text(theirDate, theirMinutes)
+            return if (i.departure) "This land travel leaves at $at, but the $leg before it arrives at $other."
+            else "This land travel arrives at $at, but the $leg after it leaves at $other."
+        }
+        return if (i.departure) "This land travel starts at ${i.at}, but the $leg before it ${if (i.flight != null) "lands" else "ends"} at ${i.there}."
         else "This land travel ends at ${i.at}, but the $leg after it ${if (i.flight != null) "leaves from" else "starts at"} ${i.there}."
     }
 
