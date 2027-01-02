@@ -71,6 +71,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -107,6 +108,8 @@ import pl.u8cat.arctern.util.ExchangeRates
 import pl.u8cat.arctern.util.Format
 import pl.u8cat.arctern.util.TimeMode
 import pl.u8cat.arctern.util.Units
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.text.Normalizer
 import java.util.Calendar
 import java.util.Locale
@@ -168,7 +171,7 @@ internal fun AutoCompleteField(
             modifier = Modifier.widthIn(min = fieldWidth),
             matchTextFieldWidth = false,
         ) {
-            val options = rankedSuggestions(suggestions, value)
+            val options = remember(suggestions, value) { rankedSuggestions(suggestions, value) }
             if (options.isEmpty()) {
                 DropdownMenuItem(
                     text = { Text("No matches", color = MaterialTheme.colorScheme.onSurfaceVariant) },
@@ -199,37 +202,109 @@ internal fun AutoCompleteField(
  */
 internal fun rankedSuggestions(suggestions: List<String>, query: String, max: Int = MAX_SUGGESTIONS): List<String> {
     val q = query.trim()
-    if (q.isEmpty()) return suggestions.take(max)
+    if (q.isEmpty() || max <= 0) return suggestions.take(max)
     val upper = searchKey(q)
-    return suggestions
-        .mapNotNull { label ->
-            val li = searchKey(label)
-            if (!li.contains(upper)) {
-                null
-            } else {
-                val code = li.substringBefore(" · ")
-                val name = li.substringAfter(" · ")
-                val rank = when {
-                    code == upper -> 0
-                    code.startsWith(upper) -> 1
-                    li.startsWith(upper) -> 2
-                    name == upper -> 3
-                    name.startsWith(upper) -> 4
-                    else -> 5
-                }
-                // Names starting with the query: the fewer words they add to it, the shorter, the sooner.
-                val words = if (rank == 4) name.split(' ').count { it.isNotEmpty() } else 0
-                val length = if (rank == 4) name.length else 0
-                RankedSuggestion(label, rank, words, length)
-            }
+    val keys = SearchKeys.of(suggestions)
+    // The best [max] so far, the best first: kept while going through the list, not every match sorted. One ranked the
+    // same as another goes after it, as a stable sort would put it.
+    val best = ArrayList<RankedSuggestion>(max + 1)
+    for (i in suggestions.indices) {
+        val li = keys[i]
+        if (!li.contains(upper)) continue
+        val code = li.substringBefore(" · ")
+        val name = li.substringAfter(" · ")
+        val rank = when {
+            code == upper -> 0
+            code.startsWith(upper) -> 1
+            li.startsWith(upper) -> 2
+            name == upper -> 3
+            name.startsWith(upper) -> 4
+            else -> 5
         }
-        .sortedWith(compareBy({ it.rank }, { it.words }, { it.length }, { it.label }))
-        .take(max)
-        .map { it.label }
+        // Names starting with the query: the fewer words they add to it, the shorter, the sooner.
+        val words = if (rank == 4) name.split(' ').count { it.isNotEmpty() } else 0
+        val length = if (rank == 4) name.length else 0
+        val r = RankedSuggestion(suggestions[i], rank, words, length)
+        if (best.size == max && SUGGESTION_ORDER.compare(r, best[max - 1]) >= 0) continue
+        var at = best.size
+        while (at > 0 && SUGGESTION_ORDER.compare(r, best[at - 1]) < 0) at--
+        best.add(at, r)
+        if (best.size > max) best.removeAt(max)
+    }
+    return best.map { it.label }
 }
 
 /** A suggestion with what [rankedSuggestions] sorts it by. */
 private class RankedSuggestion(val label: String, val rank: Int, val words: Int, val length: Int)
+
+private val SUGGESTION_ORDER = compareBy<RankedSuggestion>({ it.rank }, { it.words }, { it.length }, { it.label })
+
+/**
+ * The [searchKey]s of the lists suggested from lately, by list (the same object, of the same size): each label's key is
+ * worked out once, not at each letter typed. The lists made for the forms ([SuggestionLists]) have theirs made with them.
+ */
+internal object SearchKeys {
+    private val lists = ArrayDeque<Pair<List<String>, Array<String>>>()
+
+    @Synchronized
+    fun of(labels: List<String>): Array<String> {
+        for ((list, keys) in lists) if (list === labels && keys.size == labels.size) return keys
+        val keys = Array(labels.size) { searchKey(labels[it]) }
+        lists.addFirst(labels to keys)
+        if (lists.size > 12) lists.removeLast()
+        return keys
+    }
+}
+
+/** Which of the reference data's lists a field suggests from ([SuggestionLists]). */
+internal enum class Suggest { AIRPORTS, AIRLINES, TYPES }
+
+/**
+ * The lists the forms suggest from ([airportSuggestions], [airlineSuggestions], the aircraft types), made once per
+ * reference data (the airlines once per flight date too; the last few kept), with their search keys ([SearchKeys]).
+ */
+internal object SuggestionLists {
+    private var ref: ReferenceData? = null
+    private val lists = object : LinkedHashMap<Pair<Suggest, Long?>, List<String>>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<Suggest, Long?>, List<String>>?): Boolean = size > 8
+    }
+
+    /** The list if made already, else null. */
+    @Synchronized
+    fun ready(kind: Suggest, ref: ReferenceData?, date: Long? = null): List<String>? =
+        if (ref == null || ref !== this.ref) null else lists[kind to date]
+
+    /** The list, made now if need be (a moment for the airports: call off the main thread). */
+    fun of(kind: Suggest, ref: ReferenceData, date: Long? = null): List<String> {
+        ready(kind, ref, date)?.let { return it }
+        val list = when (kind) {
+            Suggest.AIRPORTS -> airportSuggestions(ref)
+            Suggest.AIRLINES -> airlineSuggestions(ref, date)
+            Suggest.TYPES -> typeSuggestions(planeSuggestions(ref))
+        }
+        SearchKeys.of(list)
+        synchronized(this) {
+            if (this.ref !== ref) {
+                this.ref = ref
+                lists.clear()
+            }
+            return lists.getOrPut(kind to date) { list }
+        }
+    }
+}
+
+/**
+ * A list of [kind] to suggest from for a flight on [date] (the airlines; null: today's), made off the main thread
+ * ([SuggestionLists]): at once when made before, else empty for the moment it takes.
+ */
+@Composable
+internal fun suggestionsOf(kind: Suggest, ref: ReferenceData?, date: Long? = null): List<String> {
+    val list by produceState(SuggestionLists.ready(kind, ref, date) ?: emptyList(), kind, ref, date) {
+        value = if (ref == null) emptyList()
+        else SuggestionLists.ready(kind, ref, date) ?: withContext(Dispatchers.Default) { SuggestionLists.of(kind, ref, date) }
+    }
+    return list
+}
 
 /**
  * [text] as typed text is matched with it: in capitals, without accents or other marks, and letters that have none to
@@ -393,6 +468,20 @@ internal fun currencySuggestions(used: List<String>): List<String> {
         .mapNotNull { code -> all[code]?.let { "$code · ${it.getDisplayName(Locale.ENGLISH)}" } }
 }
 
+/** The currency list last made ([currencySuggestions]) and the logbook's currencies it was made for. */
+@Volatile
+private var lastCurrencies: Pair<List<String>, List<String>>? = null
+
+/** [currencySuggestions] of [used], made off the main thread: at once when made for the same currencies before. */
+@Composable
+private fun currencySuggestionsOf(used: List<String>): List<String> {
+    val list by produceState(lastCurrencies?.takeIf { it.first == used }?.second ?: emptyList(), used) {
+        value = lastCurrencies?.takeIf { it.first == used }?.second
+            ?: withContext(Dispatchers.Default) { currencySuggestions(used).also { SearchKeys.of(it); lastCurrencies = used to it } }
+    }
+    return list
+}
+
 private val cabinClassOptions = listOf("Economy", "Premium Economy", "Business", "First", "Private")
 private val seatTypeOptions = listOf("Window", "Middle", "Aisle")
 private val flightReasonOptions = listOf("Leisure", "Business", "Crew", "Other")
@@ -502,10 +591,11 @@ fun FlightFormScreen(
     val operatingDigitsShown = remember(editing) { editing?.operatingFlightNumber?.let { flightDigitsOf(it) } ?: "" }
     var operatingDigits by rememberSaveable { mutableStateOf(operatingDigitsShown) }
 
-    val airportOpts = remember(ref) { ref?.let { airportSuggestions(it) } ?: emptyList() }
+    // The lists to pick from, made off the main thread (once per reference data: [SuggestionLists]).
+    val airportOpts = suggestionsOf(Suggest.AIRPORTS, ref)
     // The airlines of the flight's date: ended ones too, under the name they had then.
-    val airlineOpts = remember(ref, flightDate) { ref?.let { airlineSuggestions(it, flightDate) } ?: emptyList() }
-    val currencyOpts = remember(usedCurrencies) { currencySuggestions(usedCurrencies) }
+    val airlineOpts = suggestionsOf(Suggest.AIRLINES, ref, flightDate)
+    val currencyOpts = currencySuggestionsOf(usedCurrencies)
     // The airline code before the flight number's digits: while the airline field is as it was, the one the flight
     // number had, else the flight's airline code; once changed, the airline's picked (or typed as a code), none for a
     // name without one.
@@ -523,7 +613,7 @@ fun FlightFormScreen(
     val operatingNumber = if (operatingDigits.isEmpty() || operatingAirline.isBlank()) "" else operatingDesignator + operatingDigits
     // The price's currency as a code: picked from the list, or typed ("eur"); blank when what is typed isn't one.
     fun currencyCode(): String = priceCurrency.trim().uppercase(Locale.ROOT).takeIf { it.matches(Regex("[A-Z]{3}")) }.orEmpty()
-    val planeOpts = remember(ref) { ref?.let { typeSuggestions(planeSuggestions(it)) } ?: emptyList() }
+    val planeOpts = suggestionsOf(Suggest.TYPES, ref)
 
     fun zoneOf(text: String): ZoneId? {
         val code = fieldCode(text).takeIf { it.isNotEmpty() } ?: return null

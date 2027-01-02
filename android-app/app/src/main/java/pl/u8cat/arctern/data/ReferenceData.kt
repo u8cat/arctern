@@ -6,7 +6,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
+import java.io.Reader
+import java.io.StringReader
 import java.time.LocalDate
 import java.time.ZoneOffset
 import java.util.Locale
@@ -157,9 +160,15 @@ class ReferenceData(
         code?.let { planes[it.uppercase(Locale.ROOT)] }
 
     fun airlineByName(name: String?): Airline? =
-        name?.takeIf { it.isNotEmpty() }?.let { n ->
-            airlines.values.firstOrNull { it.name.equals(n, ignoreCase = true) }
-        }
+        name?.takeIf { it.isNotEmpty() }?.let { n -> airlinesByName[nameKey(n)] }
+
+    /**
+     * [airlines] by name, case aside ([nameKey]): for each name the first in [airlines]' order, the one a search through
+     * them all found first.
+     */
+    private val airlinesByName: Map<String, Airline> by lazy {
+        HashMap<String, Airline>().also { out -> for (a in airlines.values) out.putIfAbsent(nameKey(a.name), a) }
+    }
 
     fun planeByName(name: String?): Plane? =
         name?.takeIf { it.isNotEmpty() }?.let { n ->
@@ -172,6 +181,16 @@ class ReferenceData(
 
         /** The reference data once read ([get]), else null. */
         fun loaded(): ReferenceData? = instance
+
+        /**
+         * [s] with each character as `String.equals(ignoreCase = true)` compares them (upper case, then that lower
+         * case): two names are equal so exactly when their keys are.
+         */
+        internal fun nameKey(s: String): String {
+            val out = CharArray(s.length)
+            for (i in s.indices) out[i] = Character.toLowerCase(Character.toUpperCase(s[i]))
+            return String(out)
+        }
 
         /** Taken while the assets are read, so view models starting together read them once. */
         private val loading = Mutex()
@@ -187,10 +206,6 @@ class ReferenceData(
          */
         private fun JSONObject.text(key: String): String = if (isNull(key)) "" else optString(key, "")
 
-        private fun JSONObject.dateMillis(key: String): Long? =
-            text(key).takeIf { it.isNotEmpty() && it != "null" }
-                ?.let { LocalDate.parse(it).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli() }
-
         /** Adds [item] under its non-empty codes: to [history] if it has an end date, else to [current]. */
         private fun <T : Dated> index(item: T, codes: List<String>, current: HashMap<String, T>, history: HashMap<String, MutableList<T>>) {
             for (code in codes.filter { it.isNotEmpty() }) {
@@ -205,25 +220,30 @@ class ReferenceData(
 
         internal fun parseAirports(json: String): Map<String, Airport> = parseAirportsWithHistory(json).first
 
-        internal fun parseAirportsWithHistory(json: String): Pair<Map<String, Airport>, Map<String, List<Airport>>> {
+        internal fun parseAirportsWithHistory(json: String): Pair<Map<String, Airport>, Map<String, List<Airport>>> =
+            parseAirportsWithHistory(StringReader(json))
+
+        /**
+         * airports.json read as it streams in, one airport at a time ([FlatJsonArray]): the 4 MB file is never one text
+         * or one tree of JSON objects in memory.
+         */
+        internal fun parseAirportsWithHistory(json: Reader): Pair<Map<String, Airport>, Map<String, List<Airport>>> {
             val map = HashMap<String, Airport>()
             val history = HashMap<String, MutableList<Airport>>()
-            val arr = JSONArray(json)
-            for (i in 0 until arr.length()) {
-                val o: JSONObject = arr.getJSONObject(i)
+            FlatJsonArray(json).forEachObject { o ->
                 val iata = o.text("iata")
                 val icao = o.text("icao")
-                if (iata.isEmpty() && icao.isEmpty()) continue
+                if (iata.isEmpty() && icao.isEmpty()) return@forEachObject
                 val a = Airport(
                     iata = iata,
                     icao = icao,
                     name = o.text("name"),
                     city = o.text("city"),
                     country = o.text("country"),
-                    lat = o.optDouble("latitude", 0.0),
-                    lon = o.optDouble("longitude", 0.0),
+                    lat = o.number("latitude", 0.0),
+                    lon = o.number("longitude", 0.0),
                     tz = o.text("tzDatabase"),
-                    tzOffset = if (o.isNull("timezone")) null else o.optDouble("timezone").takeIf { !it.isNaN() },
+                    tzOffset = o.number("timezone", Double.NaN).takeIf { !it.isNaN() },
                     validFrom = o.dateMillis("validFrom"),
                     validTo = o.dateMillis("validTo"),
                 )
@@ -232,15 +252,16 @@ class ReferenceData(
             return map to history.sortedByStart()
         }
 
-        internal fun parseAirlines(json: String): Pair<Map<String, Airline>, Map<String, List<Airline>>> {
+        internal fun parseAirlines(json: String): Pair<Map<String, Airline>, Map<String, List<Airline>>> = parseAirlines(StringReader(json))
+
+        /** airlines.json read as it streams in, as airports.json is ([parseAirportsWithHistory]). */
+        internal fun parseAirlines(json: Reader): Pair<Map<String, Airline>, Map<String, List<Airline>>> {
             val map = HashMap<String, Airline>()
             val history = HashMap<String, MutableList<Airline>>()
-            val arr = JSONArray(json)
-            for (i in 0 until arr.length()) {
-                val o: JSONObject = arr.getJSONObject(i)
+            FlatJsonArray(json).forEachObject { o ->
                 val iata = o.text("iata")
                 val icao = o.text("icao")
-                if (iata.isEmpty() && icao.isEmpty()) continue
+                if (iata.isEmpty() && icao.isEmpty()) return@forEachObject
                 val a = Airline(
                     iata = iata, icao = icao, name = o.text("name"),
                     validFrom = o.dateMillis("validFrom"), validTo = o.dateMillis("validTo"),
@@ -249,6 +270,24 @@ class ReferenceData(
             }
             return map to history.sortedByStart()
         }
+
+        /** A text field of a streamed object, "" when missing or JSON null (as [JSONObject.text] has it). */
+        private fun Map<String, Any?>.text(key: String): String = when (val v = this[key]) {
+            null -> ""
+            is String -> v
+            else -> v.toString()
+        }
+
+        /** A number field of a streamed object, [fallback] when missing, null or not a number (as `optDouble`). */
+        private fun Map<String, Any?>.number(key: String, fallback: Double): Double = when (val v = this[key]) {
+            is FlatJsonArray.NumberLiteral -> try { v.literal.toDouble() } catch (e: NumberFormatException) { fallback }
+            is String -> v.trim().toDoubleOrNull() ?: fallback
+            else -> fallback
+        }
+
+        private fun Map<String, Any?>.dateMillis(key: String): Long? =
+            text(key).takeIf { it.isNotEmpty() && it != "null" }
+                ?.let { LocalDate.parse(it).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli() }
 
         /**
          * Aircraft by IATA and ICAO type code. A code shared by several variants (A320: A320-100, A320-200, ACJ320;
@@ -292,8 +331,8 @@ class ReferenceData(
         }
 
         private fun load(context: Context): ReferenceData {
-            val (airports, airportHistory) = parseAirportsWithHistory(readAsset(context, "airports.json"))
-            val (airlines, airlineHistory) = parseAirlines(readAsset(context, "airlines.json"))
+            val (airports, airportHistory) = context.assets.open("airports.json").bufferedReader(Charsets.UTF_8).use { parseAirportsWithHistory(it) }
+            val (airlines, airlineHistory) = context.assets.open("airlines.json").bufferedReader(Charsets.UTF_8).use { parseAirlines(it) }
             val planes = parsePlanes(readAsset(context, "planes.json"))
             val taxi = TaxiTimes.parse(readAsset(context, "taxi-times.json"))
             val continents = parseContinents(readAsset(context, "continents.json"))
@@ -315,5 +354,164 @@ class ReferenceData(
 
         private fun readAsset(context: Context, name: String): String =
             context.assets.open(name).bufferedReader(Charsets.UTF_8).use { it.readText() }
+    }
+}
+
+/**
+ * A JSON array of objects read from [reader] as it streams in, one object at a time ([forEachObject]): each as its fields
+ * by name, a text as a [String], a number as its [NumberLiteral], true and false as [Boolean], JSON null as null, and an
+ * object or array in it as [NESTED] (not read). For the reference data's large files, which are such arrays: no text of
+ * the whole file, no tree of JSON objects. Throws [JSONException] when the text isn't such an array.
+ */
+internal class FlatJsonArray(private val reader: Reader) {
+    /** A number as written, read as `optDouble` would read it. */
+    class NumberLiteral(val literal: String) {
+        override fun toString() = literal
+    }
+
+    private val buffer = CharArray(64 * 1024)
+    private var pos = 0
+    private var end = 0
+    private val text = StringBuilder()
+
+    /** Calls [each] with every object's fields, in order; the map is [each]'s only while it runs. */
+    fun forEachObject(each: (Map<String, Any?>) -> Unit) {
+        val fields = HashMap<String, Any?>()
+        expect('[')
+        if (space() == ']'.code) {
+            pos++
+            return
+        }
+        while (true) {
+            fields.clear()
+            readObject(fields)
+            each(fields)
+            when (space()) {
+                ','.code -> pos++
+                ']'.code -> { pos++; return }
+                else -> throw JSONException("Expected , or ] in the array")
+            }
+        }
+    }
+
+    /** The next character, or -1 at the end, without taking it. */
+    private fun peek(): Int {
+        if (pos == end) {
+            val n = reader.read(buffer, 0, buffer.size)
+            if (n <= 0) return -1
+            pos = 0
+            end = n
+        }
+        return buffer[pos].code
+    }
+
+    private fun take(): Int = peek().also { if (it >= 0) pos++ }
+
+    /** Skips white space; the next character, not taken. */
+    private fun space(): Int {
+        while (true) {
+            val c = peek()
+            if (c == ' '.code || c == '\n'.code || c == '\r'.code || c == '\t'.code) pos++ else return c
+        }
+    }
+
+    private fun expect(c: Char) {
+        if (space() != c.code) throw JSONException("Expected $c")
+        pos++
+    }
+
+    private fun readObject(into: HashMap<String, Any?>) {
+        expect('{')
+        if (space() == '}'.code) {
+            pos++
+            return
+        }
+        while (true) {
+            if (space() != '"'.code) throw JSONException("Expected a name")
+            pos++
+            val name = readString()
+            expect(':')
+            into[name] = readValue()
+            when (space()) {
+                ','.code -> pos++
+                '}'.code -> { pos++; return }
+                else -> throw JSONException("Expected , or } in an object")
+            }
+        }
+    }
+
+    private fun readValue(): Any? = when (val c = space()) {
+        '"'.code -> { pos++; readString() }
+        '{'.code, '['.code -> { skipNested(); NESTED }
+        't'.code -> word("true", true)
+        'f'.code -> word("false", false)
+        'n'.code -> word("null", null)
+        else -> if (c == '-'.code || c in '0'.code..'9'.code) readNumber() else throw JSONException("Unexpected value")
+    }
+
+    private fun word(w: String, value: Any?): Any? {
+        for (ch in w) if (take() != ch.code) throw JSONException("Expected $w")
+        return value
+    }
+
+    private fun readNumber(): NumberLiteral {
+        text.setLength(0)
+        while (true) {
+            val c = peek()
+            if (c == '-'.code || c == '+'.code || c == '.'.code || c == 'e'.code || c == 'E'.code || c in '0'.code..'9'.code) {
+                text.append(c.toChar())
+                pos++
+            } else return NumberLiteral(text.toString())
+        }
+    }
+
+    /** A string's text, its opening quote taken already. */
+    private fun readString(): String {
+        text.setLength(0)
+        while (true) {
+            val c = take()
+            when (c) {
+                -1 -> throw JSONException("Unterminated string")
+                '"'.code -> return text.toString()
+                '\\'.code -> when (val e = take()) {
+                    '"'.code, '\\'.code, '/'.code -> text.append(e.toChar())
+                    'b'.code -> text.append('\b')
+                    'f'.code -> text.append('\u000c')
+                    'n'.code -> text.append('\n')
+                    'r'.code -> text.append('\r')
+                    't'.code -> text.append('\t')
+                    'u'.code -> {
+                        var v = 0
+                        repeat(4) {
+                            val h = take()
+                            val d = Character.digit(h, 16)
+                            if (h < 0 || d < 0) throw JSONException("Bad \\u escape")
+                            v = v * 16 + d
+                        }
+                        text.append(v.toChar())
+                    }
+                    else -> throw JSONException("Bad escape")
+                }
+                else -> text.append(c.toChar())
+            }
+        }
+    }
+
+    /** Skips an object or array, strings in it too. */
+    private fun skipNested() {
+        var depth = 0
+        while (true) {
+            when (take()) {
+                -1 -> throw JSONException("Unterminated value")
+                '{'.code, '['.code -> depth++
+                '}'.code, ']'.code -> if (--depth == 0) return
+                '"'.code -> readString()
+            }
+        }
+    }
+
+    companion object {
+        /** An object or array inside an object, not read. */
+        val NESTED = Any()
     }
 }

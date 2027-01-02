@@ -18,6 +18,9 @@ object Tracks {
     /** The largest track file attached: far above any flight's (a 20-hour GPX logged every second is about 10 MB). */
     const val MAX_FILE_BYTES = 32L shl 20
 
+    /** What separates KML's coordinates, made once: a KML track has one per point. */
+    private val WHITESPACE = Regex("\\s+")
+
     /** [input] as UTF-8 text; null when it is over [max] bytes. */
     fun readFile(input: InputStream, max: Long = MAX_FILE_BYTES): String? {
         val out = ByteArrayOutputStream()
@@ -147,7 +150,7 @@ object Tracks {
                 name == "time" && gpxPoint != null -> gpxPoint = gpxPoint?.copy(time = parseTime(value))
                 name == "trkpt" -> gpxPoint?.let { trackPoints += it }.also { gpxPoint = null }
                 name == "rtept" -> gpxPoint?.let { routePoints += it }.also { gpxPoint = null }
-                qName == "gx:coord" -> value.split(Regex("\\s+")).let { p -> point(p.getOrNull(1), p.getOrNull(0), p.getOrNull(2))?.let { gxCoords += it } }
+                qName == "gx:coord" -> value.split(WHITESPACE).let { p -> point(p.getOrNull(1), p.getOrNull(0), p.getOrNull(2))?.let { gxCoords += it } }
                 name == "when" && "Track" in path -> gxWhens += parseTime(value)
                 name == "when" -> placemarkWhen = parseTime(value)
                 name == "Track" -> {
@@ -155,7 +158,7 @@ object Tracks {
                 }
                 name == "coordinates" -> {
                     val inLine = "LineString" in path || "LinearRing" in path
-                    value.split(Regex("\\s+")).forEach { tuple ->
+                    value.split(WHITESPACE).forEach { tuple ->
                         val p = tuple.split(',')
                         point(p.getOrNull(1), p.getOrNull(0), p.getOrNull(2))?.let { if (inLine) linePoints += it else placemarkCoords += it }
                     }

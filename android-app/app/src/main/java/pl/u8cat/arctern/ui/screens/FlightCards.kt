@@ -26,6 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -73,6 +74,12 @@ import pl.u8cat.arctern.util.Units
 internal fun listTrips(flights: List<Flight>): List<List<Flight>> =
     Groups.trips(flights) + flights.filter { it.cancelled }.map { listOf(it) }
 
+/** [flights] with their [trips] ([listTrips]), worked out together, so a screen never shows one without the other. */
+internal class FlightTrips(val flights: List<Flight>, val trips: List<List<Flight>>) {
+    /** The trip of the flight with [id], as [Groups.trips] has it (a cancelled flight is in none); null when none. */
+    fun tripOf(id: String): List<Flight>? = trips.firstOrNull { t -> t.any { it.id == id && !it.cancelled } }
+}
+
 /**
  * Minutes from the trip's first departure to its last arrival (a flight's own duration), when known: both actual, else
  * both planned ([FlightTimes.gates]), never an actual time against a planned one.
@@ -106,7 +113,8 @@ internal fun tripSummary(
 
 internal enum class PillKind { LATE, GOOD, BAD, SOON }
 
-internal class Pill(val text: String, val kind: PillKind)
+/** Equal when it says the same: a card whose pill is unchanged at the minute's tick isn't drawn again. */
+internal data class Pill(val text: String, val kind: PillKind)
 
 /**
  * What the pill on a flight says: cancelled or diverted; for a flight still to come, when it leaves; otherwise how
@@ -237,7 +245,8 @@ private val headerStyle = TextStyle(fontSize = 13.sp)
 @Composable
 private fun Header(flight: Flight, marker: Connections.Level?, pill: Pill?, selecting: Boolean, selected: Boolean) {
     val colors = MaterialTheme.colorScheme
-    val f = CardSettings.shown(flight)
+    // The same flight object while the flight and the setting are, so the icon isn't made again when the pill changes.
+    val f = remember(flight, CardSettings.codeshare) { CardSettings.shown(flight) }
     val airline = AirlineNames.short(f.airlineName.ifEmpty { f.airlineIata }) // "China Southern", not "… Airlines"
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         if (selecting) {

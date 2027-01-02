@@ -55,6 +55,9 @@ object Connections {
      * departure airport's (UTC+14 and UTC−12 are 26 hours apart); later than that, it can't be.
      */
     const val PAID_AFTER_DAYS = 2
+
+    /** An A seat ("12A"), a window seat on nearly every aircraft; made once, as every flight is checked. */
+    private val WINDOW_A_SEAT = Regex("""\d+A""")
     const val SLOW_KMH = 200.0
     const val SLOW_MIN_KM = 300.0
 
@@ -350,7 +353,7 @@ object Connections {
             if (!Payments.adjustmentOk(p.adjustment)) add(Level.ERROR, Kind.CASHBACK_OVER, from = p.item, to = Payments.percentShown(p.adjustment))
         }
         val seat = f.seatNumber.trim().uppercase(java.util.Locale.ROOT)
-        if (Regex("""\d+A""").matches(seat) && (f.seatType == "Middle" || f.seatType == "Aisle")) {
+        if (WINDOW_A_SEAT.matches(seat) && (f.seatType == "Middle" || f.seatType == "Aisle")) {
             add(Level.WARNING, Kind.SEAT_TYPE, from = seat, to = f.seatType.lowercase(java.util.Locale.ROOT))
         }
         return out

@@ -7,7 +7,6 @@ import pl.u8cat.arctern.data.PaymentBook
 import pl.u8cat.arctern.data.PaymentMethod
 import pl.u8cat.arctern.data.ReferenceData
 import pl.u8cat.arctern.data.TaxiTimes
-import java.security.MessageDigest
 import java.time.LocalDate
 import java.time.ZoneOffset
 import java.util.Locale
@@ -54,16 +53,16 @@ class LogbookInputs(
  */
 interface LogbookStore {
     /** A flight's kept facts: its passport year, the hash of its record ([FlightFacts.flightHash]) and what was derived. */
-    class StoredFact(val year: Int, val flightHash: String, val derived: FlightFacts.Derived)
+    class StoredFact(val year: Int, val flightHash: ByteArray, val derived: FlightFacts.Derived)
 
     /** The facts kept for [env] (the reference data and settings they were derived with), by flight id. */
     fun facts(env: String): Map<String, StoredFact>
 
-    /** The passport of [year] (null: all time) kept with [print], if any. */
-    fun book(year: Int?, print: String): Passport.Book?
+    /** The passport of [year] (null: all time) kept with [print], if any; [flights] are its own, in departure order. */
+    fun book(year: Int?, print: String, flights: List<Flight>): Passport.Book?
 
-    /** The Stats view of [year] (0: all years) kept with [print], if any. */
-    fun view(year: Int, print: String): StatsView?
+    /** The Stats view of [year] (0: all years) kept with [print], if any; [flights] are its year's, in the app's order. */
+    fun view(year: Int, print: String, flights: List<Flight>): StatsView?
 }
 
 /**
@@ -80,7 +79,8 @@ interface LogbookStore {
 class LogbookEngine {
     /**
      * An update's outcome: every passport (null: all time) and Stats view (0: all years); the fingerprints of those to
-     * write to the phone (new or changed); the facts to write, by passport year ([factsEnv]: what they depend on).
+     * write to the phone (new or changed), with the flights each of those views is of ([viewFlights]); the facts to
+     * write, by passport year ([factsEnv]: what they depend on).
      */
     class Result(
         val inputs: LogbookInputs,
@@ -88,6 +88,7 @@ class LogbookEngine {
         val views: Map<Int, StatsView>,
         val bookPrints: Map<Int?, String>,
         val viewPrints: Map<Int, String>,
+        val viewFlights: Map<Int, List<Flight>>,
         val factsEnv: String,
         val facts: Map<Int, List<FlightFacts>>,
     )
@@ -125,8 +126,7 @@ class LogbookEngine {
         val ref = inputs.ref
         val core = listOf(FORMAT, inputs.refId, ref != null, inputs.codeshare, inputs.locale).joinToString("|")
         val fresh = ref !== this.ref || core != this.core
-        // A new reference data or setting: nothing kept in memory holds.
-        val oldFacts = if (fresh) HashMap<String, FlightFacts>() else facts
+        // A new reference data or setting: nothing kept in memory holds (but the flights' hashes).
         val memo = if (fresh) PassportBuild.Memo(ref) else this.memo
         val homesBefore = if (fresh) HashMap<String, String?>() else homes
         val statsYearsBefore = if (fresh) HashMap<Int, StatsEntry>() else statsYears
@@ -141,19 +141,23 @@ class LogbookEngine {
         val moneyChanged = fresh || moneyEnv != money
         // What the phone kept, read once (and again for other settings).
         val stored = if ((fresh || !storeRead) && store != null) store.facts(core) else emptyMap<String, LogbookStore.StoredFact>()
+        val keptByYear = stored.values.groupingBy { it.year }.eachCount()
         val planes = inputs.aircraft.associateBy { it.id }
         val taxi = ref?.taxiTimes ?: TaxiTimes()
         val nextFacts = HashMap<String, FlightFacts>(inputs.flights.size * 2)
         val derivedNow = HashSet<String>()
         val input = inputs.flights.map { f ->
-            val old = oldFacts[f.id]?.takeIf { it.flight == f }
+            // The flight as it was at the last update, whatever else changed: its hash holds.
+            val known = facts[f.id]?.takeIf { it.flight == f }
+            val old = if (fresh) null else known
             val plane = f.aircraftId?.let { planes[it] }
             val x = if (old != null && old.aircraft == plane && (!moneyChanged || f.payments.isEmpty())) old else {
+                val hash = known?.flightHash ?: FlightFacts.hash(f)
                 val derived = old?.derived
-                    ?: stored[f.id]?.takeIf { it.flightHash == FlightFacts.hex(FlightFacts.sha256(Backup.flightToJson(f).toString())) }?.derived
+                    ?: stored[f.id]?.takeIf { it.flightHash.contentEquals(hash) }?.derived
                     ?: FlightFacts.derive(f, ref, taxi).also { derivedNow += f.id }
                 val payments = if (old != null && !moneyChanged) old.payments else FlightFacts.payments(f, to, inputs.rates, inputs.payments)
-                FlightFacts(f, derived, plane, FlightFacts.age(f, plane, derived.typeName), payments, inputs.codeshare)
+                FlightFacts(f, hash, derived, plane, FlightFacts.age(f, plane, derived.typeName), payments, inputs.codeshare)
             }
             nextFacts[f.id] = x
             x
@@ -180,21 +184,30 @@ class LogbookEngine {
         }
         val statsYearsNext = HashMap<Int, StatsEntry>()
         val viewPrints = HashMap<Int, String>()
+        val viewFlights = HashMap<Int, List<Flight>>()
         for ((y, list) in byStatsYear) {
             check()
             val old = statsYearsBefore[y]
             statsYearsNext[y] = if (old != null && old.env == statsEnv && same(old.facts, list)) old else {
                 val print = fingerprint("stats", y, statsEnv, list)
-                val kept = store?.view(y, print)
-                if (kept == null) viewPrints[y] = print
+                val flights = list.map { it.flight }
+                val kept = store?.view(y, print, flights)
+                if (kept == null) {
+                    viewPrints[y] = print
+                    viewFlights[y] = flights
+                }
                 StatsEntry(list, statsEnv, kept ?: StatsViews.year(y, list, ref, inputs.currency))
             }
         }
         val statsAllNext = statsAllBefore?.takeIf { it.env == statsEnv && same(it.facts, input) } ?: run {
             check()
             val print = fingerprint("stats", 0, statsEnv, input)
-            val kept = store?.view(0, print)
-            if (kept == null) viewPrints[0] = print
+            val flights = input.map { it.flight }
+            val kept = store?.view(0, print, flights)
+            if (kept == null) {
+                viewPrints[0] = print
+                viewFlights[0] = flights
+            }
             StatsEntry(input, statsEnv, kept ?: StatsViews.all(input, byStatsYear.keys.map { statsYearsNext.getValue(it).view }, contiguous, rank, ref, inputs.currency))
         }
 
@@ -204,13 +217,16 @@ class LogbookEngine {
         for (x in all) byYear.getOrPut(x.year) { ArrayList() }.add(x)
         val years = byYear.keys.sorted()
         val since = all.firstOrNull()?.flight?.flightDate
+        val flightsUpTo = flightsUpTo(all, years)
         val landByYear = inputs.landTravels.groupBy { Passport.year(it.travelDate) }
-        // The milestones of all flights, once; a year takes its own from them where they are the same (milestoneYears).
-        val allMilestones = milestonesBefore?.takeIf { same(it.first, all) }?.second
-            ?: Milestones.of(all.map { it.flight }, ref, inputs.codeshare)
-        val milestonesByYear = allMilestones.groupBy { Passport.year(it.flight.flightDate) }
-        val shortcut = milestoneYears(all, years, byYear)
-        check()
+        // The milestones of all flights, once, when a book is built; a year takes its own from them where they are the
+        // same (milestoneYears).
+        val milestonesNow = lazy {
+            milestonesBefore?.takeIf { same(it.first, all) }?.second ?: Milestones.of(all.map { it.flight }, ref, inputs.codeshare)
+        }
+        val allMilestones by milestonesNow
+        val milestonesByYear by lazy { allMilestones.groupBy { Passport.year(it.flight.flightDate) } }
+        val shortcut by lazy { milestoneYears(all, years, byYear) }
         val homesNext = HashMap<String, String?>()
         fun home(year: Int?, taken: List<FlightFacts>, land: List<LandTravel>, current: Boolean): String? {
             val key = homeKey(year, taken, land, if (current) inputs.day else null)
@@ -236,22 +252,25 @@ class LogbookEngine {
             upTo += taken.size
             for ((name, date) in summary.firstDates) firstDates.merge(name, date, ::minOf)
             // Everything the book is worked out from, its flights up to the year's end among them: unchanged, it is too.
-            val print = bookPrint(y.toString(), env, all.filter { it.year <= y }, land, own.day, since)
+            val print = bookPrint(y.toString(), env, flightsUpTo.getValue(y), land, own.day, since)
             val next = if (old != null && old.own == own && old.print == print) old.book else {
-                val ms = if (y in shortcut) milestonesByYear[y].orEmpty()
-                else Milestones.of(all.filter { it.year <= y }.map { it.flight }, ref, inputs.codeshare).filter { Passport.year(it.flight.flightDate) == y }
-                val cross = PassportBuild.Cross(upTo, { firstDates[it] }, seen, since, ms)
                 // Its own flights the same: only what it takes from earlier years is new. Written again either way, so the
                 // copy on the phone holds for the new fingerprint.
-                val patched = if (old != null && old.own == own) PassportBuild.patch(old.book, cross) else null
-                bookPrints[y] = print
-                patched ?: store?.book(y, print)?.also { bookPrints.remove(y) }
-                    ?: PassportBuild.book(y, taken, cross, home(y, taken, land, current), ref, inputs.currency, memo)
+                val patch = old != null && old.own == own
+                val kept = if (patch) null else store?.book(y, print, taken.map { it.flight })
+                if (kept == null) bookPrints[y] = print
+                kept ?: run {
+                    val ms = if (y in shortcut) milestonesByYear[y].orEmpty()
+                    else Milestones.of(all.filter { it.year <= y }.map { it.flight }, ref, inputs.codeshare).filter { Passport.year(it.flight.flightDate) == y }
+                    val cross = PassportBuild.Cross(upTo, { firstDates[it] }, seen, since, ms)
+                    if (patch) PassportBuild.patch(old!!.book, cross)
+                    else PassportBuild.book(y, taken, cross, home(y, taken, land, current), ref, inputs.currency, memo)
+                }
             }
             booksNext[y] = BookEntry(taken, own, summary, next, print)
             seen.addAll(summary.countries)
             // The year's facts go to the phone when any changed, or when they were kept for other flights.
-            val kept = stored.values.count { it.year == y }
+            val kept = keptByYear[y] ?: 0
             if (booksBefore[y]?.facts?.let { same(it, taken) } != true && (taken.any { it.flight.id in derivedNow } || kept != taken.size || stored.isEmpty())) {
                 factYears[y] = taken
             }
@@ -259,8 +278,8 @@ class LogbookEngine {
         check()
         val allOwn = Own(env, inputs.landTravels, inputs.day)
         val bookAllNext = bookAllBefore?.takeIf { it.own == allOwn && same(it.facts, all) } ?: run {
-            val print = bookPrint("all", env, all, inputs.landTravels, inputs.day, since)
-            val kept = store?.book(null, print)
+            val print = bookPrint("all", env, years.lastOrNull()?.let { flightsUpTo.getValue(it) } ?: ByteArray(0), inputs.landTravels, inputs.day, since)
+            val kept = store?.book(null, print, all.map { it.flight })
             val book = kept ?: PassportBuild.book(
                 null, all, PassportBuild.Cross(all.size, { firstDates[it] }, emptySet(), since, allMilestones),
                 home(null, all, inputs.landTravels, current = true), ref, inputs.currency, memo,
@@ -282,7 +301,7 @@ class LogbookEngine {
         this.statsAll = statsAllNext
         this.books = booksNext
         this.bookAll = bookAllNext
-        this.milestones = all to allMilestones
+        if (milestonesNow.isInitialized()) this.milestones = all to allMilestones
         this.storeRead = this.storeRead || store != null
         val bookMap = LinkedHashMap<Int?, Passport.Book>().apply {
             put(null, bookAllNext.book)
@@ -292,7 +311,7 @@ class LogbookEngine {
             put(0, statsAllNext.view)
             byStatsYear.keys.forEach { put(it, statsYearsNext.getValue(it).view) }
         }
-        return Result(inputs, bookMap, viewMap, bookPrints, viewPrints, core, factYears)
+        return Result(inputs, bookMap, viewMap, bookPrints, viewPrints, viewFlights, core, factYears)
     }
 
     /** The all-time passport's sums from the years' books: each what Book.of adds up over all the flights. */
@@ -368,28 +387,62 @@ class LogbookEngine {
     }
 
     /** What a book's home airport is worked out from ([Passport.home]): its legs' airports and times, its year and day. */
-    private fun homeKey(year: Int?, taken: List<FlightFacts>, land: List<LandTravel>, day: Long?): String {
-        val md = MessageDigest.getInstance("SHA-256")
-        fun put(s: String) = md.update(s.toByteArray(Charsets.UTF_8))
-        put("$year|$day|")
-        for (x in taken) {
+    private fun homeKey(year: Int?, taken: List<FlightFacts>, land: List<LandTravel>, day: Long?): String = FlightFacts.hex(DigestSink().digest {
+        opt(year) { int(it) }
+        opt(day) { long(it) }
+        list(taken) { x ->
             val f = x.flight
-            put("${f.departureIata}|${f.departureIcao}|${f.arrivalIata}|${f.arrivalIcao}|${x.departureOrDate}|${f.actualArrUtc}|${f.landingUtc}|${f.arrUtc}|${f.durationMinutes}\n")
+            string(f.departureIata); string(f.departureIcao); string(f.arrivalIata); string(f.arrivalIcao); long(x.departureOrDate)
+            opt(f.actualArrUtc) { long(it) }; opt(f.landingUtc) { long(it) }; opt(f.arrUtc) { long(it) }; int(f.durationMinutes)
         }
-        for (t in land) put("$t\n")
-        return FlightFacts.hex(md.digest())
+        list(land) { string(it.toString()) }
+    })
+
+    /**
+     * The fingerprint of a book: everything it is worked out from, its flights and those before as [flightsUpTo] gives
+     * them (all flights for the all-time book: those up to the last year's end).
+     */
+    private fun bookPrint(key: String, env: String, upTo: ByteArray, land: List<LandTravel>, day: Long?, since: Long?): String =
+        FlightFacts.hex(DigestSink().digest {
+            string("$FORMAT|passport|$key|$env|$land|$day|$since")
+            bytes(upTo)
+        })
+
+    /**
+     * For each of [years], the digest of the flights up to its end in departure order ([all] filtered), in one pass: a
+     * year's chains the year's before it with its own flights' digests, each with its place among those up to its end
+     * (from which that list is put together again: nothing of it is left out).
+     */
+    private fun flightsUpTo(all: List<FlightFacts>, years: List<Int>): Map<Int, ByteArray> {
+        val index = HashMap<Int, Int>(years.size * 2).apply { years.forEachIndexed { i, y -> put(y, i) } }
+        val counted = IntArray(years.size)
+        val own = Array(years.size) { DigestSink() }
+        for (x in all) {
+            val k = index.getValue(x.year)
+            var place = 0
+            for (j in 0..k) place += counted[j]
+            counted[k]++
+            own[k].int(place)
+            own[k].bytes(x.digest)
+        }
+        val out = HashMap<Int, ByteArray>(years.size * 2)
+        var before = ByteArray(0)
+        years.forEachIndexed { k, y ->
+            val mine = own[k].finish()
+            before = DigestSink().digest {
+                bytes(before)
+                bytes(mine)
+            }
+            out[y] = before
+        }
+        return out
     }
 
-    private fun bookPrint(key: String, env: String, facts: List<FlightFacts>, land: List<LandTravel>, day: Long?, since: Long?) =
-        fingerprint("passport", key, "$env|$land|$day|$since", facts)
-
-    /** The fingerprint of a book or view: everything it is worked out from, the flights by their facts' digests. */
-    private fun fingerprint(kind: String, key: Any, env: String, facts: List<FlightFacts>): String {
-        val md = MessageDigest.getInstance("SHA-256")
-        md.update("$FORMAT|$kind|$key|$env|".toByteArray(Charsets.UTF_8))
-        for (x in facts) md.update(x.digest)
-        return FlightFacts.hex(md.digest())
-    }
+    /** The fingerprint of a Stats view: everything it is worked out from, the flights by their facts' digests. */
+    private fun fingerprint(kind: String, key: Any, env: String, facts: List<FlightFacts>): String = FlightFacts.hex(DigestSink().digest {
+        string("$FORMAT|$kind|$key|$env")
+        list(facts) { bytes(it.digest) }
+    })
 
     private fun same(a: List<FlightFacts>, b: List<FlightFacts>): Boolean = a.size == b.size && a.indices.all { a[it] === b[it] }
 
@@ -397,6 +450,6 @@ class LogbookEngine {
 
     companion object {
         /** The layout of what is kept: a new one makes the kept facts and views of no use. */
-        const val FORMAT = 1
+        const val FORMAT = 2
     }
 }

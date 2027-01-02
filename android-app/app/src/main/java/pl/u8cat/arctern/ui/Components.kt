@@ -16,6 +16,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.BoxWithConstraints
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.background
@@ -295,13 +296,35 @@ fun ScreenTopBar(
 private fun SizedTitle(title: String, style: TextStyle, widest: List<String>) {
     BoxWithConstraints {
         val measurer = rememberTextMeasurer()
-        val width = remember(widest, title, style) {
-            (widest + title).maxOf { measurer.measure(it, style, maxLines = 1, softWrap = false).size.width }
+        val density = LocalDensity.current
+        // The widest of [widest] measured once for the app (a flight's details show one date of 84 ways each); only the
+        // title itself is measured each time.
+        val widestWidth = remember(widest, style, density) {
+            if (widest.isEmpty()) 0
+            else WidestWidths.of(WidestKey(widest, style, density.density, density.fontScale)) {
+                widest.maxOf { measurer.measure(it, style, maxLines = 1, softWrap = false).size.width }
+            }
+        }
+        val width = remember(widestWidth, title, style) {
+            maxOf(widestWidth, measurer.measure(title, style, maxLines = 1, softWrap = false).size.width)
         }
         val room = constraints.maxWidth
         val fixed = if (width <= room) style else style.copy(fontSize = style.fontSize * (room.toFloat() / width * 0.98f))
         Text(title, style = fixed, maxLines = 1, softWrap = false)
     }
+}
+
+/** What [SizedTitle] measured the widest of [titles] at: in [style], at a screen [density] and [fontScale]. */
+private data class WidestKey(val titles: List<String>, val style: TextStyle, val density: Float, val fontScale: Float)
+
+/** The widest titles' widths measured so far, the last few kept. */
+private object WidestWidths {
+    private val widths = object : LinkedHashMap<WidestKey, Int>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<WidestKey, Int>?): Boolean = size > 8
+    }
+
+    @Synchronized
+    fun of(key: WidestKey, measure: () -> Int): Int = widths.getOrPut(key, measure)
 }
 
 /**

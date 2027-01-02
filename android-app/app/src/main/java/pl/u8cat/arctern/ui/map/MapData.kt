@@ -7,6 +7,7 @@ import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.ReferenceData
 import pl.u8cat.arctern.util.FlightRoute
 import pl.u8cat.arctern.util.RouteColors
+import pl.u8cat.arctern.util.Stats
 import kotlin.math.acos
 import kotlin.math.asin
 import kotlin.math.atan2
@@ -29,10 +30,39 @@ internal class MapAirport(
 /** A pair of airports' route as tapped on the map: both ends' codes, how it was used, and its flights either way. */
 internal data class MapRoute(val from: String, val to: String, val use: RouteColors.Use, val flightList: List<Flight> = emptyList())
 
+/**
+ * The Map tab's routes and airports for [flights] (with the reference data [ref], [upcoming] the ids of those still to
+ * come): the [routes] drawn ([Stats.mapRoutes]), their [airports] ([MapData.airports]) and the routes' GeoJSON
+ * ([MapData.routes]).
+ */
+internal class MapLayers(
+    val flights: List<Flight>,
+    val ref: ReferenceData,
+    val upcoming: Set<String>,
+    val routes: List<FlightRoute>,
+    val airports: List<MapAirport>,
+    val routeJson: String,
+)
+
 /** What the map draws, as GeoJSON for [MapStyle]'s sources. Longitudes and latitudes in degrees. */
 internal object MapData {
     /** Great circles are drawn as straight pieces this many degrees of arc long at most. */
     private const val STEP_DEGREES = 1.0
+
+    /** The last [layers] made, given again for the same flights, reference data and upcoming flights. */
+    @Volatile
+    private var lastLayers: MapLayers? = null
+
+    /**
+     * The Map tab's [MapLayers] for [flights] (the non-cancelled ones), with [ref] and [upcoming] the ids of those still to
+     * come: slow for a long logbook (thousands of great circles), so worked out off the main thread, once for each.
+     */
+    fun layers(flights: List<Flight>, ref: ReferenceData, upcoming: Set<String>): MapLayers {
+        lastLayers?.takeIf { it.flights === flights && it.ref === ref && it.upcoming == upcoming }?.let { return it }
+        val drawn = Stats.mapRoutes(flights, ref, upcoming)
+        val ends = airports(drawn, ref)
+        return MapLayers(flights, ref, upcoming, drawn, ends, routes(drawn, ends)).also { lastLayers = it }
+    }
 
     /** The airports the [routes] use, in the order first met, with their flights. */
     fun airports(routes: List<FlightRoute>, ref: ReferenceData?): List<MapAirport> {
@@ -54,44 +84,66 @@ internal object MapData {
         }
     }
 
-    /**
-     * One feature per pair of airports, either way: its great circle, colour band ([RouteColors]), colour for a
-     * [dark] or light map, width (wider for more flights) and opacity (fainter as routes get many); `from`/`to`
-     * codes, `flown` and `upcoming` for a tap.
-     */
     /** The [routes]' flights on the airport pair numbered [k] in the routes' GeoJSON ([routes]), either way. */
     fun flightsOn(routes: List<FlightRoute>, k: Int): List<Flight> {
         val key = RouteColors.uses(routes).keys.elementAtOrNull(k) ?: return emptyList()
         return routes.filter { RouteColors.pairKey(it.depLat to it.depLon, it.arrLat to it.arrLon) == key }.mapNotNull { it.flight }
     }
 
-    fun routes(routes: List<FlightRoute>, airports: List<MapAirport>, dark: Boolean): String {
+    /**
+     * One feature per pair of airports, either way: its great circle, color band ([RouteColors]; the style colors it
+     * by that, light or dark, [MapStyle]), width (wider for more flights) and opacity (fainter as routes get many);
+     * `from`/`to` codes, `flown` and `upcoming` for a tap. Written straight out: a long logbook's is a megabyte or more.
+     */
+    fun routes(routes: List<FlightRoute>, airports: List<MapAirport>): String {
         val codes = airports.associate { (it.lat to it.lon) to it.code }
         val uses = RouteColors.uses(routes)
         val opacity = (0.9 * sqrt(60.0 / maxOf(uses.size, 1))).coerceIn(0.35, 0.9)
-        val features = JSONArray()
+        val out = StringBuilder(256 + uses.size * 1024)
+        out.append("{\"type\":\"FeatureCollection\",\"features\":[")
         for ((k, entry) in uses.entries.withIndex()) {
             val (key, use) = entry
             val (a, b) = key
             val band = use.band
-            features.put(
-                feature(
-                    line(greatCircle(a.first, a.second, b.first, b.second)),
-                    JSONObject()
-                        .put("band", band.ordinal)
-                        .put("color", hex(band.color(dark)))
-                        .put("width", 1.2 + maxOf(band.ordinal, 1) * 0.35)
-                        .put("opacity", opacity)
-                        .put("k", k) // which pair, to find its flights when tapped ([flightsOn])
-                        .put("from", codes[a] ?: "?")
-                        .put("to", codes[b] ?: "?")
-                        .put("flown", use.flown)
-                        .put("upcoming", use.upcoming),
-                ),
-            )
+            if (k > 0) out.append(',')
+            out.append("{\"type\":\"Feature\",\"geometry\":")
+            line(out, greatCircle(a.first, a.second, b.first, b.second))
+            out.append(",\"properties\":{\"band\":").append(band.ordinal)
+            out.append(",\"width\":").append(number(1.2 + maxOf(band.ordinal, 1) * 0.35))
+            out.append(",\"opacity\":").append(number(opacity))
+            out.append(",\"k\":").append(k) // which pair, to find its flights when tapped ([flightsOn])
+            out.append(",\"from\":").append(JSONObject.quote(codes[a] ?: "?"))
+            out.append(",\"to\":").append(JSONObject.quote(codes[b] ?: "?"))
+            out.append(",\"flown\":").append(use.flown)
+            out.append(",\"upcoming\":").append(use.upcoming)
+            out.append("}}")
         }
-        return collection(features)
+        return out.append("]}").toString()
     }
+
+    /** [parts] as a GeoJSON line ([line]), written to [out]. */
+    private fun line(out: StringBuilder, parts: List<List<DoubleArray>>) {
+        fun coords(part: List<DoubleArray>) {
+            out.append('[')
+            part.forEachIndexed { i, p ->
+                if (i > 0) out.append(',')
+                out.append('[').append(number(round(p[0]))).append(',').append(number(round(p[1]))).append(']')
+            }
+            out.append(']')
+        }
+        if (parts.size == 1) {
+            out.append("{\"type\":\"LineString\",\"coordinates\":")
+            coords(parts[0])
+        } else {
+            out.append("{\"type\":\"MultiLineString\",\"coordinates\":[")
+            parts.forEachIndexed { i, part -> if (i > 0) out.append(','); coords(part) }
+            out.append(']')
+        }
+        out.append('}')
+    }
+
+    /** [v] as JSON writes a number: a whole one without its ".0". */
+    private fun number(v: Double): String = if (v == kotlin.math.floor(v) && kotlin.math.abs(v) < 1e15) v.toLong().toString() else v.toString()
 
     /** The [airports] as dots: `i` (the index in the list, for a tap), `code`, `flights`, dot radius `r` and colour. */
     fun airports(airports: List<MapAirport>, color: Int): String {

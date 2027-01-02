@@ -65,13 +65,30 @@ object SeatMaps {
      * elsewhere in the title, else 0.25 when the title starts with its first word: "United Airlines 73G" finds that map
      * before "China United Airlines 73G". Case and runs of spaces don't count.
      */
-    fun relevance(query: String, title: String, named: List<String>, typeCode: String, model: String): Double {
-        fun words(text: String) = text.lowercase(Locale.ROOT).split(Regex("\\s+")).filter { it.isNotEmpty() }
-        val typed = words(query)
-        if (typed.isEmpty()) return 0.0
-        val t = words(title).joinToString(" ")
-        val places = (listOf(t) + named.map { it.lowercase(Locale.ROOT) }).map { it to 1.0 } +
+    fun relevance(query: String, title: String, named: List<String>, typeCode: String, model: String): Double =
+        relevance(words(query), Searched(title, named, typeCode, model))
+
+    /** Runs of spaces, between the words of a search or a title. */
+    private val SPACES = Regex("\\s+")
+
+    /** [text]'s words, in lower case, for [relevance]. */
+    fun words(text: String): List<String> = text.lowercase(Locale.ROOT).split(SPACES).filter { it.isNotEmpty() }
+
+    /**
+     * What [relevance] looks in for a map called [title] that has [named], type [typeCode] and that type's [model], made
+     * once for a list searched letter by letter.
+     */
+    class Searched(title: String, named: List<String>, typeCode: String, model: String) {
+        internal val title: String = SeatMaps.words(title).joinToString(" ")
+        internal val places: List<Pair<String, Double>> = (listOf(this.title) + named.map { it.lowercase(Locale.ROOT) }).map { it to 1.0 } +
             listOf(typeCode.lowercase(Locale.ROOT) to 0.8, model.lowercase(Locale.ROOT) to 0.6)
+    }
+
+    /** [relevance] of a search of the words [typed] ([words]) for a map with [searched]. */
+    fun relevance(typed: List<String>, searched: Searched): Double {
+        if (typed.isEmpty()) return 0.0
+        val t = searched.title
+        val places = searched.places
         var found = 0.0
         for (word in typed) {
             val best = places.maxOf { (text, weight) -> weight * placed(word, text) }

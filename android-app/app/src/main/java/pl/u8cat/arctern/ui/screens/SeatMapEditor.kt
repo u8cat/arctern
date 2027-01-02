@@ -139,24 +139,37 @@ internal fun stepsMatter(tool: Tool, map: SeatMap, deck: Int, type: String): Boo
     val d = map.deck(deck) ?: return false
     return when (tool) {
         Tool.WING -> d.wing != null
-        Tool.NOSE -> SeatPlan(map, 390f, deck = deck, typeCode = type).noseEnd != null
-        Tool.TAIL -> SeatPlan(map, 390f, deck = deck, typeCode = type).taperTop != null
+        Tool.NOSE -> wallsOf(map, deck, type).noseEnd != null
+        Tool.TAIL -> wallsOf(map, deck, type).taperTop != null
         else -> true
     }
 }
 
+/**
+ * [deck] of [map] laid out for its walls only (its type's a [type]'s): they depend only on its size, its own nose and tail,
+ * and whether it has seats, so with one of them and nothing else (as [SeatEdits] does).
+ */
+private fun wallsOf(map: SeatMap, deck: Int, type: String): SeatPlan {
+    val d = map.deck(deck) ?: SeatMap.Deck()
+    return SeatPlan(
+        map.withDeck(deck, d.copy(seats = d.seats.take(1), facilities = emptyList(), doors = emptyList(), wing = null)),
+        390f, deck = deck, typeCode = type,
+    )
+}
+
 /** The editor's drawing of [deck]: the whole deck small, or zoomed in. */
 private fun planFor(map: SeatMap, room: Float, close: Boolean, deck: Int, type: String): Pair<SeatPlan, Float> {
+    // The fuselage is as wide as the deck ([SeatPlan.fw]), whatever the frame: only the plan drawn is laid out.
+    val fw = (map.deck(deck) ?: SeatMap.Deck()).width * SeatMap.CELL
     if (close) {
         // As large as leaves room for the exit signs beside the fuselage.
-        val probe = SeatPlan(map, room, deck = deck, typeCode = type)
-        val scale = (room / (probe.fw + 96f)).coerceIn(0.6f, 5f)
+        val scale = (room / (fw + 96f)).coerceIn(0.6f, 5f)
         return SeatPlan(map, room / scale, deck = deck, typeCode = type) to scale
     }
     val scale = 0.7f
-    val plan = SeatPlan(map, room / scale, deck = deck, typeCode = type)
-    if (plan.fx * scale >= 36f) return plan to scale
-    val wide = SeatPlan(map, plan.fw + 100f, deck = deck, typeCode = type)
+    // As [SeatPlan.fx] in a frame room / scale wide.
+    if ((room / scale - fw) / 2f * scale >= 36f) return SeatPlan(map, room / scale, deck = deck, typeCode = type) to scale
+    val wide = SeatPlan(map, fw + 100f, deck = deck, typeCode = type)
     return wide to room / wide.width
 }
 
@@ -423,7 +436,8 @@ internal fun SeatMapEditor(a: Aircraft, initial: SeatMap, mine: List<MySeat>, on
     }
     val colors = MaterialTheme.colorScheme
     val palette = seatPalette()
-    val text = rememberTextMeasurer()
+    // Room for every label of a deck (each letter, row number and sign), so none is measured again each time it's drawn.
+    val text = rememberTextMeasurer(cacheSize = 256)
     val scroll = rememberScrollState()
     val density = LocalDensity.current.density
     val type = map.typeCode.ifBlank { a.typeCode }
@@ -435,8 +449,9 @@ internal fun SeatMapEditor(a: Aircraft, initial: SeatMap, mine: List<MySeat>, on
         change()
         if (kind() != before) park()
     }
-    val mineIds = mine.map { it.id }.toSet()
-    picked = picked.filter { id -> d.seats.any { it.label == id } }.toSet()
+    val mineIds = remember(mine) { mine.map { it.id }.toSet() }
+    val labels = remember(d) { d.seats.mapTo(HashSet()) { it.label } }
+    picked = picked.filter { it in labels }.toSet()
     if (facility != null && facility !in d.facilities.indices) facility = null
 
     fun tap(plan: SeatPlan, x: Float, y: Float) {
@@ -575,15 +590,19 @@ internal fun SeatMapEditor(a: Aircraft, initial: SeatMap, mine: List<MySeat>, on
                     val top = focusY?.let { current.y(it) }
                     scroll.scrollTo(if (top == null) 0 else ((top - 40f) * scale * density).toInt().coerceAtLeast(0))
                 }
+                // The same marks while they are, so the drawing isn't drawn again for nothing.
+                val marks = remember(mineIds, picked, facility, tool, cells, first, close, door) {
+                    SeatPlanMarks(
+                        mine = mineIds, picked = picked, facility = facility.takeIf { tool == Tool.FACILITIES },
+                        cells = cells ?: first?.takeIf { tool == Tool.SEATS }?.let { SeatMap.Cells(it.first, it.second, 1, 1) },
+                        grid = true, fine = close, door = door,
+                    )
+                }
                 Box(Modifier.fillMaxSize().verticalScroll(scroll)) {
                     SeatPlanCanvas(
                         plan, text, "The cabin from above, nose at the top, on a grid of cells; tap seats, cells or walls to pick them",
                         Modifier.align(Alignment.TopCenter).padding(vertical = 8.dp), scale = scale,
-                        marks = SeatPlanMarks(
-                            mine = mineIds, picked = picked, facility = facility.takeIf { tool == Tool.FACILITIES },
-                            cells = cells ?: first?.takeIf { tool == Tool.SEATS }?.let { SeatMap.Cells(it.first, it.second, 1, 1) },
-                            grid = true, fine = close, door = door,
-                        ),
+                        marks = marks,
                         onTap = { x, y -> keepingFocus { tap(current, x, y) } },
                     )
                 }
@@ -1317,7 +1336,7 @@ private fun NosePanel(map: SeatMap, deck: Int, type: String, step: Int, onMap: (
     val colors = MaterialTheme.colorScheme
     val d = map.deck(deck) ?: return
     val own = d.nose
-    val plan = remember(map, deck, type) { SeatPlan(map, 390f, deck = deck, typeCode = type) }
+    val plan = remember(map, deck, type) { wallsOf(map, deck, type) }
     fun set(n: SeatMap.Nose?) = onMap(map.withDeck(deck, d.copy(nose = n)))
     val shape = SeatMaps.shapeOf(type).let { if (deck == SeatMap.MAIN) it else it?.upper }
     val typed = shape != null && shape.noseWidth < 1f && shape.noseLength > 0f
@@ -1373,7 +1392,7 @@ private fun TailPanel(map: SeatMap, deck: Int, type: String, step: Int, onMap: (
     val colors = MaterialTheme.colorScheme
     val d = map.deck(deck) ?: return
     val own = d.tail
-    val plan = remember(map, deck, type) { SeatPlan(map, 390f, deck = deck, typeCode = type) }
+    val plan = remember(map, deck, type) { wallsOf(map, deck, type) }
     fun set(t: SeatMap.Taper?) = onMap(map.withDeck(deck, d.copy(tail = t)))
     val shape = SeatMaps.shapeOf(type)
     val typed = (if (deck == SeatMap.MAIN) shape else shape?.upper) != null

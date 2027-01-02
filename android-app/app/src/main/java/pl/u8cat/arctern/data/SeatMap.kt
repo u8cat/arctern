@@ -109,34 +109,61 @@ data class SeatMap(
         /** Not sold: not counted among the aircraft's seats. */
         val blocked: Boolean get() = Mark.BLOCKED in marks
 
+        /** Its [cushion] and that's [solidBounds], worked out once, when first needed (no part of the seat's equality). */
+        private class Solid(val corners: List<Pair<Float, Float>>, val bounds: FloatArray)
+
+        @Volatile
+        private var solid: Solid? = null
+
+        private fun solid(): Solid = solid ?: run {
+            val side = minOf(CUSHION_SIDE, w / 4f)
+            val back = minOf(CUSHION_BACK, h / 4f)
+            val bw = w - 2 * side
+            val bh = h - back
+            val cx = x + side + bw / 2f
+            val cy = (if (facesBack) y + back else y.toFloat()) + bh / 2f
+            val a = Math.toRadians(angle.toDouble())
+            val c = cos(a).toFloat()
+            val s = sin(a).toFloat()
+            val corners = listOf(-1f to -1f, 1f to -1f, 1f to 1f, -1f to 1f).map { (i, j) ->
+                val dx = i * bw / 2f
+                val dy = j * bh / 2f
+                (cx + dx * c - dy * s) to (cy + dx * s + dy * c)
+            }
+            Solid(corners, boundsOf(corners))
+        }.also { solid = it }
+
         /**
          * Its solid part as drawn, the corners in cells: its cells less [CUSHION_SIDE] at each side and [CUSHION_BACK]
          * behind its back (at the front of its cells when it faces backward; each a quarter of its cells at most),
          * turned clockwise about its middle by its [angle].
          */
-        val cushion: List<Pair<Float, Float>>
-            get() {
-                val side = minOf(CUSHION_SIDE, w / 4f)
-                val back = minOf(CUSHION_BACK, h / 4f)
-                val bw = w - 2 * side
-                val bh = h - back
-                val cx = x + side + bw / 2f
-                val cy = (if (facesBack) y + back else y.toFloat()) + bh / 2f
-                val a = Math.toRadians(angle.toDouble())
-                val c = cos(a).toFloat()
-                val s = sin(a).toFloat()
-                return listOf(-1f to -1f, 1f to -1f, 1f to 1f, -1f to 1f).map { (i, j) ->
-                    val dx = i * bw / 2f
-                    val dy = j * bh / 2f
-                    (cx + dx * c - dy * s) to (cy + dx * s + dy * c)
-                }
-            }
+        val cushion: List<Pair<Float, Float>> get() = solid().corners
 
-        /** Whether its solid part and [o]'s overlap (touching isn't). */
-        fun overlaps(o: Seat): Boolean = overlap(cushion, o.cushion)
+        /** [cushion]'s bounding box ([boundsOf]): left, right, front, back. Not to be changed. */
+        val solidBounds: FloatArray get() = solid().bounds
+
+        /** Whether its solid part and [o]'s overlap (touching isn't); those whose bounding boxes don't are passed over at once. */
+        fun overlaps(o: Seat): Boolean {
+            val a = solidBounds
+            val b = o.solidBounds
+            // As [overlap] starts.
+            if (a[1] <= b[0] || b[1] <= a[0] || a[3] <= b[2] || b[3] <= a[2]) return false
+            return overlap(cushion, o.cushion)
+        }
 
         /** Whether its solid part and the cells [c] overlap (a line never does). */
-        fun overlaps(c: Cells): Boolean = !c.line && overlap(cushion, c.corners)
+        fun overlaps(c: Cells): Boolean {
+            if (c.line) return false
+            val a = solidBounds
+            // As [overlap] starts, with the cells' corners.
+            val left = minOf(c.x, c.right).toFloat()
+            val right = maxOf(c.x, c.right).toFloat()
+            val front = minOf(c.y, c.bottom).toFloat()
+            val back = maxOf(c.y, c.bottom).toFloat()
+            if (a[1] <= left || right <= a[0] || a[3] <= front || back <= a[2]) return false
+            return overlap(cushion, c.corners)
+        }
     }
 
     /**
@@ -875,6 +902,50 @@ data class SeatMapWithParts(
     }
 }
 
+/**
+ * One row of [SeatMapDao.observeSummaries]: a map's name and type, whether it has an upper deck, and its seats of one
+ * [cabin] (none: a map without seats, [cabin] and [seats] null).
+ */
+data class SeatMapCabinRow(
+    val id: Long,
+    val airline: String,
+    val name: String,
+    val typeCode: String,
+    val hasUpper: Boolean,
+    val cabin: String?,
+    val seats: Int?,
+)
+
+/**
+ * What lists and choices of seat maps show of one without reading its seats: its name and type, whether it has an upper
+ * deck, and its seats per cabin ([counts], as [SeatMap.counts]). [asMap] stands in for it where a title is worked out.
+ */
+class SeatMapSummary(val id: Long, val airline: String, val name: String, val typeCode: String, val hasUpper: Boolean, val counts: Map<Char, Int>) {
+    val label: String get() = listOf(airline.trim(), name.trim()).filter { it.isNotEmpty() }.joinToString(" ")
+    val total: Int get() = counts.values.sum()
+    val seatsText: String get() = counts.entries.joinToString(" ") { "${it.key}${it.value}" }
+
+    /** A map with its name and type but no seats: for [pl.u8cat.arctern.util.SeatMaps.title] and the like. */
+    fun asMap(): SeatMap = SeatMap(id = id, airline = airline, name = name, typeCode = typeCode)
+
+    companion object {
+        /** The summaries in [rows] ([SeatMapDao.observeSummaries]), in the order of their first rows. */
+        fun of(rows: List<SeatMapCabinRow>): List<SeatMapSummary> {
+            val byMap = LinkedHashMap<Long, MutableList<SeatMapCabinRow>>()
+            for (r in rows) byMap.getOrPut(r.id) { mutableListOf() } += r
+            return byMap.values.map { parts -> of(parts.first(), parts.mapNotNull { r -> r.cabin?.firstOrNull()?.let { it to (r.seats ?: 0) } }) }
+        }
+
+        /** [head]'s map with [cabins] (a cabin and its seats, blocked ones aside): as [SeatMap.counts] has them. */
+        fun of(head: SeatMapCabinRow, cabins: List<Pair<Char, Int>>): SeatMapSummary {
+            val n = HashMap<Char, Int>()
+            for ((cabin, seats) in cabins) n[cabin] = (n[cabin] ?: 0) + seats
+            val counts = Aircraft.CABINS.filter { (n[it] ?: 0) > 0 }.associateWith { n.getValue(it) }
+            return SeatMapSummary(head.id, head.airline, head.name, head.typeCode, head.hasUpper, counts)
+        }
+    }
+}
+
 /** Seat maps with their parts, and which aircraft use them ([Aircraft.seatMapId]). */
 @Dao
 interface SeatMapDao {
@@ -889,6 +960,41 @@ interface SeatMapDao {
     @Transaction
     @Query("SELECT * FROM seat_maps WHERE id = :id")
     suspend fun get(id: Long): SeatMapWithParts?
+
+    /** Map [id] with its parts, read again after each change; null while there is none. */
+    @Transaction
+    @Query("SELECT * FROM seat_maps WHERE id = :id")
+    fun observe(id: Long): Flow<SeatMapWithParts?>
+
+    /** How many maps there are, without reading them. */
+    @Query("SELECT COUNT(*) FROM seat_maps")
+    fun observeCount(): Flow<Int>
+
+    /**
+     * Every map's name and type, whether it has an upper deck, and its seats per cabin as [SeatMapWithParts.toSeatMap]
+     * reads them (on a deck it has, with a letter, the cabin's first letter or Y), blocked ones left out: one row per map
+     * and cabin, a map without seats once, with no cabin ([SeatMapSummary.of] puts them together).
+     */
+    @Query(
+        """
+        SELECT m.id AS id, m.airline AS airline, m.name AS name, m.typeCode AS typeCode,
+            EXISTS (SELECT 1 FROM seat_decks u WHERE u.mapId = m.id AND u.deck = 1) AS hasUpper,
+            c.cabin AS cabin, c.seats AS seats
+        FROM seat_maps m LEFT JOIN (
+            SELECT s.mapId AS mapId, CASE WHEN s.cabin = '' THEN 'Y' ELSE substr(s.cabin, 1, 1) END AS cabin, COUNT(*) AS seats
+            FROM seat_seats s
+            WHERE s.letter != '' AND s.deck IN (0, 1)
+                AND EXISTS (SELECT 1 FROM seat_decks d WHERE d.mapId = s.mapId AND d.deck = s.deck)
+                AND NOT EXISTS (
+                    SELECT 1 FROM seat_marks k
+                    WHERE k.mapId = s.mapId AND k.seat = s.rowNumber || substr(s.letter, 1, 1) AND k.mark = 'blocked'
+                )
+            GROUP BY s.mapId, CASE WHEN s.cabin = '' THEN 'Y' ELSE substr(s.cabin, 1, 1) END
+        ) c ON c.mapId = m.id
+        ORDER BY m.id
+        """,
+    )
+    fun observeSummaries(): Flow<List<SeatMapCabinRow>>
 
     @Insert
     suspend fun insertMap(row: SeatMapRow): Long

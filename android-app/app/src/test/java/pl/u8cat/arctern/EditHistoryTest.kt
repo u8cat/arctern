@@ -97,13 +97,16 @@ class EditHistoryTest {
         val flight = Flight(id = "x", flightDate = 1_709_424_000_000L, flightNumber = "XQ123", departureIata = "LHR",
             arrivalIata = "SIN", notes = "line one\nline \"two\"", payments = listOf(Payment(1234.5, "GBP")), grouped = true)
         val points = listOf(Tracks.Point(51.47, -0.45, time = 1_709_478_300_000L), Tracks.Point(1.36, 103.99, time = 1_709_536_800_000L))
-        val kept = EditHistory.Track.Kept(FlightTrack("x", "XQ123.gpx", Tracks.encode(points)), "<gpx/>", TrackPreview.of(points))
+        // The track's original file: a copy in the history's folder, kept by its name.
+        val dir = java.nio.file.Files.createTempDirectory(java.io.File("build").apply { mkdirs() }.toPath(), "edit-history").toFile().apply { deleteOnExit() }
+        val copy = java.io.File(dir, "copy.track").apply { writeText("<gpx/>"); deleteOnExit() }
+        val kept = EditHistory.Track.Kept(FlightTrack("x", "XQ123.gpx", Tracks.encode(points)), copy, TrackPreview.of(points))
         val change = EditHistory.Change(
             "Deleted XQ123",
             before = listOf(EditHistory.Snapshot("x", flight, kept), EditHistory.Snapshot("y", flight.copy(id = "y"), EditHistory.Track.Untouched)),
             after = listOf(EditHistory.Snapshot("x", null, EditHistory.Track.None), EditHistory.Snapshot("y", flight.copy(id = "y", grouped = false), EditHistory.Track.Untouched)),
         )
-        val (done, undone) = EditHistory.decode(EditHistory.encode(listOf(change to 5 * minute), emptyList()))
+        val (done, undone) = EditHistory.decode(EditHistory.encode(listOf(change to 5 * minute), emptyList()), dir)
         assertEquals(emptyList<Any>(), undone)
         val (back, at) = done.single()
         assertEquals(5 * minute, at)
@@ -112,7 +115,8 @@ class EditHistoryTest {
         assertEquals(listOf(null, flight.copy(id = "y", grouped = false)), back.after.map { it.flight })
         val track = back.before[0].track as EditHistory.Track.Kept
         assertEquals(kept.track, track.track)
-        assertEquals("<gpx/>", track.original)
+        assertEquals(copy, track.original)
+        assertEquals("<gpx/>", track.original!!.readText())
         assertEquals(kept.preview!!.toJson(), track.preview!!.toJson())
         assertEquals(EditHistory.Track.None, back.after[0].track)
         assertTrue(back.before[1].track === EditHistory.Track.Untouched)

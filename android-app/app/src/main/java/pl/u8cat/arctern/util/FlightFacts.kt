@@ -7,7 +7,6 @@ import pl.u8cat.arctern.data.FlightTimes
 import pl.u8cat.arctern.data.PaymentBook
 import pl.u8cat.arctern.data.ReferenceData
 import pl.u8cat.arctern.data.TaxiTimes
-import java.security.MessageDigest
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -26,6 +25,8 @@ import java.util.TimeZone
  */
 class FlightFacts internal constructor(
     val flight: Flight,
+    /** [hash] of [flight], worked out once per flight: how the facts kept on the phone are matched. */
+    val flightHash: ByteArray,
     val derived: Derived,
     /** The aircraft [age] was worked out from (null: none linked), so a change to it is seen. */
     val aircraft: Aircraft?,
@@ -84,8 +85,14 @@ class FlightFacts internal constructor(
     val dayOfYear: Int = Passport.dayOfYear(flight.flightDate)
 
     /** The year and month (0 = January) as Stats reads them ([Format.year], a calendar of the phone's locale). */
-    val statsYear: Int = Format.year(flight.flightDate)
-    val statsMonth: Int = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = flight.flightDate }.get(Calendar.MONTH)
+    val statsYear: Int
+    val statsMonth: Int
+
+    init {
+        val c = calendar(flight.flightDate)
+        statsYear = c.get(Calendar.YEAR)
+        statsMonth = c.get(Calendar.MONTH)
+    }
 
     /** The weekday of the flight date, 0 = Monday. */
     val weekday: Int = LocalDate.ofEpochDay(Math.floorDiv(flight.flightDate, DAY_MS)).dayOfWeek.value - 1
@@ -100,11 +107,17 @@ class FlightFacts internal constructor(
     /** Both ends placed: a route on the passport's map. */
     val positions: Pair<Airport, Airport>? = derived.dep?.let { d -> derived.arr?.let { a -> d to a } }
 
-    /** SHA-256 of the flight's every field (as a backup writes it), hex: how the facts kept on the phone are matched. */
-    val flightHash: String by lazy { hex(sha256(Backup.flightToJson(flight).toString())) }
-
     /** What the statistics and passports of this flight can differ by: the flight, its aircraft's age and its payments. */
-    val digest: ByteArray by lazy { sha256(flightHash + "|" + age + "|" + payments) }
+    val digest: ByteArray by lazy {
+        // Most have neither: the flight's hash alone then.
+        if (age == null && payments.isEmpty()) flightHash else sinks.get()!!.digest {
+            bytes(flightHash)
+            opt(age) { string(it.type); int(it.months) }
+            list(payments) { p ->
+                opt(p.points) { string(it) }; double(p.cost); opt(p.amount) { double(it) }; string(p.currency); opt(p.converted) { double(it) }
+            }
+        }
+    }
 
     companion object {
         private const val DAY_MS = 86_400_000L
@@ -165,8 +178,32 @@ class FlightFacts internal constructor(
             }
         }
 
-        internal fun sha256(text: String): ByteArray = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
+        /** The calendar [Format.year] makes (UTC, the phone's locale), one per thread, made again when the locale changes. */
+        private val calendars = ThreadLocal<Pair<Locale, Calendar>>()
 
-        internal fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
+        private fun calendar(millis: Long): Calendar {
+            val locale = Locale.getDefault(Locale.Category.FORMAT)
+            val c = calendars.get()?.takeIf { it.first == locale }?.second
+                ?: Calendar.getInstance(TimeZone.getTimeZone("UTC")).also { calendars.set(locale to it) }
+            c.timeInMillis = millis
+            return c
+        }
+
+        /** One per thread: a digest is worked out by one thread at a time. */
+        private val sinks: ThreadLocal<DigestSink> = ThreadLocal.withInitial { DigestSink() }
+
+        /** SHA-256 of [f]'s every field ([LogbookCodec.flight]): any change to the flight changes it. */
+        fun hash(f: Flight): ByteArray = sinks.get()!!.digest { LogbookCodec.flight(this, f) }
+
+        private val HEX = "0123456789abcdef".toCharArray()
+
+        internal fun hex(bytes: ByteArray): String {
+            val out = CharArray(bytes.size * 2)
+            for ((i, b) in bytes.withIndex()) {
+                out[2 * i] = HEX[b.toInt() shr 4 and 0xF]
+                out[2 * i + 1] = HEX[b.toInt() and 0xF]
+            }
+            return String(out)
+        }
     }
 }

@@ -243,30 +243,41 @@ abstract class AppDatabase : RoomDatabase() {
         /**
          * A v7 database whose flights lack `durationEstimated` gets the column and the one-time judging of its durations,
          * as [migration6To7] gives them; Room then checks its schema anew instead of its recorded identity. Any other
-         * database is left as it is.
+         * database is left as it is. True when the database is v7 with the column (now or already).
          */
-        private fun upgradeV7(context: Context) {
+        private fun upgradeV7(context: Context): Boolean {
             val file = context.getDatabasePath("arctern.db")
-            if (!file.exists()) return
-            runCatching {
+            if (!file.exists()) return false
+            return runCatching {
                 android.database.sqlite.SQLiteDatabase.openDatabase(file.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READWRITE).use { db ->
-                    if (db.version != 7) return@use
+                    if (db.version != 7) return@use false
                     val columns = db.rawQuery("PRAGMA table_info(`flights`)", null).use { c -> buildSet { while (c.moveToNext()) add(c.getString(1)) } }
-                    if (columns.isEmpty() || "durationEstimated" in columns) return@use
+                    if (columns.isEmpty()) return@use false
+                    if ("durationEstimated" in columns) return@use true
                     db.transaction {
                         execSQL(ADD_DURATION_ESTIMATED)
                         execSQL("DROP TABLE IF EXISTS room_master_table")
                     }
                     judgeDurations(context)
+                    true
                 }
-            }
+            }.getOrDefault(false)
         }
+
+        /**
+         * In [DATA_UPDATES]: [upgradeV6] and [upgradeV7] found the database v7 with every column, so they aren't run
+         * again (each opens the database): it never goes back to v6, nor loses the column.
+         */
+        private const val SCHEMA_CHECKED = "schemaChecked7"
 
         fun get(context: Context): AppDatabase =
             instance ?: synchronized(this) {
                 instance ?: run {
-                    upgradeV6(context.applicationContext)
-                    upgradeV7(context.applicationContext)
+                    val prefs = context.applicationContext.getSharedPreferences(DATA_UPDATES, Context.MODE_PRIVATE)
+                    if (!prefs.getBoolean(SCHEMA_CHECKED, false)) {
+                        upgradeV6(context.applicationContext)
+                        if (upgradeV7(context.applicationContext)) prefs.edit { putBoolean(SCHEMA_CHECKED, true) }
+                    }
                     Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "arctern.db")
                         .addMigrations(
                             migration1To2(context.applicationContext), MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5,

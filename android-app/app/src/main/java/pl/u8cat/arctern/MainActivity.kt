@@ -40,6 +40,7 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,6 +57,8 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -246,6 +249,10 @@ private fun ArcternRoot(start: StartWith, message: String?, onStarted: () -> Uni
         bottomBarVisible = true
     }
 
+    // The activity's, here outside the NavHost: every tab's screen gets its view model from it, so all share one
+    // ArcternViewModel (one reading of the flights, one start-up pass), not one per tab.
+    val viewModels = checkNotNull(LocalViewModelStoreOwner.current)
+
     Scaffold(
         modifier = Modifier
             .fillMaxSize()
@@ -275,13 +282,21 @@ private fun ArcternRoot(start: StartWith, message: String?, onStarted: () -> Uni
                 // covers beyond it.
                 .consumeWindowInsets(innerPadding),
         ) {
-            composable("dashboard") { TabScreen { DashboardScreen(onUndoable = ::offerUndo) } }
+            composable("dashboard") { TabScreen { Shared(viewModels) { DashboardScreen(onUndoable = ::offerUndo) } } }
             composable("flights") {
-                TabScreen { FlightsScreen(openForm = openForm, onFormOpened = { openForm = false }, snackbar = snackbar, onUndoable = ::offerUndo) }
+                TabScreen { Shared(viewModels) { FlightsScreen(openForm = openForm, onFormOpened = { openForm = false }, snackbar = snackbar, onUndoable = ::offerUndo) } }
             }
-            composable("map") { TabScreen { MapScreen() } }
-            composable("stats") { TabScreen { StatsScreen() } }
-            composable("settings") { TabScreen { SettingsScreen(openImport = openImport, onImportOpened = { openImport = false }) } }
+            composable("map") { TabScreen { Shared(viewModels) { MapScreen() } } }
+            composable("stats") { TabScreen { Shared(viewModels) { StatsScreen() } } }
+            composable("settings") { TabScreen { Shared(viewModels) { SettingsScreen(openImport = openImport, onImportOpened = { openImport = false }) } } }
         }
     }
 }
+
+/**
+ * A tab's [content] with its view models from [owner] (the activity) instead of the tab's own entry, which would make a
+ * view model per tab: each with its own reading of the flights, start-up pass and statistics cache.
+ */
+@Composable
+private fun Shared(owner: ViewModelStoreOwner, content: @Composable () -> Unit) =
+    CompositionLocalProvider(LocalViewModelStoreOwner provides owner, content = content)

@@ -26,8 +26,11 @@ object Csv {
      * "Payment breakdown" lists each payment ([Payments.breakdown]); "Purchase Date" is when it was bought, the earliest
      * payment date ([Payments.boughtOn]).
      */
-    fun serialize(flights: List<Flight>, book: PaymentBook = Payments.book, rates: ExchangeRates.History? = ExchangeRates.current): String {
-        val sb = StringBuilder()
+    fun serialize(flights: List<Flight>, book: PaymentBook = Payments.book, rates: ExchangeRates.History? = ExchangeRates.current): String =
+        buildString { serializeTo(this, flights, book, rates) }
+
+    /** [serialize], written to [sb] row by row (a backup's CSV part goes straight into the ZIP, never one text). */
+    fun serializeTo(sb: Appendable, flights: List<Flight>, book: PaymentBook = Payments.book, rates: ExchangeRates.History? = ExchangeRates.current) {
         sb.appendLine(
             "Flight Date,Flight Number,Airline,From,To,Aircraft,Seat,Class,Notes,Distance,Registration," +
                 "Scheduled Dep Time (UTC),Scheduled Arr Time (UTC),Seat Type,Flight Reason," +
@@ -80,7 +83,6 @@ object Csv {
             )
             sb.appendLine(row.joinToString(",") { field(it) })
         }
-        return sb.toString()
     }
 
     /** [amount] rounded to [currency]'s usual decimals, without trailing zeros: "925.97", "899". */
@@ -243,7 +245,7 @@ object Csv {
         if (isCode(v)) return v.uppercase()
 
         // 2. parenthesized code groups, e.g. "Name (LYS/LFLL)" or "Name (221)"
-        for (m in Regex("\\(([^)]*)\\)").findAll(v)) {
+        for (m in PARENTHESIZED.findAll(v)) {
             val inner = m.groupValues[1].trim()
             for (part in inner.split('/', '·')) {
                 val code = part.trim()
@@ -252,7 +254,7 @@ object Csv {
         }
 
         // 3. leading code before a separator, e.g. "LYS · Lyon" or "LYS/LFLL"
-        val head = v.split(Regex("\\s*(/|·)\\s*")).firstOrNull()?.trim()
+        val head = v.split(CODE_SEPARATOR).firstOrNull()?.trim()
         if (head != null && isCode(head)) return head.uppercase()
 
         // 4. first token of a slash pair, e.g. "GKA/AYGA"
@@ -285,10 +287,10 @@ object Csv {
             if (h > MAX_DURATION_MINUTES || m > MAX_DURATION_MINUTES) return 0
             return (h * 60 + m).takeIf { it <= MAX_DURATION_MINUTES }?.toInt() ?: 0
         }
-        val hm = Regex("(\\d+):(\\d{1,2})").find(v)
+        val hm = HOURS_MINUTES.find(v)
         if (hm != null) return minutes(hm.groupValues[1], hm.groupValues[2])
-        val hours = Regex("(\\d+)\\s*h").find(v)
-        val mins = Regex("(\\d+)\\s*m").find(v)
+        val hours = HOURS.find(v)
+        val mins = MINUTES.find(v)
         if (hours != null || mins != null) return minutes(hours?.groupValues?.get(1), mins?.groupValues?.get(1))
         return v.toDoubleOrNull()?.takeIf { it in 0.0..MAX_DURATION_MINUTES.toDouble() }?.toInt() ?: 0
     }
@@ -297,7 +299,7 @@ object Csv {
      * Parses a time-of-day "HH:MM" or "HH:MM:SS" into (hour, minute), or null.
      */
     fun parseTimeOfDay(value: String): Pair<Int, Int>? {
-        val m = Regex("(\\d{1,2}):(\\d{1,2})").find(value.trim())
+        val m = TIME_OF_DAY.find(value.trim())
         if (m == null) return null
         val h = m.groupValues[1].toInt()
         val min = m.groupValues[2].toInt()
@@ -316,6 +318,15 @@ object Csv {
     }
 
     private val FR24_AIRLINE = Regex("""^(.*?)\s*\(([0-9A-Z]{0,2})/([A-Z]{3})\)$""")
+
+    // Made once: they are used for cells of every row of a file (and on each key typed in the flight form).
+    private val PARENTHESIZED = Regex("\\(([^)]*)\\)")
+    private val CODE_SEPARATOR = Regex("\\s*(/|·)\\s*")
+    private val HOURS_MINUTES = Regex("(\\d+):(\\d{1,2})")
+    private val HOURS = Regex("(\\d+)\\s*h")
+    private val MINUTES = Regex("(\\d+)\\s*m")
+    private val TIME_OF_DAY = Regex("(\\d{1,2}):(\\d{1,2})")
+    private val AM_PM = Regex("""\s*([AaPp])\.?\s*[Mm]\.?$""")
 
     /** Trailing "(IATA/ICAO)" of a Flightradar24 airport cell. */
     private val AIRPORT_CODES = Regex("""\(([A-Z0-9]{3})/([A-Z0-9]{4})\)\s*$""")
@@ -504,7 +515,7 @@ object Csv {
         val local = v.endsWith("local", ignoreCase = true)
         if (local) v = v.dropLast(5).trim()
         // A 12-hour clock: "8:55 PM", "08:55 a.m."
-        val half = Regex("""\s*([AaPp])\.?\s*[Mm]\.?$""").find(v)
+        val half = AM_PM.find(v)
         if (half != null) v = v.substring(0, half.range.first).trim()
         val pm = half?.groupValues?.get(1)?.equals("p", ignoreCase = true)
         fun hour(h: Int): Int = when (pm) {

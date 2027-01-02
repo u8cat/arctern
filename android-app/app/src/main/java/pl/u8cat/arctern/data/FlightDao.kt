@@ -36,6 +36,15 @@ interface FlightDao {
     @Query("SELECT * FROM flights WHERE id = :id")
     suspend fun get(id: String): FlightWithPrices?
 
+    /** The flights with these ids (at most [FlightRepository.ID_CHUNK] of them: SQLite's limit of 999 arguments). */
+    @Transaction
+    @Query("SELECT * FROM flights WHERE id IN (:ids)")
+    suspend fun getMany(ids: List<String>): List<FlightWithPrices>
+
+    /** Every flight's id, without reading the flights. */
+    @Query("SELECT id FROM flights")
+    suspend fun ids(): List<String>
+
     @Upsert
     suspend fun upsert(flight: Flight)
 
@@ -45,6 +54,10 @@ interface FlightDao {
 
     @Query("DELETE FROM flights WHERE id = :id")
     suspend fun delete(id: String)
+
+    /** Deletes these flights (at most [FlightRepository.ID_CHUNK]), with their payments. */
+    @Query("DELETE FROM flights WHERE id IN (:ids)")
+    suspend fun deleteIds(ids: List<String>)
 
     @Query("DELETE FROM flights")
     suspend fun clear()
@@ -89,9 +102,11 @@ interface FlightDao {
     suspend fun save(flights: List<Flight>, insert: Boolean, keepBare: Boolean = false) {
         val methods = methodIds().toHashSet()
         val payees = payeeIds().toHashSet()
+        // Each registration's aircraft looked up (or made) once per save: nothing else changes aircraft meanwhile.
+        val aircraft = HashMap<String, Long>()
         for (f in flights) {
             val key = Aircraft.key(f.registration)
-            val aircraftId = if (key.isEmpty()) null else aircraftWith(key) ?: insertAircraft(Aircraft(registration = key))
+            val aircraftId = if (key.isEmpty()) null else aircraft.getOrPut(key) { aircraftWith(key) ?: insertAircraft(Aircraft(registration = key)) }
             val row = f.copy(aircraftId = aircraftId)
             if (insert) upsert(row) else if (update(row) == 0) continue
             deletePrices(f.id)

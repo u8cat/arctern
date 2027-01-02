@@ -75,7 +75,8 @@ internal object MapEngine {
  * isn't [interactive] doesn't move under the finger, so it can sit in a scrolling page; it draws into a texture,
  * so it can be clipped to a card's rounded corners. A [transparent] map draws into a see-through texture, so where
  * it draws nothing (the space around the globe, black otherwise) the background of [modifier] shows; a change of it
- * makes a new map, its camera placed again.
+ * makes a new map, its camera placed again. A [paused] map is paused as if its screen were (while something covers it),
+ * drawing nothing new, and goes on as its screen does once it no longer is.
  */
 @Composable
 internal fun ArcternMap(
@@ -84,6 +85,7 @@ internal fun ArcternMap(
     modifier: Modifier = Modifier,
     interactive: Boolean = true,
     transparent: Boolean = false,
+    paused: Boolean = false,
     cameraKey: Any? = Unit,
     placeCamera: (map: MapLibreMap, width: Double, height: Double) -> Unit = { _, _, _ -> },
     onCamera: ((CameraPosition) -> Unit)? = null,
@@ -99,7 +101,7 @@ internal fun ArcternMap(
         return
     }
     // MapLibre fixes a map's surface when the map is made.
-    key(transparent) { MapHost(style, data, modifier, interactive, transparent, cameraKey, placeCamera, onCamera, onClick) }
+    key(transparent) { MapHost(style, data, modifier, interactive, transparent, paused, cameraKey, placeCamera, onCamera, onClick) }
 }
 
 @Composable
@@ -109,6 +111,7 @@ private fun MapHost(
     modifier: Modifier,
     interactive: Boolean,
     transparent: Boolean,
+    paused: Boolean,
     cameraKey: Any?,
     placeCamera: (map: MapLibreMap, width: Double, height: Double) -> Unit,
     onCamera: ((CameraPosition) -> Unit)?,
@@ -139,6 +142,7 @@ private fun MapHost(
         val leave = life.follow(lifecycle)
         onDispose { leave() }
     }
+    LaunchedEffect(paused) { life.hold(paused) }
 
     LaunchedEffect(mapView) {
         mapView.getMapAsync { m ->
@@ -206,7 +210,8 @@ private fun dotRoomImage(): Bitmap =
 
 /**
  * Takes a map through its lifecycle, each step once and in order: started from [Lifecycle.State.STARTED] on, also
- * resumed at [Lifecycle.State.RESUMED], paused and stopped again below them. After [end], nothing more.
+ * resumed at [Lifecycle.State.RESUMED] (unless [hold] holds it paused), paused and stopped again below them. After
+ * [end], nothing more.
  */
 internal class MapLife(
     private val start: () -> Unit,
@@ -218,6 +223,16 @@ internal class MapLife(
     private var started = false
     private var resumed = false
     private var ended = false
+
+    /** The state last gone to ([to]), and whether the map is held paused in it ([hold]). */
+    private var state = Lifecycle.State.INITIALIZED
+    private var held = false
+
+    /** Held ([on]), the map is paused while its lifecycle is resumed, as while something covers it; let go, it is as that is again. */
+    fun hold(on: Boolean) {
+        held = on
+        to(state)
+    }
 
     /**
      * Follows [lifecycle], going straight to where it is now: not through the steps up from the start that a new
@@ -234,8 +249,9 @@ internal class MapLife(
 
     fun to(state: Lifecycle.State) {
         if (ended) return
+        this.state = state
         val beStarted = state.isAtLeast(Lifecycle.State.STARTED)
-        val beResumed = state.isAtLeast(Lifecycle.State.RESUMED)
+        val beResumed = state.isAtLeast(Lifecycle.State.RESUMED) && !held
         if (beStarted && !started) { start(); started = true }
         if (beResumed && !resumed) { resume(); resumed = true }
         if (!beResumed && resumed) { pause(); resumed = false }

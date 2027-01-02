@@ -3,8 +3,6 @@ package pl.u8cat.arctern.ui.screens
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
-import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -52,6 +50,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
@@ -69,6 +68,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
+import android.util.LruCache
+import androidx.core.graphics.createBitmap
 
 /**
  * The icon of [f]'s airline: the user's own, else the one bundled with the app, else a plane in a circle. [size] is
@@ -145,13 +147,10 @@ private fun SvgIcon(icon: AirlineIcons.Own.Svg, size: Dp) {
     val slot = if (wideIcon) Modifier.height(size * WORDMARK_HEIGHT).width(wide(size, aspect)) else Modifier.size(size * if (look == Look.DISC) 0.68f else 1f)
     val drawing = @Composable {
         Canvas(slot) {
-            drawIntoCanvas { canvas ->
-                val area = androidx.compose.ui.geometry.Rect(Offset.Zero, this.size)
-                // In the text colour: the drawing's shape filled with the ink.
-                if (look == Look.INK) canvas.saveLayer(area, androidx.compose.ui.graphics.Paint().apply { colorFilter = ColorFilter.tint(ink) })
-                icon.svg.renderToCanvas(canvas.nativeCanvas, android.graphics.RectF(0f, 0f, this.size.width, this.size.height))
-                if (look == Look.INK) canvas.restore()
-            }
+            // Drawn once at this size into a picture kept for the next time ([SvgPictures]); in the text colour, the
+            // drawing's shape filled with the ink.
+            val image = SvgPictures.of(icon, this.size.width.roundToInt(), this.size.height.roundToInt()) ?: return@Canvas
+            drawImage(image, colorFilter = if (look == Look.INK) ColorFilter.tint(ink) else null)
         }
     }
     when {
@@ -223,7 +222,7 @@ private fun BundledIcon(icon: AirlineIcons.Bundled, size: Dp) {
     val chosen = if (dark) icon.onDark else null
     val recolor = chosen?.let { it == AirlineIcons.OnDark.INK } ?: (iconColors.size == 1 && contrast(iconColors[0], surface) < INK_BELOW)
     val disc = chosen?.let { it == AirlineIcons.OnDark.DISC } ?: (dark && !recolor && iconColors.any { contrast(it, surface) < 1.5f })
-    val vector = remember(icon, recolor, ink) { vectorOf(icon, if (recolor) ink else null) }
+    val vector = remember(icon, recolor, ink) { BundledVectors.of(icon, if (recolor) ink else null) }
     val painter = rememberVectorPainter(vector)
     val aspect = icon.width / icon.height
     if (icon.lettering || aspect >= 1.25f) {
@@ -240,6 +239,45 @@ private fun BundledIcon(icon: AirlineIcons.Bundled, size: Dp) {
         }
     } else {
         Image(painter, contentDescription = null, modifier = Modifier.size(size), contentScale = ContentScale.Fit)
+    }
+}
+
+/**
+ * SVG icons of the user's drawn into pictures, each at the pixel size it is shown at, kept for the next card that shows
+ * it (up to [BYTES] of them): an SVG is read anew from its document each time it is drawn.
+ */
+private object SvgPictures {
+    private const val BYTES = 8 shl 20
+
+    private data class Key(val icon: AirlineIcons.Own.Svg, val width: Int, val height: Int)
+
+    private val pictures = object : LruCache<Key, ImageBitmap>(BYTES) {
+        override fun sizeOf(key: Key, value: ImageBitmap): Int = value.width * value.height * 4
+    }
+
+    /** [icon] drawn into [width] × [height] pixels, as it would be drawn into a slot of that size; null for an empty slot. */
+    fun of(icon: AirlineIcons.Own.Svg, width: Int, height: Int): ImageBitmap? {
+        if (width <= 0 || height <= 0) return null
+        val key = Key(icon, width, height)
+        pictures.get(key)?.let { return it }
+        val bitmap = createBitmap(width, height)
+        icon.svg.renderToCanvas(android.graphics.Canvas(bitmap), android.graphics.RectF(0f, 0f, width.toFloat(), height.toFloat()))
+        return bitmap.asImageBitmap().also { pictures.put(key, it) }
+    }
+}
+
+/**
+ * Bundled icons as vectors, one for each icon and ink, shared by every card that shows it: its paths are read once,
+ * not each time a card comes into view.
+ */
+private object BundledVectors {
+    private data class Key(val icon: AirlineIcons.Bundled, val ink: Color?)
+
+    private val vectors = LruCache<Key, ImageVector>(256)
+
+    fun of(icon: AirlineIcons.Bundled, ink: Color?): ImageVector {
+        val key = Key(icon, ink)
+        return vectors.get(key) ?: vectorOf(icon, ink).also { vectors.put(key, it) }
     }
 }
 

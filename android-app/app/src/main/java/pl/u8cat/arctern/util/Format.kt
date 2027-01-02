@@ -62,17 +62,29 @@ object Format {
 
     /** A date at the start of [dateStr], `yyyy-MM-dd`, as UTC-midnight millis; null if it doesn't start with a real one. */
     fun parseIso(dateStr: String): Long? {
-        val m = Regex("""^\s*(\d{4}-\d{2}-\d{2})""").find(dateStr) ?: return null
+        val m = ISO_DATE_START.find(dateStr) ?: return null
         return runCatching { java.time.LocalDate.parse(m.groupValues[1]).toEpochDay() * 86_400_000L }.getOrNull()
     }
 
-    fun year(millis: Long): Int =
-        Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = millis }
-            .get(Calendar.YEAR)
+    /** [parseIso]'s pattern, made once: it reads every row's date of an import. */
+    private val ISO_DATE_START = Regex("""^\s*(\d{4}-\d{2}-\d{2})""")
 
+    /**
+     * The first moment of the Gregorian calendar, 1582-10-15 UTC: from it on, a [Calendar]'s year and month are the ISO
+     * date's, worked out without making one; before it, a Calendar's (Julian dates, years counted in their era).
+     */
+    private const val GREGORIAN_START = -12_219_292_800_000L
+
+    private fun utcCalendar(millis: Long): Calendar = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = millis }
+
+    fun year(millis: Long): Int =
+        if (millis >= GREGORIAN_START) java.time.LocalDate.ofEpochDay(Math.floorDiv(millis, 86_400_000L)).year
+        else utcCalendar(millis).get(Calendar.YEAR)
+
+    /** The month of [millis]' UTC date, from 0 (January), as [Calendar.MONTH]. */
     fun month(millis: Long): Int =
-        Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = millis }
-            .get(Calendar.MONTH)
+        if (millis >= GREGORIAN_START) java.time.LocalDate.ofEpochDay(Math.floorDiv(millis, 86_400_000L)).monthValue - 1
+        else utcCalendar(millis).get(Calendar.MONTH)
 
     /**
      * Between a number and its unit symbol: a sixth of an em, as SI style asks for a space there and siunitx sets a

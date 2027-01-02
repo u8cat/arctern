@@ -14,10 +14,45 @@ import pl.u8cat.arctern.data.SeatMap.Seat
  * (null).
  */
 object SeatEdits {
-    /** Whether [seats] (of [d], replacing [picked]) all fit: inside the deck, their solid parts over no other seat's or box. */
-    private fun fits(d: Deck, picked: Set<String>, seats: List<Seat>): Boolean =
-        seats.all { s -> d.inside(s.cells) && !d.taken(s, picked) } &&
-            seats.indices.all { i -> (i + 1 until seats.size).none { j -> seats[i].overlaps(seats[j]) } }
+    /**
+     * Whether [seats] (of [d], replacing [picked]) all fit: inside the deck, their solid parts over no other seat's or box
+     * ([SeatMap.Deck.taken]), nor each other's. Each is tested only against the seats beside it front to back: all taken
+     * by their solid parts' fronts, those from the tallest one's length ahead of its front to its back.
+     */
+    private fun fits(d: Deck, picked: Set<String>, seats: List<Seat>): Boolean {
+        if (!seats.all { d.inside(it.cells) }) return false
+        val others = d.seats.filter { it.label !in picked }.sortedBy { it.solidBounds[2] }
+        val fronts = FloatArray(others.size) { others[it].solidBounds[2] }
+        // A cell more, for the rounding of the lengths.
+        val reach = (others.maxOfOrNull { it.solidBounds[3] - it.solidBounds[2] } ?: 0f) + 1f
+        for (s in seats) {
+            val b = s.solidBounds
+            var i = firstFrom(fronts, b[2] - reach)
+            while (i < others.size && fronts[i] < b[3]) {
+                val o = others[i++]
+                if (o.overlaps(s) && o.label != s.label) return false
+            }
+            if (d.facilities.any { f -> f.boxes.any { s.overlaps(it) } }) return false
+        }
+        val byFront = seats.sortedBy { it.solidBounds[2] }
+        for (i in byFront.indices) {
+            val back = byFront[i].solidBounds[3]
+            var j = i + 1
+            while (j < byFront.size && byFront[j].solidBounds[2] < back) if (byFront[i].overlaps(byFront[j++])) return false
+        }
+        return true
+    }
+
+    /** The first index of [sorted] (ascending) holding [from] or more; its size when none does. */
+    private fun firstFrom(sorted: FloatArray, from: Float): Int {
+        var lo = 0
+        var hi = sorted.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (sorted[mid] < from) lo = mid + 1 else hi = mid
+        }
+        return lo
+    }
 
     private fun replaced(d: Deck, picked: Set<String>, seats: List<Seat>): Deck =
         d.copy(seats = (d.seats.filter { it.label !in picked } + seats).sortedWith(compareBy({ it.row }, { it.x }, { it.letter })))

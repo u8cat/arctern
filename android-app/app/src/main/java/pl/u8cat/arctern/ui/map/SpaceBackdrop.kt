@@ -1,15 +1,18 @@
 package pl.u8cat.arctern.ui.map
 
 import android.content.Context
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.center
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
@@ -88,14 +91,25 @@ internal class SkyProjection(view: SkyView, sidereal: Double, private val width:
     }
 
     /** Star [i] of [xyz] on the map, or null when it is behind the camera or off the map. */
-    fun at(xyz: FloatArray, i: Int): Offset? {
+    fun at(xyz: FloatArray, i: Int): Offset? = if (place(xyz, i)) Offset(x, y) else null
+
+    /** Where the last star [place]d is on the map. */
+    var x = 0f
+        private set
+    var y = 0f
+        private set
+
+    /** Whether star [i] of [xyz] is on the map (not behind the camera nor off it), then at [x], [y]: as [at], nothing made. */
+    fun place(xyz: FloatArray, i: Int): Boolean {
         val x = xyz[i * 3]; val y = xyz[i * 3 + 1]; val z = xyz[i * 3 + 2]
         val depth = r[6] * x + r[7] * y + r[8] * z
-        if (depth <= 1e-6) return null
+        if (depth <= 1e-6) return false
         val px = width / 2 + focal * (r[0] * x + r[1] * y + r[2] * z) / depth
         val py = height / 2 - focal * (r[3] * x + r[4] * y + r[5] * z) / depth
-        if (px < -4 || py < -4 || px > width + 4 || py > height + 4) return null
-        return Offset(px.toFloat(), py.toFloat())
+        if (px < -4 || py < -4 || px > width + 4 || py > height + 4) return false
+        this.x = px.toFloat()
+        this.y = py.toFloat()
+        return true
     }
 }
 
@@ -111,18 +125,24 @@ internal fun SpaceBackdrop(dark: Boolean, view: () -> SkyView?, modifier: Modifi
     val glow = remember(dark) { if (dark) Color(0xFF0B0F17) else Color(0xFF4A6C90) }
     val deep = remember(dark) { if (dark) Color.Black else Color(0xFF1D3350) }
     val starAlpha = if (dark) 1f else 0.8f
-    Canvas(modifier) {
-        drawRect(Brush.radialGradient(listOf(glow, deep), center = center, radius = max(size.width, size.height) * 0.75f))
-        val catalogue = stars ?: return@Canvas
-        val sky = view() ?: return@Canvas
-        val projection = SkyProjection(sky, siderealAngle(System.currentTimeMillis()), size.width, size.height)
-        for (i in 0 until catalogue.size) {
-            val at = projection.at(catalogue.xyz, i) ?: continue
-            val m = catalogue.magnitude[i]
-            // Sirius (−1.5) about 2.2 dp and fully bright; the faintest (6.5) half a dp and faint.
-            val radius = (1.85f - 0.22f * m).coerceIn(0.5f, 2.4f)
-            val alpha = (1f - (m + 1.5f) / 9.5f).coerceIn(0.18f, 1f)
-            drawCircle(Color.White.copy(alpha = alpha * starAlpha), radius.dp.toPx(), at)
-        }
-    }
+    // In a layer of its own, drawn again (as the globe turns) without what is around it; its gradient made once per size.
+    Spacer(
+        modifier.graphicsLayer().drawWithCache {
+            val space = Brush.radialGradient(listOf(glow, deep), center = size.center, radius = max(size.width, size.height) * 0.75f)
+            onDrawBehind {
+                drawRect(space)
+                val catalogue = stars ?: return@onDrawBehind
+                val sky = view() ?: return@onDrawBehind
+                val projection = SkyProjection(sky, siderealAngle(System.currentTimeMillis()), size.width, size.height)
+                for (i in 0 until catalogue.size) {
+                    if (!projection.place(catalogue.xyz, i)) continue
+                    val m = catalogue.magnitude[i]
+                    // Sirius (−1.5) about 2.2 dp and fully bright; the faintest (6.5) half a dp and faint.
+                    val radius = (1.85f - 0.22f * m).coerceIn(0.5f, 2.4f)
+                    val alpha = (1f - (m + 1.5f) / 9.5f).coerceIn(0.18f, 1f)
+                    drawCircle(Color.White.copy(alpha = alpha * starAlpha), radius.dp.toPx(), Offset(projection.x, projection.y))
+                }
+            }
+        },
+    )
 }

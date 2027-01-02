@@ -42,8 +42,11 @@ object FlightMerge {
         val conflicts = mutableListOf<Conflict>()
         val added = mutableListOf<Flight>()
         val matched = mutableMapOf<String, String>()
+        // A match has the flight's date ([matches]): only the entries of that date are looked at, in their order, so the
+        // first of equally close ones is still taken.
+        val byDate = existing.groupBy { it.flightDate }
         for (given in imported) {
-            val old = existing.filter { it.id !in taken && matches(it, given) }
+            val old = byDate[given.flightDate].orEmpty().filter { it.id !in taken && matches(it, given) }
                 .minByOrNull { abs((it.depUtc ?: 0L) - (given.depUtc ?: 0L)) }
             val new = if (old != null && ref != null && FlightFields.sameAirline(old, given, ref)) given.copy(airlineName = old.airlineName) else given
             when {

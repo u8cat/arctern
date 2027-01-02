@@ -28,7 +28,10 @@ import pl.u8cat.arctern.data.PaymentMethod
 import pl.u8cat.arctern.data.TrackPreview
 import pl.u8cat.arctern.data.ReferenceData
 import pl.u8cat.arctern.data.SeatMap
+import pl.u8cat.arctern.data.SeatMapSummary
 import pl.u8cat.arctern.ui.screens.MapPrefs
+import pl.u8cat.arctern.ui.screens.FlightTrips
+import pl.u8cat.arctern.ui.screens.listTrips
 import pl.u8cat.arctern.util.AircraftLookup
 import pl.u8cat.arctern.util.AirlineIcons
 import pl.u8cat.arctern.util.Backup
@@ -108,21 +111,27 @@ typealias Undo = suspend () -> Unit
 private const val TRACKS_IN_THE_AIR = "tracksInTheAir"
 
 /**
- * Each tab has a view model, and each brings the stored data up to date when it starts: one after another, so none
- * writes a flight back from a copy read before another one changed it.
+ * The view model brings the stored data up to date when it starts, once per process ([startupDone]): one made again
+ * (the activity started anew) finds it done, and one starting meanwhile waits for it, so none writes a flight back from
+ * a copy read before another one changed it. A restore brings its flights up to date itself.
  */
 private val startupUpdates = Mutex()
 
+/** The start-up pass ran in this process; under [startupUpdates]. */
+private var startupDone = false
+
 /**
- * How many seat maps there were when a view model last read them all; null until one has since the app started.
- * Reading every map takes a moment when there are hundreds, and a tab's new view model reads them afresh: until then,
- * it counts them as this.
+ * How many seat maps there were when a view model last counted (or read) them; null until one has since the app
+ * started. A new view model counts them afresh: until then, it counts them as this.
  */
 private val seatMapsLastCounted = MutableStateFlow<Int?>(null)
 
 class ArcternViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repo = FlightRepository.get(application)
+
+    /** The seat maps' queries that read less than every map: a count, one map, their summaries. */
+    private val seatMapDao = AppDatabase.get(application).seatMapDao()
 
     /** Every flight as stored, null until they have been read. */
     private val storedFlights: StateFlow<List<Flight>?> = repo.allFlights
@@ -144,7 +153,13 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
 
     /** Flights that took place: cancelled ones stay in My Flights but are left out of statistics and the map. */
     val flownFlights: StateFlow<List<Flight>> = flights.map { list -> list.filter { !it.cancelled } }
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** The flights with My Flights' cards ([listTrips]), worked out off the main thread; null until the flights are read. */
+    internal val flightTrips: StateFlow<FlightTrips?> = storedFlights.map { list -> list?.let { FlightTrips(it, listTrips(it)) } }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     /** The current time, updated every minute, so flights move from upcoming to past while the app is open. */
     val now: StateFlow<Long> = flow {
@@ -160,6 +175,7 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
      */
     val pastFlights: StateFlow<List<Flight>> = combine(flownFlights, now) { list, t -> list.filter { FlightTimes.departedBy(it, t) } }
         .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _refData = MutableStateFlow<ReferenceData?>(null)
@@ -195,11 +211,23 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     /**
-     * How many seat maps there are: until they have been read, as many as when last read ([seatMapsLastCounted]), so
-     * the count shows at once; null before they have been read once, so that "None" isn't shown meanwhile.
+     * How many seat maps there are, counted without reading them: until counted, as many as when last counted
+     * ([seatMapsLastCounted]), so the count shows at once; null before they have been counted once, so that "None" isn't
+     * shown meanwhile.
      */
-    val seatMapCount: StateFlow<Int?> = storedSeatMaps.map { it?.size ?: seatMapsLastCounted.value }
+    val seatMapCount: StateFlow<Int?> = seatMapDao.observeCount().onEach { seatMapsLastCounted.value = it }.map<Int, Int?> { it }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), seatMapsLastCounted.value)
+
+    /** Every seat map's name, type and seats per cabin, without its seats ([SeatMapSummary]); null until read. */
+    val seatMapSummaries: StateFlow<List<SeatMapSummary>?> = seatMapDao.observeSummaries().map { SeatMapSummary.of(it) }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    /** Seat map [id], read again after each change; null while there is none. */
+    fun seatMap(id: Long): kotlinx.coroutines.flow.Flow<SeatMap?> = seatMapDao.observe(id).map { it?.toSeatMap() }.flowOn(Dispatchers.Default)
+
+    /** Seat map [id] as stored now; null when there is none. */
+    suspend fun loadSeatMap(id: Long): SeatMap? = seatMapDao.get(id)?.let { withContext(Dispatchers.Default) { it.toSeatMap() } }
 
     /**
      * Saves [map], as aircraft [aircraftId]'s seat map when given. With [fillSeats] (by default for a new map: one saved
@@ -268,6 +296,7 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
             val ref = ReferenceData.get(application)
             _refData.value = ref
             startupUpdates.withLock {
+                if (startupDone) return@withLock
                 // Between edits (and restores), so neither pass writes back a flight as read before one changed it.
                 EditHistory.between {
                     resolvePendingTimes(ref)
@@ -275,6 +304,7 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
                 }
                 repo.prepareTrackPreviews()
                 measureTracksInTheAir(ref)
+                startupDone = true
             }
         }
     }
@@ -427,7 +457,7 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
     suspend fun attachTrack(flightId: String, fileName: String, text: String, online: Boolean): TrackResult = viewModelScope.async {
         val points = withContext(Dispatchers.Default) { Tracks.parse(text) }
         if (points.size < 2) return@async TrackResult(0)
-        val stored = repo.getAll().find { it.id == flightId } ?: return@async TrackResult(0)
+        val stored = repo.get(flightId) ?: return@async TrackResult(0)
         val ref = ensureRef()
         val estimate = withContext(Dispatchers.Default) { TrackAnalysis.analyze(points) }
         // The flight's distance: the track's length in the air, without the taxiing.
@@ -560,7 +590,7 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
      * [Flightera.merge]).
      */
     suspend fun updateFromFlightera(flightId: String): OnlineUpdate = viewModelScope.async {
-        val stored = repo.getAll().find { it.id == flightId } ?: return@async OnlineUpdate(failed = "This flight is no longer in the logbook.")
+        val stored = repo.get(flightId) ?: return@async OnlineUpdate(failed = "This flight is no longer in the logbook.")
         val number = Flightera.code(stored.flightNumber)
         if (number.isEmpty()) return@async OnlineUpdate(failed = "Add the flight number first: Flightera finds a flight by its number and date.")
         val day = Format.date(stored.flightDate)
@@ -616,11 +646,11 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
     /** Removes a flight's track; the distance goes back to the one between the airports. */
     fun removeTrack(flightId: String) {
         viewModelScope.launch {
-            val flight = repo.getAll().find { it.id == flightId } ?: return@launch
+            val flight = repo.get(flightId) ?: return@launch
             val ref = ensureRef()
             EditHistory.record(repo, "Removed the track of ${short(flight)}", setOf(flightId)) {
                 repo.deleteTrack(flightId)
-                repo.getAll().find { it.id == flightId }?.let { repo.update(Enricher.enrich(it.copy(trackDistance = null), ref)) }
+                repo.get(flightId)?.let { repo.update(Enricher.enrich(it.copy(trackDistance = null), ref)) }
             }
         }
     }
@@ -634,12 +664,12 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
      */
     fun deleteFlights(ids: Set<String>, onUndo: (String, Undo) -> Unit = { _, _ -> }) {
         viewModelScope.launch {
-            val gone = repo.getAll().filter { it.id in ids }
+            val gone = repo.getMany(ids)
             if (gone.isEmpty()) return@launch
             val label = gone.singleOrNull()?.let { "Deleted ${short(it)}" } ?: "Deleted ${gone.size} flights"
             val (_, change) = EditHistory.record(repo, label, gone.mapTo(HashSet()) { it.id }) {
                 val starts = Groups.afterDeleting(repo.getAll(), ids)
-                ids.forEach { repo.delete(it) }
+                repo.deleteAll(ids) // in one transaction
                 if (starts.isNotEmpty()) repo.updateAll(starts)
             }
             change?.let { c -> onUndo(c.label) { EditHistory.undoIfLatest(repo, c) } }
@@ -662,9 +692,9 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
     /** Splits a trip before [flightId]: that flight starts a trip of its own. */
     fun splitTrip(flightId: String) {
         viewModelScope.launch {
-            val flight = repo.getAll().find { it.id == flightId }?.takeIf { it.grouped } ?: return@launch
+            val flight = repo.get(flightId)?.takeIf { it.grouped } ?: return@launch
             EditHistory.record(repo, "Split the trip at ${Format.code(flight.departureIata, flight.departureIcao)}") {
-                repo.getAll().find { it.id == flightId }?.takeIf { it.grouped }?.let { repo.update(it.copy(grouped = false)) }
+                repo.get(flightId)?.takeIf { it.grouped }?.let { repo.update(it.copy(grouped = false)) }
             }
         }
     }
@@ -704,6 +734,22 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
     val milestones: StateFlow<List<Milestones.Milestone>> =
         combine(pastFlights, refData, snapshotFlow { CardSettings.codeshare }) { list, ref, codeshare -> Milestones.of(list, ref, codeshare) }
         .flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /**
+     * The Map tab's routes, airports and routes' GeoJSON ([pl.u8cat.arctern.ui.map.MapData.layers]), worked out off the
+     * main thread again only when the flights, the reference data or which flights are still to come change (not each
+     * minute); null until the reference data is read.
+     */
+    internal val mapLayers: StateFlow<pl.u8cat.arctern.ui.map.MapLayers?> = combine(flownFlights, refData, now) { list, ref, t ->
+        Triple(list, ref, list.filterNot { FlightTimes.departedBy(it, t) }.mapTo(HashSet()) { it.id })
+    }.distinctUntilChanged { a, b -> a.first === b.first && a.second === b.second && a.third == b.third }
+        .map { (list, ref, upcoming) -> ref?.let { pl.u8cat.arctern.ui.map.MapData.layers(list, it, upcoming) } }
+        .flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    init {
+        // The passports' designs read ahead of the Dashboard's covers, off the main thread.
+        viewModelScope.launch(Dispatchers.Default) { pl.u8cat.arctern.ui.screens.preloadPassportDesigns(application) }
+    }
 
     /** The statistics' and passports' cache, kept up to date in the background after each change ([LogbookCache]). */
     val logbookCache = pl.u8cat.arctern.util.LogbookCache(application)
@@ -762,10 +808,10 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
 
     /**
      * A CSV file's [text] (times in UTC when [utc]) read and imported ([importFlights]), all in the view model's scope,
-     * so leaving the screen doesn't stop it halfway.
+     * so leaving the screen doesn't stop it halfway. [parsed]: the file as the screen read it already, with [utc].
      */
-    suspend fun importCsv(text: String, utc: Boolean, replace: Boolean): ImportCheck.Report = viewModelScope.async {
-        val (file, connections) = withContext(Dispatchers.Default) { Csv.read(text, utc) to Csv.declaresConnections(text) }
+    suspend fun importCsv(text: String, utc: Boolean, replace: Boolean, parsed: Csv.Imported? = null): ImportCheck.Report = viewModelScope.async {
+        val (file, connections) = withContext(Dispatchers.Default) { (parsed ?: Csv.read(text, utc)) to Csv.declaresConnections(text) }
         importFlights(file, replace, connectionsKnown = connections)
     }.await()
 
@@ -939,9 +985,16 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
                 restoreStep { copy(settingsDone = true) }
             }
             var restored = 0
-            for (t in archive.tracks) {
-                if (restoreTrack(t.flightId, t.name, read(t), onlyIfNone = false, ref)) restored++
-                restoreStep { copy(tracksDone = tracksDone + 1) }
+            // The distances the tracks give their flights, saved together after the tracks (also when one fails): one
+            // write of the flights, which every screen showing them reads again, not one per track.
+            val distances = LinkedHashMap<String, Flight>()
+            try {
+                for (t in archive.tracks) {
+                    if (restoreTrack(t.flightId, t.name, read(t), onlyIfNone = false, ref, distances)) restored++
+                    restoreStep { copy(tracksDone = tracksDone + 1) }
+                }
+            } finally {
+                if (distances.isNotEmpty()) withContext(NonCancellable) { repo.updateAll(distances.values.toList()) }
             }
             val logbook = repo.getAll()
             val issues = withContext(Dispatchers.Default) { Connections.check(logbook, ref) }
@@ -949,7 +1002,7 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
             return ImportCheck.Report(flights.size, 0, 0, emptyList(), marked, restored, icons, seatMaps = maps, landTravels = archive.landTravels.size)
         }
         // The backup's ids may be in use already (restored before, or the flight edited since): those get new ones.
-        val used = repo.getAll().map { it.id }.toSet()
+        val used = repo.ids().toSet()
         val newIds = archive.flights.associate { it.id to if (it.id in used) UUID.randomUUID().toString() else it.id }
         val adopted = repo.adopt(archive.flights.map { it.copy(id = newIds.getValue(it.id)) }, archive.book)
         val (report, plan) = importNow(adopted, replace = false, ref, archive.connectionsKnown, stored = true)
@@ -978,7 +1031,8 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
                 val text = read(t)
                 if (text != null) {
                     when (id) {
-                        in conflicted -> waiting[id] = ImportQueue.Track(t.name, text)
+                        // Written to the queue's folder to wait there, not kept in memory.
+                        in conflicted -> withContext(Dispatchers.IO) { ImportQueue.keep(t.name, text) }?.let { waiting[id] = it }
                         in plan.matched -> if (restoreTrack(plan.matched.getValue(id), t.name, text, onlyIfNone = true, ref)) restored++
                         else -> if (restoreTrack(id, t.name, text, onlyIfNone = false, ref)) restored++
                     }
@@ -1043,18 +1097,24 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
 
     /**
      * Saves a track file onto a flight, its length becoming the flight's distance if it had none; with [onlyIfNone],
-     * not over a track the flight already has. False when nothing was saved.
+     * not over a track the flight already has. False when nothing was saved. With [later], the flight with its new
+     * distance goes there, for the caller to save with the others ([FlightRepository.updateAll]), instead of at once.
      */
-    private suspend fun restoreTrack(flightId: String, name: String, text: String?, onlyIfNone: Boolean, ref: ReferenceData): Boolean {
+    private suspend fun restoreTrack(
+        flightId: String, name: String, text: String?, onlyIfNone: Boolean, ref: ReferenceData, later: MutableMap<String, Flight>? = null,
+    ): Boolean {
         if (text == null || (onlyIfNone && repo.track(flightId) != null)) return false
         val points = withContext(Dispatchers.Default) { Tracks.parse(text) }
         if (points.size < 2) return false
         repo.putTrack(FlightTrack(flightId, name, Tracks.encode(points)), text, TrackPreview.of(points))
-        val flight = repo.get(flightId) ?: return true
+        val flight = later?.get(flightId) ?: repo.get(flightId) ?: return true
         // Worked out from the file: a backup from before 0.1.2 holds the whole length, with the taxiing.
         val km = withContext(Dispatchers.Default) { Tracks.airLengthKm(points) }
         val air = Math.round(km * 1000) / 1000.0
-        if (flight.trackDistance != air) repo.update(Enricher.enrich(flight.copy(trackDistance = air), ref))
+        if (flight.trackDistance != air) {
+            val measured = Enricher.enrich(flight.copy(trackDistance = air), ref)
+            if (later != null) later[flightId] = measured else repo.update(measured)
+        }
         return true
     }
 
@@ -1063,7 +1123,11 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         val track = ImportQueue.remove(conflict)
         viewModelScope.launch {
             val label = "Settled the import of ${short(conflict.existing)}"
-            EditHistory.record(repo, label, setOf(conflict.existing.id, conflict.imported.id)) { settle(conflict, choice, track) }
+            try {
+                EditHistory.record(repo, label, setOf(conflict.existing.id, conflict.imported.id)) { settle(conflict, choice, track) }
+            } finally {
+                withContext(NonCancellable + Dispatchers.IO) { ImportQueue.discard(track) } // attached (the flight keeps its own copy), or not to be
+            }
         }
     }
 
@@ -1080,15 +1144,19 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
             else -> existing.id.also { saveResolved(FlightMerge.override(existing, conflict.imported)) }
         }
         // A backup's track for this flight goes with the imported entry if both are kept, else onto the existing one.
-        if (target != null) track?.let { restoreTrack(target, it.name, it.text, onlyIfNone = true, ensureRef()) }
+        if (target != null) track?.let { restoreTrack(target, it.name, withContext(Dispatchers.IO) { it.text() }, onlyIfNone = true, ensureRef()) }
     }
 
     /** Settles a queued conflict with the user's per-field choice from the conflict screen. */
     fun resolveConflict(conflict: FlightMerge.Conflict, fromImported: Set<FlightFields.Key>) {
         val track = ImportQueue.remove(conflict) // none for a track's review, which isn't queued
         viewModelScope.launch {
-            EditHistory.record(repo, "Chose values for ${short(conflict.existing)}", setOf(conflict.existing.id)) {
-                settle(conflict, fromImported, track)
+            try {
+                EditHistory.record(repo, "Chose values for ${short(conflict.existing)}", setOf(conflict.existing.id)) {
+                    settle(conflict, fromImported, track)
+                }
+            } finally {
+                withContext(NonCancellable + Dispatchers.IO) { ImportQueue.discard(track) }
             }
         }
     }
@@ -1096,7 +1164,7 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
     private suspend fun settle(conflict: FlightMerge.Conflict, fromImported: Set<FlightFields.Key>, track: ImportQueue.Track?) {
         val existing = repo.get(conflict.existing.id) ?: return // deleted since: nothing to choose for
         saveResolved(FlightMerge.choose(existing, conflict.imported, fromImported))
-        track?.let { restoreTrack(existing.id, it.name, it.text, onlyIfNone = true, ensureRef()) }
+        track?.let { restoreTrack(existing.id, it.name, withContext(Dispatchers.IO) { it.text() }, onlyIfNone = true, ensureRef()) }
     }
 
     private suspend fun saveResolved(flight: Flight) = repo.update(Enricher.enrich(flight, ensureRef()))

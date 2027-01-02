@@ -278,7 +278,9 @@ internal fun YearScrubber(state: LazyListState, sections: List<MonthSection>, mo
         val density = LocalDensity.current
         val thumbPx = with(density) { THUMB_HEIGHT.toPx() }
         val trackPx = (constraints.maxHeight - thumbPx).coerceAtLeast(1f)
-        val fraction = if (dragging) map.fractionOf(map.years[snapped].second.toFloat(), dragScreen) else listFraction
+        // Read where the handle and the bubble are placed, not here: the list's place changes with every frame it
+        // scrolls, and only their places follow it.
+        fun fraction() = if (dragging) map.fractionOf(map.years[snapped].second.toFloat(), dragScreen) else listFraction
         AnimatedVisibility(shown, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize()) {
                 if (dragging) {
@@ -310,7 +312,7 @@ internal fun YearScrubber(state: LazyListState, sections: List<MonthSection>, mo
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .padding(end = THUMB_WIDTH + 4.dp)
-                            .offset { IntOffset(0, (fraction * trackPx + thumbPx / 2 - 16.dp.toPx()).roundToInt()) }
+                            .offset { IntOffset(0, (fraction() * trackPx + thumbPx / 2 - 16.dp.toPx()).roundToInt()) }
                             .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(16.dp))
                             .padding(horizontal = 14.dp, vertical = 6.dp),
                     )
@@ -318,7 +320,7 @@ internal fun YearScrubber(state: LazyListState, sections: List<MonthSection>, mo
                 Box(
                     Modifier
                         .align(Alignment.TopEnd)
-                        .offset { IntOffset(0, (fraction * trackPx).roundToInt()) }
+                        .offset { IntOffset(0, (fraction() * trackPx).roundToInt()) }
                         .size(width = THUMB_WIDTH, height = THUMB_HEIGHT)
                         .semantics { contentDescription = "Drag to go through the years" }
                         .pointerInput(map, trackPx) {

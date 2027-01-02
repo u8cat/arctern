@@ -33,6 +33,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -125,8 +126,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 
-/** A CSV file waiting for the user to confirm the import and say whether its times are UTC. */
-private data class PendingImport(val text: String, val count: Int, val utc: Boolean)
+/**
+ * A CSV file waiting for the user to confirm the import and say whether its times are UTC; [read] as read already, with
+ * the times as [readUtc] says.
+ */
+private data class PendingImport(val text: String, val count: Int, val utc: Boolean, val read: Csv.Imported? = null, val readUtc: Boolean = utc)
 
 /**
  * An Arctern backup, airline icon pack ([iconsOnly]) or seat map package ([seatMapsOnly], of [seatMaps] files) waiting
@@ -402,7 +406,7 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
     // Null until read: sample flights are offered only once it is known there are none.
     val storedLand by vm.storedLandTravels.collectAsStateWithLifecycle()
     val paymentBook by vm.paymentBook.collectAsStateWithLifecycle()
-    val seatMaps by vm.seatMaps.collectAsStateWithLifecycle()
+    // How many seat maps there are, counted without reading them; the list reads them on its page.
     val seatMapCount by vm.seatMapCount.collectAsStateWithLifecycle()
     val aircraft by vm.aircraft.collectAsStateWithLifecycle()
     val ref by vm.refData.collectAsStateWithLifecycle()
@@ -430,6 +434,9 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
     var page by rememberSaveable { mutableStateOf(if (openImport) SettingsPage.BACKUP else null) }
     // Where the page is scrolled to, kept while a screen of its own (a seat map, a conflict, legal information) shows instead.
     val scroll = rememberScrollState()
+    // The seat map list's place (a lazy list of its own), kept as well while one of its maps shows; from its top when its
+    // page opens again, as the page's scroll is.
+    val seatMapList = rememberSaveable(page == SettingsPage.SEAT_MAPS, saver = LazyListState.Saver) { LazyListState() }
     // The seat map list's search and the airlines opened in it, kept as well while one of its maps shows.
     var seatMapQuery by rememberSaveable { mutableStateOf("") }
     var seatMapAirlines by rememberSaveable { mutableStateOf(listOf<String>()) }
@@ -450,8 +457,12 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
                     is Picked.Archive -> pendingBackup = picked.pending
                     is Picked.Failed -> message = picked.reason
                     is Picked.Text -> {
-                        val count = withContext(Dispatchers.Default) { Csv.read(picked.text).flights.size }
-                        if (count > 0) pendingImport = PendingImport(picked.text, count, utc = Csv.declaresUtc(picked.text))
+                        // Read once, as the file says its times are; the import takes this unless the user chooses the
+                        // other time mode (how many flights there are doesn't depend on it).
+                        val utc = Csv.declaresUtc(picked.text)
+                        val read = withContext(Dispatchers.Default) { Csv.read(picked.text, utc) }
+                        val count = read.flights.size
+                        if (count > 0) pendingImport = PendingImport(picked.text, count, utc = utc, read = read)
                         else message = "No valid flights found in file"
                     }
                     null -> message = "No valid flights found in file"
@@ -662,6 +673,21 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
         },
         contentWindowInsets = WindowInsets(0),
     ) { pad ->
+        if (shown == SettingsPage.SEAT_MAPS) {
+            // Every seat map: a lazy list of its own, the same 16 dp in and 12 dp between its parts.
+            SeatMapList(
+                vm, aircraft, flights, ref,
+                query = seatMapQuery, onQuery = { seatMapQuery = it },
+                opened = seatMapAirlines, onOpened = { seatMapAirlines = it },
+                onOpen = { seatMapOpen = it },
+                onAdd = { seatMapNew = listOf(it.airline, it.name, it.typeCode) },
+                // A file's map, new or in place of one of the user's, then open.
+                onImport = { m -> vm.saveSeatMap(null, m) { seatMapOpen = it } },
+                state = seatMapList,
+                modifier = Modifier.fillMaxSize().padding(pad),
+            )
+            return@Scaffold
+        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -821,15 +847,7 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
 
                 SettingsPage.PASSPORT -> PassportSettingsPage()
 
-                SettingsPage.SEAT_MAPS -> SeatMapList(
-                    seatMaps, aircraft, flights, ref,
-                    query = seatMapQuery, onQuery = { seatMapQuery = it },
-                    opened = seatMapAirlines, onOpened = { seatMapAirlines = it },
-                    onOpen = { seatMapOpen = it.id },
-                    onAdd = { seatMapNew = listOf(it.airline, it.name, it.typeCode) },
-                    // A file's map, new or in place of one of the user's, then open.
-                    onImport = { m -> vm.saveSeatMap(null, m) { seatMapOpen = it } },
-                )
+                SettingsPage.SEAT_MAPS -> {} // above, a lazy list of its own
 
                 SettingsPage.ONLINE -> {
                     PanelCard {
@@ -1022,7 +1040,8 @@ fun SettingsScreen(vm: ArcternViewModel = viewModel(), openImport: Boolean = fal
         fun startImport(replace: Boolean) {
             pendingImport = null
             scope.launch {
-                val report = vm.importCsv(pending.text, pending.utc, replace) // read and imported in the view model's scope
+                // Read (again only in the other time mode) and imported in the view model's scope.
+                val report = vm.importCsv(pending.text, pending.utc, replace, pending.read?.takeIf { pending.readUtc == pending.utc })
                 message = ImportCheck.summary(report, replace, backup = false)
                 if (report.durationMismatches.isNotEmpty()) importReport = report
             }

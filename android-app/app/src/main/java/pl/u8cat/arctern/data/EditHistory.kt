@@ -111,8 +111,11 @@ object EditHistory {
 
         data object None : Track
 
-        /** The track's points, the file it came from (null: none kept) and its preview. */
-        class Kept(val track: FlightTrack, val original: String?, val preview: TrackPreview?) : Track
+        /**
+         * The track's points, the file it came from (null: none kept) and its preview. The file is a copy in the
+         * history's folder ([start]), not its text: a track file can be 32 MB, and several steps may keep one.
+         */
+        class Kept(val track: FlightTrack, val original: File?, val preview: TrackPreview?) : Track
     }
 
     /**
@@ -140,18 +143,29 @@ object EditHistory {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var file: File? = null
 
+    /** Where the steps keep their copies of track files ([Track.Kept.original]), next to the cache file. */
+    @Volatile private var tracksDir: File? = null
+
+    /** The cache file's writes and deletions, one at a time, outside [lock]: edits don't wait for a write. */
+    private val writing = Mutex()
+    private var asked = 0L // under [lock]: counts the states of the history asked to be written (or deleted)
+    private var written = 0L // under [writing]: the newest of them written; an older one isn't written after it
+
     /** At the app's start: the history is kept in [cacheFile] between runs; what is saved there is read back now. */
     fun start(cacheFile: File) {
         file = cacheFile
+        tracksDir = File(cacheFile.parentFile, "edit-history-tracks")
         scope.launch {
             lock.withLock {
-                val text = runCatching { cacheFile.takeIf { it.exists() }?.readText() }.getOrNull() ?: return@withLock
-                val saved = runCatching { decode(text) }.getOrNull()
+                val text = runCatching { cacheFile.takeIf { it.exists() }?.readText() }.getOrNull()
+                val saved = text?.let { runCatching { decode(it) }.getOrNull() }
                 if (saved == null) {
-                    cacheFile.delete() // unreadable (from another version, say): start afresh
+                    if (text != null) cacheFile.delete() // unreadable (from another version, say): start afresh
+                    sweep() // copies of a history not read back
                     return@withLock
                 }
                 steps.import(saved.first, saved.second)
+                sweep()
                 publish()
             }
         }
@@ -161,15 +175,22 @@ object EditHistory {
     fun saveSoon() {
         val target = file ?: return
         scope.launch {
-            lock.withLock {
+            // The steps as they are now, taken under the lock; encoded and written outside it, part by part.
+            val (version, exported) = lock.withLock {
+                sweep() // the copies of steps gone from the window meanwhile
+                asked++
+                asked to steps.export(System.currentTimeMillis())
+            }
+            val (done, undone) = exported
+            writing.withLock {
+                if (version <= written) return@withLock // a newer state is written already
                 val part = File(target.path + ".part")
                 val saved = try {
-                    val (done, undone) = steps.export(System.currentTimeMillis())
                     if (done.isEmpty() && undone.isEmpty()) {
                         target.delete()
                         true
                     } else {
-                        part.writeText(encode(done, undone))
+                        part.bufferedWriter(Charsets.UTF_8).use { encodeTo(it, done, undone) }
                         part.renameTo(target)
                     }
                 } catch (e: Exception) {
@@ -177,6 +198,7 @@ object EditHistory {
                 } catch (e: OutOfMemoryError) {
                     false
                 }
+                written = version
                 if (!saved) {
                     // An older file would bring back steps without the newer ones after them: the history stays in
                     // memory only until it can be written, tried again a minute later.
@@ -223,28 +245,45 @@ object EditHistory {
      */
     suspend fun <T> record(repo: FlightRepository, label: String, trackIds: Set<String> = emptySet(), block: suspend () -> T): Pair<T, Change?> =
         lock.withLock {
-            val before = repo.getAll().associateBy { it.id }
             val landBefore = repo.allLandTravels().associateBy { it.id }
             val tracksBefore = trackIds.associateWith { track(repo, it) }
-            val result = block()
-            val after = repo.getAll().associateBy { it.id }
+            // Only the flights the change writes are read, each just before its first write (FlightRepository keeps
+            // them), and again after it: not the whole logbook twice.
+            val (result, wrote) = repo.journaled { block() }
+            val after = repo.getMany(wrote.keys + trackIds).associateBy { it.id }
             val landAfter = repo.allLandTravels().associateBy { it.id }
             val tracksAfter = trackIds.associateWith { track(repo, it) }
-            val ids = ((before.keys + after.keys).filter { before[it] != after[it] } +
-                trackIds.filter { !same(tracksBefore.getValue(it), tracksAfter.getValue(it)) }).distinct()
+            // A flight listed for its track that the change didn't write is as it was.
+            fun before(id: String): Flight? = if (id in wrote) wrote[id] else after[id]
+            val sameTracks = withContext(Dispatchers.IO) { trackIds.filter { same(tracksBefore.getValue(it), tracksAfter.getValue(it)) }.toSet() }
+            val ids = (changedFlights(wrote, after) + trackIds.filter { it !in sameTracks }).distinct()
             val landIds = (landBefore.keys + landAfter.keys).filter { landBefore[it] != landAfter[it] }
-            if (ids.isEmpty() && landIds.isEmpty()) return@withLock result to null
-            val change = Change(
+            val change = if (ids.isEmpty() && landIds.isEmpty()) null else Change(
                 label,
-                ids.map { Snapshot(it, before[it], tracksBefore[it] ?: Track.Untouched) },
+                ids.map { Snapshot(it, before(it), tracksBefore[it] ?: Track.Untouched) },
                 ids.map { Snapshot(it, after[it], tracksAfter[it] ?: Track.Untouched) },
                 landIds.map { LandSnapshot(it, landBefore[it]) },
                 landIds.map { LandSnapshot(it, landAfter[it]) },
             )
+            // The copies of track files the step doesn't keep go now.
+            val kept = change?.let { c -> (c.before + c.after).mapNotNullTo(HashSet()) { (it.track as? Track.Kept)?.original } }.orEmpty()
+            val copies = (tracksBefore.values + tracksAfter.values).mapNotNull { (it as? Track.Kept)?.original }.filter { it !in kept }
+            if (copies.isNotEmpty()) withContext(Dispatchers.IO) { copies.forEach { it.delete() } }
+            if (change == null) return@withLock result to null
             steps.push(change, System.currentTimeMillis())
             publish()
             result to change
         }
+
+    /**
+     * The flights a change wrote ([written]: each as it was before, null when it wasn't there) that differ now ([after]:
+     * those still there, by id), as a read of the whole logbook before and after listed them: those there before by
+     * their flight date then, newest first, then those added, by theirs (a date's in the order first written).
+     */
+    internal fun changedFlights(written: Map<String, Flight?>, after: Map<String, Flight>): List<String> {
+        val (had, added) = written.keys.filter { written[it] != after[it] }.partition { written[it] != null }
+        return had.sortedByDescending { written.getValue(it)!!.flightDate } + added.sortedByDescending { after.getValue(it).flightDate }
+    }
 
     /** Undoes the newest step within the last 30 minutes; returns it, or null when there is none. */
     suspend fun undo(repo: FlightRepository): Change? = lock.withLock {
@@ -278,34 +317,97 @@ object EditHistory {
     /** Under [lock]: [clear]. */
     private suspend fun clearLocked() {
         steps.clear()
-        withContext(Dispatchers.IO) { file?.delete() } // not to be read back after a crash
+        val version = ++asked
+        withContext(Dispatchers.IO) {
+            // Not to be read back after a crash, nor written again by a write of the steps before.
+            writing.withLock {
+                file?.delete()
+                if (version > written) written = version
+            }
+            sweep() // every copy
+        }
         publish()
     }
 
+    /** A flight's track as a step keeps it: its original file copied to the history's folder ([keepOriginal]). */
     private suspend fun track(repo: FlightRepository, id: String): Track =
-        repo.track(id)?.let { Track.Kept(it, repo.trackFile(id), repo.trackPreview(id)) } ?: Track.None
+        repo.track(id)?.let { Track.Kept(it, keepOriginal(repo, id), repo.trackPreview(id)) } ?: Track.None
 
+    /** A copy of the flight's original track file in [tracksDir]; null when it has none, or it can't be copied. */
+    private suspend fun keepOriginal(repo: FlightRepository, id: String): File? {
+        val dir = tracksDir ?: return null
+        val copy = File(dir, "${java.util.UUID.randomUUID()}.track")
+        return try {
+            withContext(Dispatchers.IO) { dir.mkdirs() }
+            copy.takeIf { repo.copyTrackFile(id, it) }
+        } catch (e: java.io.IOException) {
+            withContext(Dispatchers.IO) { copy.delete() }
+            null // storage full, say: the step keeps the track without its file
+        }
+    }
+
+    /** Whether two snapshots of a track are the same. Blocking (compares the files): call off the main thread. */
     private fun same(a: Track, b: Track): Boolean = when {
-        a is Track.Kept && b is Track.Kept -> a.track == b.track && a.original == b.original
+        a is Track.Kept && b is Track.Kept -> a.track == b.track && sameContent(a.original, b.original)
         else -> a == b
     }
 
-    /** Puts the flights (and tracks, where kept) and the land travels back as the snapshots have them. */
+    /** Whether two files (null: none) hold the same bytes. */
+    internal fun sameContent(a: File?, b: File?): Boolean {
+        if (a == null || b == null) return a == null && b == null
+        if (a.length() != b.length()) return false
+        val x = ByteArray(64 * 1024)
+        val y = ByteArray(64 * 1024)
+        a.inputStream().use { ia ->
+            b.inputStream().use { ib ->
+                while (true) {
+                    val n = fill(ia, x)
+                    if (n != fill(ib, y)) return false
+                    if (n == 0) return true
+                    for (i in 0 until n) if (x[i] != y[i]) return false
+                }
+            }
+        }
+    }
+
+    /** Reads into [buffer] until it is full or the stream ends; how many bytes it read. */
+    private fun fill(input: java.io.InputStream, buffer: ByteArray): Int {
+        var n = 0
+        while (n < buffer.size) {
+            val r = input.read(buffer, n, buffer.size - n)
+            if (r < 0) break
+            n += r
+        }
+        return n
+    }
+
+    /**
+     * Under [lock], off the main thread: deletes the copies of track files in [tracksDir] that no step keeps (steps gone
+     * from the window, or copies of a history not read back).
+     */
+    private fun sweep() {
+        val dir = tracksDir ?: return
+        val (done, undone) = steps.export(System.currentTimeMillis())
+        val held = HashSet<String>()
+        for ((c, _) in done + undone) for (s in c.before + c.after) (s.track as? Track.Kept)?.original?.let { held += it.name }
+        dir.listFiles()?.forEach { if (it.name !in held) it.delete() }
+    }
+
+    /**
+     * Puts the flights (and tracks, where kept) and the land travels back as the snapshots have them: the flights to
+     * delete in one transaction, those to put back in another, then the tracks, deleted and put back, each at once.
+     */
     private suspend fun apply(repo: FlightRepository, snapshots: List<Snapshot>, land: List<LandSnapshot>) {
         land.filter { it.travel == null }.forEach { repo.deleteLandTravel(it.id) }
         val travels = land.mapNotNull { it.travel }
         if (travels.isNotEmpty()) repo.saveLandTravels(travels) // replaces each by its id
-        snapshots.filter { it.flight == null }.forEach { repo.delete(it.id) } // with its track
-        val present = snapshots.mapNotNull { it.flight }
-        if (present.isNotEmpty()) repo.addAll(present) // replaces each flight by its id
-        for (s in snapshots) {
-            if (s.flight == null) continue
-            when (val t = s.track) {
-                Track.Untouched -> Unit
-                Track.None -> repo.deleteTrack(s.id)
-                is Track.Kept -> repo.putTrack(t.track, t.original, t.preview ?: TrackPreview.of(Tracks.decode(t.track.points)))
-            }
-        }
+        repo.deleteAll(snapshots.filter { it.flight == null }.map { it.id }) // with their tracks
+        val present = snapshots.filter { it.flight != null }
+        if (present.isNotEmpty()) repo.addAll(present.map { it.flight!! }) // replaces each flight by its id
+        repo.deleteTracks(present.filter { it.track == Track.None }.map { it.id })
+        repo.putTracksFrom(present.mapNotNull { s ->
+            (s.track as? Track.Kept)?.let { t -> Triple(t.track, t.original, t.preview ?: TrackPreview.of(Tracks.decode(t.track.points))) }
+        })
     }
 
     private var expiry: Job? = null
@@ -334,11 +436,17 @@ object EditHistory {
         }
     }
 
+    /** [encodeTo] as one text. */
+    internal fun encode(done: List<Pair<Change, Long>>, undone: List<Pair<Change, Long>>): String =
+        java.io.StringWriter().also { encodeTo(it, done, undone) }.toString()
+
     /**
-     * The steps as JSON for the cache file: each with when it was made; flights and land travels as in a backup
-     * ([Backup.flightToJson], [Backup.landTravelToJson]), the land travels only in steps that changed some.
+     * Writes the steps as JSON for the cache file to [w], one snapshot at a time (never the whole history as one text):
+     * each step with when it was made; flights and land travels as in a backup ([Backup.flightToJson],
+     * [Backup.landTravelToJson]), the land travels only in steps that changed some; a kept track's original file by the
+     * name of its copy in the history's folder (`originalFile`).
      */
-    internal fun encode(done: List<Pair<Change, Long>>, undone: List<Pair<Change, Long>>): String {
+    internal fun encodeTo(w: java.io.Writer, done: List<Pair<Change, Long>>, undone: List<Pair<Change, Long>>) {
         fun snapshot(s: Snapshot) = JSONObject()
             .put("id", s.id)
             .put("flight", s.flight?.let { Backup.flightToJson(it) } ?: JSONObject.NULL)
@@ -346,25 +454,60 @@ object EditHistory {
                 Track.Untouched -> JSONObject().put("kind", "untouched")
                 Track.None -> JSONObject().put("kind", "none")
                 is Track.Kept -> JSONObject().put("kind", "kept").put("name", t.track.name).put("points", t.track.points)
-                    .put("original", t.original ?: JSONObject.NULL).put("preview", t.preview?.toJson() ?: JSONObject.NULL)
+                    .put("originalFile", t.original?.name ?: JSONObject.NULL).put("preview", t.preview?.toJson() ?: JSONObject.NULL)
             })
         fun land(s: LandSnapshot) = JSONObject().put("id", s.id).put("travel", s.travel?.let { Backup.landTravelToJson(it) } ?: JSONObject.NULL)
-        fun stepsJson(list: List<Pair<Change, Long>>) = JSONArray(list.map { (c, at) ->
-            JSONObject().put("at", at).put("label", c.label)
-                .put("before", JSONArray(c.before.map(::snapshot))).put("after", JSONArray(c.after.map(::snapshot)))
-                .apply {
-                    if (c.landBefore.isNotEmpty() || c.landAfter.isNotEmpty()) {
-                        put("landBefore", JSONArray(c.landBefore.map(::land))).put("landAfter", JSONArray(c.landAfter.map(::land)))
-                    }
+        fun <T> array(key: String, items: List<T>, json: (T) -> JSONObject) {
+            w.write(",")
+            w.write(JSONObject.quote(key))
+            w.write(":[")
+            items.forEachIndexed { i, item ->
+                if (i > 0) w.write(",")
+                w.write(json(item).toString())
+            }
+            w.write("]")
+        }
+        fun steps(key: String, list: List<Pair<Change, Long>>) {
+            w.write(",")
+            w.write(JSONObject.quote(key))
+            w.write(":[")
+            list.forEachIndexed { i, (c, at) ->
+                if (i > 0) w.write(",")
+                w.write("{\"at\":$at,\"label\":")
+                w.write(JSONObject.quote(c.label))
+                array("before", c.before, ::snapshot)
+                array("after", c.after, ::snapshot)
+                if (c.landBefore.isNotEmpty() || c.landAfter.isNotEmpty()) {
+                    array("landBefore", c.landBefore, ::land)
+                    array("landAfter", c.landAfter, ::land)
                 }
-        })
-        return JSONObject().put("version", 1).put("done", stepsJson(done)).put("undone", stepsJson(undone)).toString()
+                w.write("}")
+            }
+            w.write("]")
+        }
+        w.write("{\"version\":1")
+        steps("done", done)
+        steps("undone", undone)
+        w.write("}")
     }
 
-    /** The steps [encode] wrote; throws when the text isn't such a file. */
-    internal fun decode(text: String): Pair<List<Pair<Change, Long>>, List<Pair<Change, Long>>> {
+    /**
+     * The steps [encode] wrote; throws when the text isn't such a file. A kept track's original is its copy in [dir]
+     * (none when that is gone); one written into the file itself (`original`, before copies) is copied there now.
+     */
+    internal fun decode(text: String, dir: File? = tracksDir): Pair<List<Pair<Change, Long>>, List<Pair<Change, Long>>> {
         val root = JSONObject(text)
         require(root.getInt("version") == 1)
+        fun original(t: JSONObject): File? = when {
+            // Only a name in the folder: the file holds no path.
+            !t.isNull("originalFile") -> dir?.let { d -> t.getString("originalFile").takeIf { it == File(it).name }?.let { File(d, it) } }
+                ?.takeIf { it.isFile }
+            !t.isNull("original") -> dir?.let { d ->
+                d.mkdirs()
+                File(d, "${java.util.UUID.randomUUID()}.track").also { it.writeText(t.getString("original"), Charsets.UTF_8) }
+            }
+            else -> null
+        }
         fun snapshot(o: JSONObject): Snapshot {
             val id = o.getString("id")
             val t = o.getJSONObject("track")
@@ -372,7 +515,7 @@ object EditHistory {
                 "none" -> Track.None
                 "kept" -> Track.Kept(
                     FlightTrack(id, t.getString("name"), t.getString("points")),
-                    if (t.isNull("original")) null else t.getString("original"),
+                    original(t),
                     if (t.isNull("preview")) null else TrackPreview.parse(t.getString("preview")),
                 )
                 else -> Track.Untouched

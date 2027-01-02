@@ -21,66 +21,57 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
-import org.json.JSONObject
 import pl.u8cat.arctern.data.Aircraft
 import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.LandTravel
 import pl.u8cat.arctern.data.ReferenceData
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
 import java.util.Locale
 
 /**
  * The statistics' and passports' cache on the phone: [LogbookEngine]'s facts and finished books and views, in
  * `noBackupFilesDir/logbook/` (never in Android's backup, nor in the app's own backups: rebuilt from the flights when
- * missing). One file per kind and year, its first line the fingerprint (facts: the settings) it holds for.
+ * missing). One file per kind and year ([LogbookCodec]), headed by the format, its kind and the fingerprint (facts: the
+ * settings) it holds for; a flight in it is its place among those the file is about (one that isn't among them whole).
  */
 class LogbookFiles(private val dir: File) : LogbookStore {
     override fun facts(env: String): Map<String, LogbookStore.StoredFact> {
         val out = HashMap<String, LogbookStore.StoredFact>()
-        for (file in dir.listFiles().orEmpty().filter { it.name.startsWith("facts-") && it.name.endsWith(".json") }) {
-            val year = file.name.removePrefix("facts-").removeSuffix(".json").toIntOrNull() ?: continue
-            runCatching {
-                val (head, body) = read(file) ?: return@runCatching
-                if (head != env) return@runCatching
-                val list = JSONArray(body)
-                for (i in 0 until list.length()) {
-                    val o = list.getJSONObject(i)
-                    out[o.getString("id")] = LogbookStore.StoredFact(year, o.getString("hash"), LogbookJson.derived(o.getJSONObject("facts")))
-                }
-            }
+        for (file in dir.listFiles().orEmpty()) {
+            val name = file.name
+            if (!name.startsWith("facts-") || !name.endsWith(EXT)) continue
+            val year = name.substring("facts-".length, name.length - EXT.length).toIntOrNull() ?: continue
+            val kept = runCatching { read(file, "facts", env) { LogbookCodec.facts(it) } }.getOrNull() ?: continue
+            for (x in kept) out[x.id] = LogbookStore.StoredFact(year, x.flightHash, x.derived)
         }
         return out
     }
 
-    override fun book(year: Int?, print: String): Passport.Book? =
-        runCatching { read(bookFile(year), print)?.let { LogbookJson.book(JSONObject(it)) } }.getOrNull()
+    override fun book(year: Int?, print: String, flights: List<Flight>): Passport.Book? =
+        runCatching { read(bookFile(year), "passport", print) { LogbookCodec.book(it, flights) } }.getOrNull()
 
-    override fun view(year: Int, print: String): StatsView? =
-        runCatching { read(viewFile(year), print)?.let { LogbookJson.view(JSONObject(it)) } }.getOrNull()
+    override fun view(year: Int, print: String, flights: List<Flight>): StatsView? =
+        runCatching { read(viewFile(year), "stats", print) { LogbookCodec.view(it, flights) } }.getOrNull()
 
-    /** Writes what [r] changed, and deletes the files of years that have no flights now. */
+    /** Writes what [r] changed, and deletes every other file but those of the years there are (older formats too). */
     fun write(r: LogbookEngine.Result) {
         dir.mkdirs()
-        for ((year, print) in r.bookPrints) r.books[year]?.let { write(bookFile(year), print, LogbookJson.book(it).toString()) }
-        for ((year, print) in r.viewPrints) r.views[year]?.let { write(viewFile(year), print, LogbookJson.view(it).toString()) }
-        for ((year, facts) in r.facts) {
-            val list = JSONArray()
-            facts.forEach { list.put(JSONObject().put("id", it.flight.id).put("hash", it.flightHash).put("facts", LogbookJson.derived(it.derived))) }
-            write(File(dir, "facts-$year.json"), r.factsEnv, list.toString())
+        for ((year, print) in r.bookPrints) r.books[year]?.let { b -> write(bookFile(year), "passport", print) { LogbookCodec.book(it, b) } }
+        for ((year, print) in r.viewPrints) {
+            val v = r.views[year] ?: continue
+            val flights = r.viewFlights[year] ?: continue
+            write(viewFile(year), "stats", print) { LogbookCodec.view(it, v, flights) }
         }
-        val years = r.books.keys.filterNotNull().toSet()
-        val statsYears = r.views.keys.filter { it != 0 }.toSet()
-        for (file in dir.listFiles().orEmpty()) {
-            val name = file.name.removeSuffix(".json")
-            val gone = when {
-                name.startsWith("passport-") -> name.removePrefix("passport-").toIntOrNull()?.let { it !in years } == true
-                name.startsWith("stats-") -> name.removePrefix("stats-").toIntOrNull()?.let { it !in statsYears } == true
-                name.startsWith("facts-") -> name.removePrefix("facts-").toIntOrNull()?.let { it !in years } == true
-                else -> file.name.endsWith(".part")
-            }
-            if (gone) file.delete()
+        for ((year, facts) in r.facts) write(factsFile(year), "facts", r.factsEnv) { LogbookCodec.facts(it, facts) }
+        val keep = HashSet<String>()
+        for (year in r.books.keys) {
+            keep += bookFile(year).name
+            if (year != null) keep += factsFile(year).name
         }
+        for (year in r.views.keys) keep += viewFile(year).name
+        for (file in dir.listFiles().orEmpty()) if (file.name !in keep) file.delete()
     }
 
     /** Deletes everything kept. */
@@ -88,70 +79,64 @@ class LogbookFiles(private val dir: File) : LogbookStore {
         dir.listFiles().orEmpty().forEach { it.delete() }
     }
 
-    private fun bookFile(year: Int?) = File(dir, "passport-${year ?: "all"}.json")
+    private fun bookFile(year: Int?) = File(dir, "passport-${year ?: "all"}$EXT")
 
-    private fun viewFile(year: Int) = File(dir, "stats-${if (year == 0) "all" else year.toString()}.json")
+    private fun viewFile(year: Int) = File(dir, "stats-${if (year == 0) "all" else year.toString()}$EXT")
 
-    /** The file's first line and the rest; null when there is none. */
-    private fun read(file: File): Pair<String, String>? {
+    private fun factsFile(year: Int) = File(dir, "facts-$year$EXT")
+
+    /** What [body] reads from [file] when it is of this format, [kind] and [key], and read to its end; null when none. */
+    private fun <T> read(file: File, kind: String, key: String, body: (Source) -> T): T? {
         if (!file.isFile) return null
-        val text = file.readText()
-        val cut = text.indexOf('\n').takeIf { it >= 0 } ?: return null
-        return text.substring(0, cut) to text.substring(cut + 1)
-    }
-
-    /** The file's content when its first line is [print]: the first line alone is read otherwise. */
-    private fun read(file: File, print: String): String? {
-        if (!file.isFile) return null
-        val head = file.bufferedReader().use { it.readLine() } ?: return null
-        if (head != print) return null
-        return read(file)?.second
+        val s = Source(file.readBytes())
+        if (s.int() != LogbookEngine.FORMAT || s.string() != kind || s.string() != key) return null
+        return body(s).takeIf { s.done }
     }
 
     /** Whole or not at all: a file cut short would be read as other data. */
-    private fun write(file: File, head: String, body: String) {
+    private fun write(file: File, kind: String, key: String, body: (Sink) -> Unit) {
         val part = File(file.path + ".part")
         try {
-            part.writeText(head + "\n" + body)
+            FileOutputStream(part).use { out ->
+                val s = StreamSink(out)
+                s.int(LogbookEngine.FORMAT)
+                s.string(kind)
+                s.string(key)
+                body(s)
+                s.flush()
+            }
             if (!part.renameTo(file)) part.delete()
-        } catch (e: java.io.IOException) {
+        } catch (e: IOException) {
             part.delete()
         }
+    }
+
+    private companion object {
+        const val EXT = ".bin"
     }
 }
 
 /**
  * The statistics and passports, kept up to date in the background ([follow]) and read by their screens ([result]): from
- * memory when nothing changed, else brought up to date incrementally ([LogbookEngine]), off the main thread. One per view
- * model.
+ * memory when nothing changed, else brought up to date incrementally ([LogbookEngine]), off the main thread. However many
+ * are made, they share one engine, its newest result and its files: one per process, updated and written by one at a time.
  */
 class LogbookCache(context: Context) {
-    private val files = LogbookFiles(File(context.noBackupFilesDir, "logbook"))
-    private val engine = LogbookEngine()
-    private val lock = Mutex()
+    private val shared = Shared.of(context)
 
     /** The newest result, for a screen to show at once while it asks for its own. */
-    @Volatile var latest: LogbookEngine.Result? = null
-        private set
-
-    /** The app's build, which bundles the reference data: kept facts and views hold for it only. */
-    private val refId: String = runCatching {
-        val info = if (Build.VERSION.SDK_INT >= 33) context.packageManager.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(0))
-        else @Suppress("DEPRECATION") context.packageManager.getPackageInfo(context.packageName, 0)
-        val code = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong()
-        "$code-${info.lastUpdateTime}"
-    }.getOrDefault("unknown")
+    val latest: LogbookEngine.Result? get() = shared.latest
 
     /** The books and views for [inputs]: those of the last update when it had the same, else updated now. */
     suspend fun result(inputs: LogbookInputs): LogbookEngine.Result {
-        latest?.takeIf { it.inputs.sameAs(inputs) }?.let { return it }
-        return lock.withLock {
-            latest?.takeIf { it.inputs.sameAs(inputs) } ?: withContext(Dispatchers.Default) {
+        shared.latest?.takeIf { it.inputs.sameAs(inputs) }?.let { return it }
+        return shared.lock.withLock {
+            shared.latest?.takeIf { it.inputs.sameAs(inputs) } ?: withContext(Dispatchers.Default) {
                 val job = coroutineContext.job
-                val r = engine.update(inputs, files) { job.ensureActive() }
-                latest = r
+                val r = shared.engine.update(inputs, shared.files) { job.ensureActive() }
+                shared.latest = r
                 // Kept for the next start; a file not written is worked out again then.
-                withContext(Dispatchers.IO) { runCatching { files.write(r) } }
+                withContext(Dispatchers.IO) { runCatching { shared.files.write(r) } }
                 r
             }
         }
@@ -170,8 +155,32 @@ class LogbookCache(context: Context) {
         ) { s, _ -> s }
         return combine(flights, aircraft, ref, landTaken, settings) { f, a, r, l, s ->
             r?.let {
-                LogbookInputs(f, a, it, refId, s.currency, s.rates, s.payments, s.codeshare, l, System.currentTimeMillis(), s.dates, Locale.getDefault().toLanguageTag())
+                LogbookInputs(f, a, it, shared.refId, s.currency, s.rates, s.payments, s.codeshare, l, System.currentTimeMillis(), s.dates, Locale.getDefault().toLanguageTag())
             }
+        }
+    }
+
+    /** The process's engine, its files and newest result, and the lock one update at a time holds. */
+    private class Shared(context: Context) {
+        val files = LogbookFiles(File(context.noBackupFilesDir, "logbook"))
+        val engine = LogbookEngine()
+        val lock = Mutex()
+
+        @Volatile var latest: LogbookEngine.Result? = null
+
+        /** The app's build, which bundles the reference data: kept facts and views hold for it only. */
+        val refId: String = runCatching {
+            val info = if (Build.VERSION.SDK_INT >= 33) context.packageManager.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(0))
+            else @Suppress("DEPRECATION") context.packageManager.getPackageInfo(context.packageName, 0)
+            val code = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong()
+            "$code-${info.lastUpdateTime}"
+        }.getOrDefault("unknown")
+
+        companion object {
+            @Volatile private var instance: Shared? = null
+
+            fun of(context: Context): Shared =
+                instance ?: synchronized(this) { instance ?: Shared(context.applicationContext).also { instance = it } }
         }
     }
 

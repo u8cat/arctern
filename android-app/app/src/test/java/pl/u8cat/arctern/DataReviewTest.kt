@@ -31,7 +31,7 @@ class DataReviewTest {
 
     private val existing = Flight(id = "e", flightDate = 0L, departureIata = "AAA", arrivalIata = "BBB", seatNumber = "12A")
     private val conflict = FlightMerge.Conflict(existing, existing.copy(id = "i", seatNumber = "14C"))
-    private val track = ImportQueue.Track("trip.gpx", "<gpx/>")
+    private val track = ImportQueue.Track("trip.gpx", java.io.File.createTempFile("trip", ".gpx", java.io.File("build").apply { mkdirs() }).apply { deleteOnExit() })
 
     @Test
     fun aConflict_queuedWithItsTrack_findsItWhenSettledAtOnce() {

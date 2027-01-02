@@ -109,20 +109,46 @@ object AirlineIcons {
     class Tones(val luminances: FloatArray, val average: Int, val oneColour: Boolean)
 
     /** [bitmap]'s [Tones], from its visible (mostly opaque) pixels. */
-    fun tones(bitmap: Bitmap): Tones {
-        val pixels = IntArray(bitmap.width * bitmap.height).also { bitmap.getPixels(it, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height) }
-        val visible = pixels.filter { (it ushr 24) >= 200 }
-        if (visible.isEmpty()) return Tones(FloatArray(0), 0, oneColour = false)
-        val step = max(1, visible.size / 1024)
-        val sample = visible.filterIndexed { i, _ -> i % step == 0 }
-        fun channel(c: Int, shift: Int) = (c shr shift) and 0xFF
-        val r = sample.sumOf { channel(it, 16) } / sample.size
-        val g = sample.sumOf { channel(it, 8) } / sample.size
-        val b = sample.sumOf { channel(it, 0) } / sample.size
+    fun tones(bitmap: Bitmap): Tones =
+        tones(IntArray(bitmap.width * bitmap.height).also { bitmap.getPixels(it, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height) })
+
+    /**
+     * The [Tones] of ARGB [pixels]: a sample of the visible ones (alpha 200 or more), every step-th of them so that about
+     * 1,024 are taken. Worked out on the numbers themselves, none of them boxed: an icon pack's hundreds of pictures are
+     * read at start.
+     */
+    fun tones(pixels: IntArray): Tones {
+        var visible = 0
+        for (p in pixels) if ((p ushr 24) >= 200) visible++
+        if (visible == 0) return Tones(FloatArray(0), 0, oneColour = false)
+        val step = max(1, visible / 1024)
+        val sample = IntArray((visible + step - 1) / step)
+        var seen = 0
+        var taken = 0
+        for (p in pixels) {
+            if ((p ushr 24) < 200) continue
+            if (seen % step == 0) sample[taken++] = p
+            seen++
+        }
+        var rs = 0
+        var gs = 0
+        var bs = 0
+        for (p in sample) {
+            rs += (p shr 16) and 0xFF
+            gs += (p shr 8) and 0xFF
+            bs += p and 0xFF
+        }
+        val r = rs / sample.size
+        val g = gs / sample.size
+        val b = bs / sample.size
         // One colour: nine in ten of the pixels within a small distance of the average (edges and gradients aside).
-        val distances = sample.map { maxOf(abs(channel(it, 16) - r), abs(channel(it, 8) - g), abs(channel(it, 0) - b)) }.sorted()
+        val distances = IntArray(sample.size) { i ->
+            val p = sample[i]
+            maxOf(abs(((p shr 16) and 0xFF) - r), abs(((p shr 8) and 0xFF) - g), abs((p and 0xFF) - b))
+        }
+        distances.sort()
         val oneColour = distances[(distances.size * 9) / 10 - if (distances.size >= 10) 1 else 0] <= 32
-        return Tones(sample.map { luminance(it) }.toFloatArray(), (0xFF shl 24) or (r shl 16) or (g shl 8) or b, oneColour)
+        return Tones(FloatArray(sample.size) { luminance(sample[it]) }, (0xFF shl 24) or (r shl 16) or (g shl 8) or b, oneColour)
     }
 
     /** WCAG relative luminance of an ARGB colour. */
@@ -168,8 +194,20 @@ object AirlineIcons {
             }
         )
         dir(context).listFiles()?.forEach { file ->
-            read(file.extension, file.readBytes())?.let { own[file.nameWithoutExtension] = it }
+            read(file.extension, file.readBytes())?.let { own[file.nameWithoutExtension] = kept(it) }
         }
+    }
+
+    /**
+     * An icon read at start as kept to be shown: from Android 9 on, a picture's pixels go to the graphics memory
+     * (a hardware bitmap, drawn as it is, its tones read already), not the app's; before, hardware bitmaps take a file
+     * descriptor each, of which Android 8 allows few, and can't be drawn into a picture of a passport page.
+     */
+    private fun kept(icon: Own): Own {
+        if (icon !is Own.Picture || Build.VERSION.SDK_INT < 28) return icon
+        val hardware = runCatching { icon.bitmap.copy(Bitmap.Config.HARDWARE, false) }.getOrNull() ?: return icon
+        icon.bitmap.recycle() // read for this alone: its pixels go now, not at the next collection
+        return Own.Picture(hardware, icon.tones)
     }
 
     /** The bundled icons in [json] (the asset's format: {"icons":[{icao, iata, name, w, h, paths:[{d, fill…}]}]}). */

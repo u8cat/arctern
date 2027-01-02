@@ -200,16 +200,54 @@ class SeatPlan(val map: SeatMap, val width: Float, val deck: Int = SeatMap.MAIN,
         }
     }
 
+    /**
+     * A deck's seats ([list]) front to back, to look through those ahead of one nearest first ([nearestAhead]) rather than
+     * all of them for each; and each row's seats ([rows]), in [list]'s order.
+     */
+    private class Seats(val list: List<SeatMap.Seat>) {
+        /** [list]'s indices by their seats' fronts, then as in [list]; and those fronts. */
+        private val order = list.indices.sortedWith(compareBy({ list[it].y }, { it })).toIntArray()
+        private val fronts = IntArray(order.size) { list[order[it]].y }
+        val rows: Map<Int, List<SeatMap.Seat>> = list.groupBy { it.row }
+
+        /**
+         * Of [list]'s seats starting in front of [s] that pass [test], the nearest (of those as near, the first in [list]):
+         * as `list.filter { it !== s && it.y < s.y && test(it) }.maxByOrNull { it.y }`.
+         */
+        fun nearestAhead(s: SeatMap.Seat, test: (SeatMap.Seat) -> Boolean): SeatMap.Seat? {
+            var lo = 0
+            var hi = fronts.size
+            while (lo < hi) {
+                val mid = (lo + hi) ushr 1
+                if (fronts[mid] < s.y) lo = mid + 1 else hi = mid
+            }
+            var k = lo - 1
+            while (k >= 0) {
+                // Those starting at one front, looked through from the last in [list]: the one found last is its first.
+                val y = fronts[k]
+                var found: SeatMap.Seat? = null
+                while (k >= 0 && fronts[k] == y) {
+                    val o = list[order[k]]
+                    if (o !== s && test(o)) found = o
+                    k--
+                }
+                if (found != null) return found
+            }
+            return null
+        }
+    }
+
     /** [seats], [rowLabels] and the cabins' [runs]. */
     private fun laySeats() {
         val list = cells.seats
+        val all = Seats(list)
         for (s in list) {
             val c = box(s.cells)
             // The column's seat ahead: the nearest starting in front of it over at least half of its cells across (a row
             // moved in a little where the walls come in stays in its column), though its cells may reach into this one's:
             // rows overlap a little where the cells behind a seat's cushion reach into the next row's.
-            val ahead = list.filter { it !== s && it.y < s.y && minOf(it.x + it.w, s.x + s.w) - maxOf(it.x, s.x) >= s.w / 2 }.maxByOrNull { it.y }
-            val labelled = (ahead == null || ahead.letter != s.letter || ahead.cabin != s.cabin) && !movedWithTheWalls(s, list)
+            val ahead = all.nearestAhead(s) { minOf(it.x + it.w, s.x + s.w) - maxOf(it.x, s.x) >= s.w / 2 }
+            val labelled = (ahead == null || ahead.letter != s.letter || ahead.cabin != s.cabin) && !movedWithTheWalls(s, all)
             seats += Seat(s, c, Box(c.x + GAP / 2f, if (s.facesBack) c.y + ROW_GAP else c.y, c.w - GAP, c.h - ROW_GAP), labelled)
         }
         // Each row's number beside its seats where most of them are.
@@ -236,22 +274,22 @@ class SeatPlan(val map: SeatMap, val width: Float, val deck: Int = SeatMap.MAIN,
      * across from it. Rows laid out otherwise (an aisle moved, another number of seats in a block, seats staggered) move
      * further than the walls, or away from them, and start new columns.
      */
-    private fun movedWithTheWalls(s: SeatMap.Seat, list: List<SeatMap.Seat>): Boolean {
+    private fun movedWithTheWalls(s: SeatMap.Seat, all: Seats): Boolean {
         if (!narrows) return false
-        val ahead = list.filter { it !== s && it.y < s.y && 3 * (minOf(it.x + it.w, s.x + s.w) - maxOf(it.x, s.x)) >= minOf(it.w, s.w) }
-        val row = ahead.maxByOrNull { it.y }?.row ?: return false
-        val same = ahead.firstOrNull { it.row == row && it.letter == s.letter && it.cabin == s.cabin } ?: return false
+        fun ahead(o: SeatMap.Seat) = o !== s && o.y < s.y && 3 * (minOf(o.x + o.w, s.x + s.w) - maxOf(o.x, s.x)) >= minOf(o.w, s.w)
+        val row = all.nearestAhead(s, ::ahead)?.row ?: return false
+        val same = all.rows[row]?.firstOrNull { ahead(it) && it.letter == s.letter && it.cabin == s.cabin } ?: return false
         val moved = abs(s.x + s.w / 2f - (same.x + same.w / 2f)) * CELL
         val walls = abs(inset(y(same.y) + same.h * CELL / 2f) - inset(y(s.y) + s.h * CELL / 2f))
-        return walls > 0f && walls >= WALLS_SHARE * moved && byTheWalls(s, list)
+        return walls > 0f && walls >= WALLS_SHARE * moved && byTheWalls(s, all)
     }
 
     /**
-     * Whether [s] is in a block of seats by the walls: of its row's seats of [list] side by side with it, each less than
+     * Whether [s] is in a block of seats by the walls: of its row's seats of [all] side by side with it, each less than
      * [BLOCK_GAP] cells from the next, one is less than [NEAR_WALLS] cells inside the walls' line at its middle.
      */
-    private fun byTheWalls(s: SeatMap.Seat, list: List<SeatMap.Seat>): Boolean {
-        val row = list.filter { it.row == s.row }.sortedBy { it.x }
+    private fun byTheWalls(s: SeatMap.Seat, all: Seats): Boolean {
+        val row = all.rows.getValue(s.row).sortedBy { it.x }
         var first = row.indexOfFirst { it === s }
         var last = first
         while (first > 0 && row[first].x - (row[first - 1].x + row[first - 1].w) < BLOCK_GAP) first--

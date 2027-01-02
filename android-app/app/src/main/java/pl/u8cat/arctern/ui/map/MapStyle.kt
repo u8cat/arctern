@@ -2,6 +2,8 @@ package pl.u8cat.arctern.ui.map
 
 import org.json.JSONArray
 import org.json.JSONObject
+import pl.u8cat.arctern.util.RouteColors
+import java.util.Locale
 
 /** The base map's colours, as "#RRGGBB". */
 internal data class MapPalette(
@@ -157,7 +159,7 @@ internal object MapStyle {
         put(
             JSONObject().put("id", ROUTE_LAYER).put("type", "line").put("source", ROUTES)
                 .put("layout", JSONObject().put("line-sort-key", get("band")).put("line-cap", "round"))
-                .put("paint", JSONObject().put("line-color", get("color")).put("line-width", get("width")).put("line-opacity", get("opacity"))),
+                .put("paint", JSONObject().put("line-color", routeColor(p.dark)).put("line-width", get("width")).put("line-opacity", get("opacity"))),
         )
         put(
             JSONObject().put("id", AIRPORT_LAYER).put("type", "circle").put("source", AIRPORTS)
@@ -287,6 +289,20 @@ internal object MapStyle {
             )
         },
     )
+
+    /**
+     * A route's color by its feature's `band` ([MapData.routes], [RouteColors.Band] by ordinal), on a [dark] map or a
+     * light one: here, not in the routes' GeoJSON, so a switch of theme only restyles them. One not of a band (none is)
+     * takes the last band's.
+     */
+    fun routeColor(dark: Boolean) = JSONArray(
+        listOf<Any>("match", listOf("get", "band")) +
+            RouteColors.Band.entries.flatMap { listOf(it.ordinal, hex(it.color(dark))) } +
+            hex(RouteColors.Band.entries.last().color(dark)),
+    )
+
+    /** [color] as "#RRGGBB". */
+    private fun hex(color: Int) = String.format(Locale.ROOT, "#%06X", color and 0xFFFFFF)
 
     private fun layer(id: String, type: String, source: String, sourceLayer: String) =
         JSONObject().put("id", id).put("type", type).put("source", source).put("source-layer", sourceLayer)

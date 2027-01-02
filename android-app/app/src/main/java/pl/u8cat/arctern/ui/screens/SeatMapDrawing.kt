@@ -277,6 +277,39 @@ private fun roundRect(x: Float, y: Float, w: Float, h: Float, top: Float, bottom
     )
 }
 
+/**
+ * A seat's cushion ([roundRect]) with its top left at 0, 0, and its shading cut to it: the back's shadow and the sides'
+ * strips ([back], [left], [right]), the parts of them inside the cushion.
+ */
+private class Cushion(val shape: Path, val back: Path, val left: Path, val right: Path)
+
+/**
+ * Seats' cushions ([Cushion]) by their size ([Float.toRawBits] of the width, then the height): each size cut once (a map's
+ * seats come in few), so that no seat is drawn clipped to its cushion each time.
+ */
+private val cushions = object : LinkedHashMap<Long, Cushion?>(64, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Cushion?>?): Boolean = size > 512
+}
+
+/** The cushion of a seat [w] × [h] ([Cushion]); null for one that can't be cut so (none that large, or a cut failing). */
+private fun cushionOf(w: Float, h: Float): Cushion? {
+    if (!(w > 0f && h > 0f) || w.isInfinite() || h.isInfinite()) return null
+    val key = (w.toRawBits().toLong() shl 32) or (h.toRawBits().toLong() and 0xFFFFFFFFL)
+    synchronized(cushions) { if (key in cushions) return cushions[key] }
+    val shape = roundRect(0f, 0f, w, h, min(w * 0.39f, 12f), min(w * 0.22f, 7f))
+    // [x], [y], [cw] × [ch] as a rect is drawn, where it is inside the cushion.
+    fun cut(x: Float, y: Float, cw: Float, ch: Float): Path? {
+        val rect = Path().apply { addRect(Rect(x, y, x + cw, y + ch)) }
+        return Path().takeIf { it.op(rect, shape, PathOperation.Intersect) }
+    }
+    val back = cut(0f, h - h * 0.25f, w, h * 0.25f)
+    val left = cut(0f, 0f, 2f, h)
+    val right = cut(w - 2f, 0f, 2f, h)
+    val made = if (back != null && left != null && right != null) Cushion(shape, back, left, right) else null
+    synchronized(cushions) { cushions[key] = made }
+    return made
+}
+
 /** An "EXIT" sign with its left edge at [x], top at [y]. */
 private fun DrawScope.exitSign(x: Float, y: Float, p: SeatPalette, text: TextMeasurer) {
     val t = text.fixed("EXIT", 9f, p.onExit, bold = true)
@@ -546,7 +579,9 @@ internal fun DrawScope.drawSeatPlan(plan: SeatPlan, p: SeatPalette, text: TextMe
         val box = s.box
         val top = min(box.w * 0.39f, 12f)
         val bottom = min(box.w * 0.22f, 7f)
-        val shape = roundRect(box.x, box.y, box.w, box.h, top, bottom)
+        // Its cushion with its shading cut to it, at its size ([cushionOf]); else drawn clipped to it here.
+        val cut = cushionOf(box.w, box.h)
+        val shape = if (cut == null) roundRect(box.x, box.y, box.w, box.h, top, bottom) else null
         val center = Offset(box.x + box.w / 2f, box.y + box.h / 2f)
         fun turned(block: DrawScope.() -> Unit) = if (!turned) block() else withTransform({ rotate(s.turn, center) }, block)
         val own = id in marks.mine
@@ -557,13 +592,23 @@ internal fun DrawScope.drawSeatPlan(plan: SeatPlan, p: SeatPalette, text: TextMe
         fun around() = roundRect(box.x - 3f, box.y - 3f, box.w + 6f, box.h + 6f, top + 3f, bottom + 3f)
         if (own) inCabin { turned { drawPath(around(), p.glow) } }
         turned {
-            drawPath(shape, if (blocked && !own) p.blocked else paint.fill)
-            clipPath(shape) {
-                drawRect(p.shade, Offset(box.x, box.bottom - box.h * 0.25f), Size(box.w, box.h * 0.25f))
-                drawRect(p.shade.copy(alpha = p.shade.alpha * 0.4f), Offset(box.x, box.y), Size(2f, box.h))
-                drawRect(p.shade.copy(alpha = p.shade.alpha * 0.4f), Offset(box.right - 2f, box.y), Size(2f, box.h))
+            if (cut != null) {
+                withTransform({ translate(box.x, box.y) }) {
+                    drawPath(cut.shape, if (blocked && !own) p.blocked else paint.fill)
+                    drawPath(cut.back, p.shade)
+                    drawPath(cut.left, p.shade.copy(alpha = p.shade.alpha * 0.4f))
+                    drawPath(cut.right, p.shade.copy(alpha = p.shade.alpha * 0.4f))
+                    drawPath(cut.shape, paint.edge, style = Stroke(1f))
+                }
+            } else if (shape != null) {
+                drawPath(shape, if (blocked && !own) p.blocked else paint.fill)
+                clipPath(shape) {
+                    drawRect(p.shade, Offset(box.x, box.bottom - box.h * 0.25f), Size(box.w, box.h * 0.25f))
+                    drawRect(p.shade.copy(alpha = p.shade.alpha * 0.4f), Offset(box.x, box.y), Size(2f, box.h))
+                    drawRect(p.shade.copy(alpha = p.shade.alpha * 0.4f), Offset(box.right - 2f, box.y), Size(2f, box.h))
+                }
+                drawPath(shape, paint.edge, style = Stroke(1f))
             }
-            drawPath(shape, paint.edge, style = Stroke(1f))
             if (blocked) {
                 // Below the letter, when it has one.
                 val from = box.y + if (letter && !turned) min(12f, box.h * 0.45f) else 4f

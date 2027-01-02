@@ -146,7 +146,7 @@ object Backup {
                 zip.closeEntry()
             }
             entry(MANIFEST) { writeManifest(it, manifest) }
-            entry(CSV) { it.write(Csv.serialize(flights, book)) }
+            entry(CSV) { Csv.serializeTo(it, flights, book) } // row by row, not one text
             kept.forEachIndexed { i, t -> t.text().let { track -> entry(paths[i]) { it.write(track) } } }
             // The Dashboard's notes: a part of their own, never mixed into the flights.
             if (notes.isNotEmpty()) entry(DashboardNotes.FILE) { it.write(DashboardNotes.toJson(notes).toString()) }

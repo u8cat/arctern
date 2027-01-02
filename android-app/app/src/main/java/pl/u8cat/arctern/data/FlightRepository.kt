@@ -6,6 +6,7 @@ import androidx.room.withTransaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import pl.u8cat.arctern.util.SeatMaps
@@ -32,35 +33,101 @@ class FlightRepository(
     private val logbookReplaced: () -> Unit = {},
 ) {
 
-    /** Every flight with its payments, as one consistent read whenever either changes. */
-    val allFlights: Flow<List<Flight>> = dao.observeAll().map { list -> list.map { it.toFlight() } }
+    /** Every flight with its payments, as one consistent read whenever either changes; made into flights off the main thread. */
+    val allFlights: Flow<List<Flight>> = dao.observeAll().map { list -> list.map { it.toFlight() } }.flowOn(Dispatchers.Default)
 
     suspend fun getAll(): List<Flight> = dao.getAll().map { it.toFlight() }
 
     /** The flight with [id], or null. */
     suspend fun get(id: String): Flight? = dao.get(id)?.toFlight()
 
+    /** Every flight's id, without reading the flights. */
+    suspend fun ids(): List<String> = dao.ids()
+
+    /** The flights with [ids] that are in the logbook, in no particular order. */
+    suspend fun getMany(ids: Collection<String>): List<Flight> =
+        ids.distinct().chunked(ID_CHUNK).flatMap { chunk -> dao.getMany(chunk).map { it.toFlight() } }
+
+    /**
+     * The flights written while [journaled] runs, by id in the order first written, as they were just before that
+     * (null: not in the logbook then). Kept only for EditHistory.record, under its lock.
+     */
+    @Volatile private var journal: LinkedHashMap<String, Flight?>? = null
+
+    /** Runs [block], a change, and gives its result with each flight it wrote as that was before ([journal]). */
+    internal suspend fun <T> journaled(block: suspend () -> T): Pair<T, Map<String, Flight?>> {
+        val taken = LinkedHashMap<String, Flight?>()
+        journal = taken
+        try {
+            val result = block()
+            return result to synchronized(taken) { LinkedHashMap(taken) }
+        } finally {
+            journal = null
+        }
+    }
+
+    /** Before flights [ids] are written: those not in the [journal] yet, when one is kept, go in as they are now. */
+    private suspend fun note(ids: Collection<String>) {
+        val taken = journal ?: return
+        val missing = synchronized(taken) { ids.filterTo(LinkedHashSet()) { it !in taken } }
+        if (missing.isEmpty()) return
+        val now = getMany(missing).associateBy { it.id }
+        synchronized(taken) { for (id in missing) if (id !in taken) taken[id] = now[id] }
+    }
+
+    /** [note] for every flight (and the ids in [plus]): a change to the whole logbook, when a journal is kept. */
+    private suspend fun noteAll(plus: Collection<String> = emptyList()) {
+        if (journal != null) note(dao.ids() + plus)
+    }
+
     /** Deletes aircraft no flight links to that have nothing but their registration. */
     suspend fun deleteBareAircraft() = dao.deleteBareUnusedAircraft()
 
     /** Adds a flight, or replaces the one with its id (payments included). */
-    suspend fun add(flight: Flight) = dao.save(listOf(flight), insert = true)
+    suspend fun add(flight: Flight) {
+        note(listOf(flight.id))
+        dao.save(listOf(flight), insert = true)
+    }
 
-    suspend fun addAll(flights: List<Flight>) = dao.save(flights, insert = true)
+    suspend fun addAll(flights: List<Flight>) {
+        note(flights.map { it.id })
+        dao.save(flights, insert = true)
+    }
 
     /** Updates a flight still in the logbook, payments included; one deleted meanwhile stays deleted. */
-    suspend fun update(flight: Flight) = dao.save(listOf(flight), insert = false)
+    suspend fun update(flight: Flight) {
+        note(listOf(flight.id))
+        dao.save(listOf(flight), insert = false)
+    }
 
-    suspend fun updateAll(flights: List<Flight>) = dao.save(flights, insert = false)
+    suspend fun updateAll(flights: List<Flight>) {
+        note(flights.map { it.id })
+        dao.save(flights, insert = false)
+    }
 
-    suspend fun delete(id: String) {
-        dao.deleteFlight(id) // with its payments
-        tracks.delete(id)
-        io { files.delete(id); previews.delete(id) }
+    suspend fun delete(id: String) = deleteAll(listOf(id))
+
+    /**
+     * Deletes flights with their payments and tracks, in one transaction ([ID_CHUNK] ids a statement), and the aircraft
+     * left with nothing once; then their track files.
+     */
+    suspend fun deleteAll(ids: Collection<String>) {
+        val list = ids.distinct()
+        if (list.isEmpty()) return
+        note(list)
+        db.withTransaction {
+            for (chunk in list.chunked(ID_CHUNK)) {
+                dao.deleteIds(chunk) // with their payments
+                tracks.deleteIds(chunk)
+            }
+            dao.deleteBareUnusedAircraft()
+        }
+        io { list.forEach { files.delete(it); previews.delete(it) } }
     }
 
     /** Deletes every flight, and every land travel with them (one transaction, so neither stays without the other): a new logbook. */
     suspend fun clear() {
+        noteAll()
         db.withTransaction {
             dao.clearAll()
             landDao.clear()
@@ -74,6 +141,7 @@ class FlightRepository(
      * are given (a backup's, restored with Replace): then they become those, in the flights' transaction.
      */
     suspend fun replaceAll(flights: List<Flight>, landTravels: List<LandTravel>? = null) {
+        noteAll(flights.map { it.id })
         db.withTransaction {
             dao.replaceAll(flights)
             landTravels?.let { landDao.replaceAll(it) }
@@ -82,7 +150,17 @@ class FlightRepository(
         io { files.clear(); previews.clear(); logbookReplaced() }
     }
 
-    suspend fun track(flightId: String): FlightTrack? = tracks.get(flightId)
+    /**
+     * The track attached to a flight, if any. Its points are read in parts ([POINTS_PART] characters each): a long
+     * track's are more than Android's cursor window (2 MB) can hold in one row.
+     */
+    suspend fun track(flightId: String): FlightTrack? = db.withTransaction<FlightTrack?> {
+        val info = tracks.info(flightId) ?: return@withTransaction null
+        val points = readInParts(tracks.pointsLength(flightId) ?: 0, POINTS_PART) { start, count ->
+            tracks.pointsPart(flightId, start, count).orEmpty()
+        }
+        FlightTrack(info.flightId, info.name, points)
+    }
 
     suspend fun trackList(): List<TrackInfo> = tracks.list()
 
@@ -97,9 +175,35 @@ class FlightRepository(
         }
     }
 
+    /**
+     * [putTrack] for several tracks at once, each with its original file copied from the file given (null, or one no
+     * longer there: none kept): the edit history's copies. The rows in one transaction, then the files.
+     */
+    suspend fun putTracksFrom(list: List<Triple<FlightTrack, File?, TrackPreview>>) {
+        if (list.isEmpty()) return
+        tracks.putAll(list.map { it.first })
+        io {
+            for ((track, original, preview) in list) {
+                if (original != null && original.isFile) files.saveFrom(track.flightId, original) else files.delete(track.flightId)
+                previews.save(track.flightId, preview.toJson())
+            }
+        }
+    }
+
+    /** Copies a flight's original track file to [to], streamed; false when none is kept. */
+    suspend fun copyTrackFile(flightId: String, to: File): Boolean = io { files.copyTo(flightId, to) }
+
     suspend fun deleteTrack(flightId: String) {
         tracks.delete(flightId)
         io { files.delete(flightId); previews.delete(flightId) }
+    }
+
+    /** Deletes the tracks of [flightIds] in one transaction, then their files. */
+    suspend fun deleteTracks(flightIds: Collection<String>) {
+        val list = flightIds.distinct()
+        if (list.isEmpty()) return
+        db.withTransaction { list.chunked(ID_CHUNK).forEach { tracks.deleteIds(it) } }
+        io { list.forEach { files.delete(it); previews.delete(it) } }
     }
 
     /**
@@ -110,7 +214,7 @@ class FlightRepository(
         io { previews.read(flightId) }?.let { TrackPreview.parse(it) }?.let { return it }
         val preview = withContext(Dispatchers.Default) {
             io { files.read(flightId) }?.let { TrackPreview.of(Tracks.parse(it)) }
-                ?: tracks.get(flightId)?.let { TrackPreview.of(Tracks.decode(it.points)) }
+                ?: track(flightId)?.let { TrackPreview.of(Tracks.decode(it.points)) }
         } ?: return null
         io { previews.save(flightId, preview.toJson()) }
         return preview
@@ -213,6 +317,7 @@ class FlightRepository(
         flights: List<Flight>, book: PaymentBook, aircraft: List<Aircraft>, seatMaps: List<SeatMap> = emptyList(),
         landTravels: List<LandTravel> = emptyList(),
     ): Int {
+        noteAll(flights.map { it.id })
         val stored = db.withTransaction {
             dao.clear() // with every payment
             paymentDao.clearMethods()
@@ -326,10 +431,9 @@ class FlightRepository(
             maps.values.forEach { mapFor(it) }
             // Linked now, not at the next save: the flights with those registrations are saved as they are. Aircraft
             // of nothing but a registration stay until their photos are in.
-            dao.save(
-                dao.getAll().map { it.toFlight() }.filter { f -> Aircraft.key(f.registration).let { it.isNotEmpty() && f.aircraftId == null } },
-                insert = false, keepBare = true,
-            )
+            val unlinked = dao.getAll().map { it.toFlight() }.filter { f -> Aircraft.key(f.registration).let { it.isNotEmpty() && f.aircraftId == null } }
+            note(unlinked.map { it.id })
+            dao.save(unlinked, insert = false, keepBare = true)
             count
         }
         // Read from the backup and written outside the transaction, which holds up every other write meanwhile.
@@ -389,6 +493,24 @@ class FlightRepository(
     companion object {
         @Volatile
         private var instance: FlightRepository? = null
+
+        /** Ids per `IN (…)` statement: well under SQLite's 999 arguments (the limit before SQLite 3.32, on Android 8–10). */
+        internal const val ID_CHUNK = 500
+
+        /** Characters of a track's points read at a time: a part must fit Android's cursor window (2 MB). */
+        internal const val POINTS_PART = 500_000
+
+        /** A text of [length] characters, read [part] characters at a time by [read] (1-based start, count), as SQLite's substr gives them. */
+        internal inline fun readInParts(length: Int, part: Int, read: (start: Int, count: Int) -> String): String {
+            if (length <= part) return read(1, part)
+            val out = StringBuilder(length)
+            var start = 1
+            while (start <= length) {
+                out.append(read(start, part))
+                start += part
+            }
+            return out.toString()
+        }
 
         /**
          * The map of [stored] of [map]'s airline (case and spaces around it aside) that is the same as [map] but for its

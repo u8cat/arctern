@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
+import android.util.LruCache
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -84,6 +86,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -94,9 +97,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.flowOf
 import pl.u8cat.arctern.data.Aircraft
 import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.SeatMap
+import pl.u8cat.arctern.data.SeatMapSummary
 import pl.u8cat.arctern.ui.ArcternViewModel
 import pl.u8cat.arctern.ui.PanelCard
 import pl.u8cat.arctern.ui.ScreenTopBar
@@ -149,23 +154,25 @@ internal fun AircraftScreen(
     val flights by vm.flights.collectAsStateWithLifecycle()
     val flightsLoaded by vm.flightsLoaded.collectAsStateWithLifecycle()
     val flown by vm.pastFlights.collectAsStateWithLifecycle()
-    val maps by vm.seatMaps.collectAsStateWithLifecycle()
     val ref by vm.refData.collectAsStateWithLifecycle()
     val key = Aircraft.key(registration)
     val aircraft = all.firstOrNull { it.registration == key }
+    // Its seat map alone, read again after each change: not every map (there can be hundreds).
+    val mapId = aircraft?.seatMapId
+    val byId by remember(mapId) { mapId?.let { vm.seatMap(it) } ?: flowOf(null) }.collectAsStateWithLifecycle(null)
+    val storedMap = byId?.takeIf { mapId != null && it.id == mapId }
     // The map just saved stands in only until the database has the aircraft's map; after that it's never shown
     // again, so one taken away (here or in the details) stays away.
-    LaunchedEffect(aircraft?.seatMapId, maps) {
-        val id = aircraft?.seatMapId
-        if (saved != null && id != null && maps.any { it.id == id }) saved = null
+    LaunchedEffect(mapId, storedMap) {
+        if (saved != null && mapId != null && storedMap != null) saved = null
     }
     // Where the page is scrolled to, kept while the details' editor or a seat map screen shows instead.
     val scroll = rememberScrollState()
     if (editing && aircraft != null) {
-        AircraftEditScreen(aircraft, vm, onClose = { editing = false })
+        AircraftEditScreen(aircraft, vm, onClose = { editing = false }, seatMapShown = storedMap)
         return
     }
-    val seatMap = aircraft?.seatMapId?.let { id -> maps.firstOrNull { it.id == id } } ?: saved?.takeIf { aircraft?.seatMapId == null || it.id == aircraft.seatMapId }
+    val seatMap = storedMap ?: saved?.takeIf { aircraft?.seatMapId == null || it.id == aircraft.seatMapId }
     // The deck its seat map's view shows and where the view is scrolled to, kept together while the map's editor (opening
     // on that deck) or a seat's flight shows instead, or another tab; opened again, the view starts afresh, at its top.
     val mapDeck = rememberSaveable(seatMap?.id, seatScreen == SeatScreen.NONE) { mutableIntStateOf(NO_DECK) }
@@ -181,8 +188,11 @@ internal fun AircraftScreen(
                 val shown = remember(seatMap, typed.typeCode) {
                     if (seatMap.typeCode.isBlank()) seatMap.copy(typeCode = typed.typeCode) else seatMap
                 }
+                // The other maps by their names only, for a new name to be checked against.
+                val summaries by vm.seatMapSummaries.collectAsStateWithLifecycle()
+                val named = remember(summaries) { summaries.orEmpty().map { it.asMap() } }
                 SeatMapViewScreen(
-                    typed, shown, SeatMaps.title(seatMap, aircraft, flights, ref), mine, all, maps, ref,
+                    typed, shown, SeatMaps.title(seatMap, aircraft, flights, ref), mine, all, named, ref,
                     typeOf = { SeatMaps.typeCode(it, flights, ref) },
                     airlineOf = { SeatMaps.defaultAirline(it, flights) },
                     onBack = { seatScreen = SeatScreen.NONE },
@@ -197,6 +207,8 @@ internal fun AircraftScreen(
                 return
             }
             SeatScreen.START -> {
+                // Every map in full: the start screen draws some of its airline's.
+                val maps by vm.seatMaps.collectAsStateWithLifecycle()
                 SeatMapStartScreen(
                     typed, all, maps, SeatMaps.defaultAirline(aircraft, flights),
                     onBack = { seatScreen = SeatScreen.NONE },
@@ -299,10 +311,14 @@ private fun PhotoHero(a: Aircraft, vm: ArcternViewModel, onPick: () -> Unit) {
         }
         return
     }
-    val image by produceState<ImageBitmap?>(null, a.photo) {
-        value = withContext(Dispatchers.IO) { runCatching { BitmapFactory.decodeFile(vm.photoFile(a.photo).path)?.asImageBitmap() }.getOrNull() }
-    }
-    Box(Modifier.fillMaxWidth().aspectRatio(16f / 10f).background(colors.surfaceVariant)) {
+    BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(16f / 10f).background(colors.surfaceVariant)) {
+        // Decoded no larger than it covers here ([AircraftPhotos]); at once when shown lately.
+        val file = vm.photoFile(a.photo)
+        val w = constraints.maxWidth
+        val h = constraints.maxHeight
+        val image by produceState(remember(a.photo, w, h) { AircraftPhotos.cached(file, w, h) }, a.photo, w, h) {
+            value = AircraftPhotos.cached(file, w, h) ?: withContext(Dispatchers.IO) { runCatching { AircraftPhotos.decode(file, w, h) }.getOrNull() }
+        }
         image?.let {
             Image(it, contentDescription = "Photo of ${a.registration}", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         }
@@ -447,7 +463,7 @@ private fun FlightsCard(flights: List<Flight>, onFlight: ((Flight) -> Unit)?) {
  * or back leaves everything as it was.
  */
 @Composable
-private fun AircraftEditScreen(a: Aircraft, vm: ArcternViewModel, onClose: () -> Unit) {
+private fun AircraftEditScreen(a: Aircraft, vm: ArcternViewModel, onClose: () -> Unit, seatMapShown: SeatMap? = null) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     // What is typed is kept in saved state, so that a tab switch, a configuration change or the app being ended in the
@@ -505,13 +521,20 @@ private fun AircraftEditScreen(a: Aircraft, vm: ArcternViewModel, onClose: () ->
     // The aircraft types, airlines and countries the app knows, to pick from ("A320 · Airbus A320"): a type picked
     // fills the model and type code, an airline its name and code.
     val ref by vm.refData.collectAsStateWithLifecycle()
-    val planeOpts = remember(ref) { ref?.let { typeSuggestions(planeSuggestions(it)) }.orEmpty() }
-    val airlineOpts = remember(ref) { ref?.let(::airlineSuggestions).orEmpty() }
+    val planeOpts = suggestionsOf(Suggest.TYPES, ref)
+    val airlineOpts = suggestionsOf(Suggest.AIRLINES, ref)
     val countryOpts = remember(ref) { ref?.countries.orEmpty() }
-    val maps by vm.seatMaps.collectAsStateWithLifecycle()
+    // The seat maps by their names, types and seats, not their seats (there can be hundreds): what the choice lists. The
+    // one chosen, and one previewed, are read in full.
+    val summaries by vm.seatMapSummaries.collectAsStateWithLifecycle()
+    val maps = summaries.orEmpty()
     val all by vm.aircraft.collectAsStateWithLifecycle()
     val flights by vm.flights.collectAsStateWithLifecycle()
     fun titleOf(m: SeatMap) = SeatMaps.title(m, all.firstOrNull { it.seatMapId == m.id } ?: a, flights, ref)
+    // The map chosen: the aircraft page's at first, the one confirmed from the choice once picked, until read again here.
+    var pickedMap by remember(a.id) { mutableStateOf(seatMapShown) }
+    val chosenById by remember(seatMapId) { seatMapId?.let { vm.seatMap(it) } ?: flowOf(null) }
+        .collectAsStateWithLifecycle(pickedMap?.takeIf { it.id == seatMapId })
     /** The code and name of a suggestion picked from [options]; null for text typed. */
     fun picked(text: String, options: List<String>): Pair<String, String>? =
         text.takeIf { " · " in it && it in options }?.let { it.substringBefore(" · ") to it.substringAfter(" · ") }
@@ -618,25 +641,16 @@ private fun AircraftEditScreen(a: Aircraft, vm: ArcternViewModel, onClose: () ->
         )
     }
     if (choosingMap) {
-        // Its type's maps first (as typed here, else its flights'), then its airline's, then the rest by name.
+        // Its type's maps first (as typed here, else its flights'), then its airline's, then the rest by name: each map's
+        // place worked out once ([mapChoiceOrder]), not at each comparison.
         val type = typeCode.trim().ifBlank { SeatMaps.typeCode(a.copy(typeCode = ""), flights, ref) }
-        val sorted = remember(maps, all, flights, ref, type, airline) {
-            maps.sortedWith(
-                compareBy(
-                    { m -> type.isBlank() || !SeatMaps.typeOf(m, all.filter { it.seatMapId == m.id }, flights, ref).equals(type, ignoreCase = true) },
-                    { m -> airline.isBlank() || !m.airline.equals(airline.trim(), ignoreCase = true) },
-                    { m -> titleOf(m).lowercase() },
-                ),
-            )
-        }
+        val sorted = remember(maps, all, flights, ref, type, airline) { mapChoiceOrder(maps, all, flights, ref, a, type, airline) }
         // Searched as in Settings: each word typed in a map's title, airline, name, type or its model, or an aircraft
         // using it.
         val q = mapQuery.trim()
-        val shown = mapChoices(sorted, seatMapId, q) { m ->
-            SeatMaps.relevance(
-                q, titleOf(m), listOf(m.airline, m.name) + all.filter { it.seatMapId == m.id }.map { it.registration },
-                m.typeCode, ref?.plane(m.typeCode)?.name.orEmpty(),
-            )
+        val shown = remember(sorted, seatMapId, q) {
+            val typed = SeatMaps.words(q)
+            mapChoicesBy(sorted, seatMapId, q, { it.map.id }) { SeatMaps.relevance(typed, it.searched) }
         }
         AlertDialog(
             onDismissRequest = { choosingMap = false },
@@ -651,21 +665,24 @@ private fun AircraftEditScreen(a: Aircraft, vm: ArcternViewModel, onClose: () ->
                             if (mapQuery.isNotEmpty()) IconButton(onClick = { mapQuery = "" }) { Icon(Icons.Filled.Close, contentDescription = "Clear the search") }
                         },
                     )
-                    if (q.isNotEmpty() && shown.none { it.id != seatMapId }) {
+                    if (q.isNotEmpty() && shown.none { it.map.id != seatMapId }) {
                         Text("No seat map matches “$q”.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     // Lazily: there may be hundreds (a seat map package's).
                     LazyColumn {
-                        items(shown, key = { it.id }) { m ->
+                        items(shown, key = { it.map.id }) { c ->
+                            val m = c.map
                             Row(
                                 Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
-                                    .clickable { previewing = m }.padding(vertical = 8.dp, horizontal = 4.dp),
+                                    // Read in full to be shown.
+                                    .clickable { scope.launch { vm.loadSeatMap(m.id)?.let { previewing = it } } }
+                                    .padding(vertical = 8.dp, horizontal = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 RadioButton(selected = m.id == seatMapId, onClick = null)
                                 Spacer(Modifier.width(8.dp))
                                 Column {
-                                    Text(titleOf(m), style = MaterialTheme.typography.bodyLarge)
+                                    Text(c.title, style = MaterialTheme.typography.bodyLarge)
                                     Text("${count(m.total, "seat")} · ${m.seatsText}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
@@ -680,7 +697,7 @@ private fun AircraftEditScreen(a: Aircraft, vm: ArcternViewModel, onClose: () ->
         SeatMapPreviewDialog(
             m, titleOf(m), SeatMaps.typeOf(m, all.filter { it.seatMapId == m.id }, flights, ref).ifBlank { typeCode.trim().uppercase() },
             SeatMaps.seatsNote(seats, m), "Use this map",
-            onConfirm = { seatMapId = m.id; seats = SeatMaps.seatsWith(seats, m); previewing = null; choosingMap = false },
+            onConfirm = { pickedMap = m; seatMapId = m.id; seats = SeatMaps.seatsWith(seats, m); previewing = null; choosingMap = false },
             onDismiss = { previewing = null },
         )
     }
@@ -768,7 +785,7 @@ private fun AircraftEditScreen(a: Aircraft, vm: ArcternViewModel, onClose: () ->
             PanelCard {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Seat map", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    val chosen = seatMapId?.let { id -> maps.firstOrNull { it.id == id } }
+                    val chosen = seatMapId?.let { id -> chosenById?.takeIf { it.id == id } ?: pickedMap?.takeIf { it.id == id } }
                     if (chosen != null) {
                         Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(seatPalette().background).padding(horizontal = 8.dp)) {
                             SeatMapThumbnail(chosen, "Seat map ${titleOf(chosen)}")
@@ -836,11 +853,92 @@ private fun AircraftEditScreen(a: Aircraft, vm: ArcternViewModel, onClose: () ->
  * The seat maps the aircraft editor's choice lists: with a [query], those [score] finds (above 0), the best first, else
  * all of [sorted] as they are; the map [chosen] always first, found or not, so the current choice stays in sight.
  */
-internal fun mapChoices(sorted: List<SeatMap>, chosen: Long?, query: String, score: (SeatMap) -> Double): List<SeatMap> {
-    val others = sorted.filter { it.id != chosen }
+internal fun mapChoices(sorted: List<SeatMap>, chosen: Long?, query: String, score: (SeatMap) -> Double): List<SeatMap> =
+    mapChoicesBy(sorted, chosen, query, { it.id }, score)
+
+/** [mapChoices] of anything that stands for a map with the [id] it gives. */
+internal fun <T> mapChoicesBy(sorted: List<T>, chosen: Long?, query: String, id: (T) -> Long, score: (T) -> Double): List<T> {
+    val others = sorted.filter { id(it) != chosen }
     val found = if (query.isBlank()) others
     else others.map { it to score(it) }.filter { it.second > 0.0 }.sortedByDescending { it.second }.map { it.first }
-    return listOfNotNull(sorted.firstOrNull { it.id == chosen }) + found
+    return listOfNotNull(sorted.firstOrNull { id(it) == chosen }) + found
+}
+
+/**
+ * A map in the aircraft editor's choice ([mapChoiceOrder]): its summary, its title, and what a search looks in
+ * ([SeatMaps.Searched]), made when first searched.
+ */
+internal class MapChoice(val map: SeatMapSummary, val title: String, named: List<String>, model: () -> String) {
+    val searched: SeatMaps.Searched by lazy { SeatMaps.Searched(title, named, map.typeCode, model()) }
+}
+
+/**
+ * [maps] as the aircraft editor's choice lists them for aircraft [a]: of [type] first (its own, else an aircraft's using
+ * it, [SeatMaps.typeOf]; none when [type] is blank), then of [airline], then the rest, each by title (case aside; its
+ * title as [SeatMaps.title] gives it with the first aircraft of [all] using it, else [a]). Each map's place is worked out
+ * once, then sorted (stable, as [maps] come).
+ */
+internal fun mapChoiceOrder(
+    maps: List<SeatMapSummary>, all: List<Aircraft>, flights: List<Flight>, ref: pl.u8cat.arctern.data.ReferenceData?, a: Aircraft,
+    type: String, airline: String,
+): List<MapChoice> {
+    val usersByMap = all.filter { it.seatMapId != null }.groupBy { it.seatMapId }
+    class Placed(val choice: MapChoice, val otherType: Boolean, val otherAirline: Boolean, val title: String)
+    return maps.map { m ->
+        val users = usersByMap[m.id].orEmpty()
+        val stub = m.asMap()
+        val title = SeatMaps.title(stub, users.firstOrNull() ?: a, flights, ref)
+        Placed(
+            MapChoice(m, title, listOf(m.airline, m.name) + users.map { it.registration }) { ref?.plane(m.typeCode)?.name.orEmpty() },
+            otherType = type.isBlank() || !SeatMaps.typeOf(stub, users, flights, ref).equals(type, ignoreCase = true),
+            otherAirline = airline.isBlank() || !m.airline.equals(airline.trim(), ignoreCase = true),
+            title = title.lowercase(),
+        )
+    }.sortedWith(compareBy({ it.otherType }, { it.otherAirline }, { it.title })).map { it.choice }
+}
+
+/**
+ * Aircraft photos as shown: each decoded reduced by the largest power of two that leaves it at least as large as the
+ * [width] × [height] pixels it covers (cropped to fill them), so it is drawn no less sharp; the last few kept by file name
+ * and size (24 MB of them).
+ */
+internal object AircraftPhotos {
+    private val photos = object : LruCache<String, ImageBitmap>(24 shl 20) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int = value.width * value.height * 4
+    }
+
+    /** A photo's file has a name of its own (its aircraft and when it was set), never used for another photo. */
+    private fun key(file: File, width: Int, height: Int) = "${file.name}:${width}x$height"
+
+    /** The photo in [file] decoded for [width] × [height] lately, else null. */
+    fun cached(file: File, width: Int, height: Int): ImageBitmap? = photos.get(key(file, width, height))
+
+    /** The photo in [file] for [width] × [height] pixels ([decode]), kept for the next time; null when it can't be read. */
+    fun decode(file: File, width: Int, height: Int): ImageBitmap? {
+        val key = key(file, width, height)
+        photos.get(key)?.let { return it }
+        val bitmap = decode(width, height) { options -> BitmapFactory.decodeFile(file.path, options) } ?: return null
+        return bitmap.asImageBitmap().also { photos.put(key, it) }
+    }
+
+    /**
+     * An image [read] with the options given (bounds only first, then the pixels), reduced by the largest power of two
+     * ([sampleSize]) that keeps it at least [width] × [height]; null when it can't be read.
+     */
+    fun decode(width: Int, height: Int, read: (BitmapFactory.Options) -> Bitmap?): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        read(bounds)
+        val sample = sampleSize(bounds.outWidth, bounds.outHeight, width, height)
+        return read(BitmapFactory.Options().apply { inSampleSize = sample })
+    }
+
+    /** The largest power of two that divides an image of [imageWidth] × [imageHeight] into one still [width] × [height] or more. */
+    fun sampleSize(imageWidth: Int, imageHeight: Int, width: Int, height: Int): Int {
+        if (imageWidth <= 0 || imageHeight <= 0 || width <= 0 || height <= 0) return 1
+        var sample = 1
+        while (imageWidth / (sample * 2) >= width && imageHeight / (sample * 2) >= height) sample *= 2
+        return sample
+    }
 }
 
 /** Where a photo picked in aircraft [id]'s editor waits until that editor closes: one per aircraft, as two tabs can each have one open. */
@@ -849,12 +947,16 @@ private fun pickedPhotoFile(context: Context, id: Long): File = File(context.cac
 /** The photo the editor would save: one just picked, else the aircraft's (unless removed), else an empty frame. */
 @Composable
 private fun PhotoThumbnail(a: Aircraft, picked: ByteArray?, removed: Boolean, vm: ArcternViewModel) {
+    // Decoded no larger than the frame it covers ([AircraftPhotos]).
+    val density = LocalDensity.current
+    val w = with(density) { 112.dp.roundToPx() }
+    val h = with(density) { 70.dp.roundToPx() }
     val image by produceState<ImageBitmap?>(null, a.photo, picked, removed) {
         value = withContext(Dispatchers.IO) {
             runCatching {
                 when {
-                    picked != null -> BitmapFactory.decodeByteArray(picked, 0, picked.size)?.asImageBitmap()
-                    a.photo.isNotEmpty() && !removed -> BitmapFactory.decodeFile(vm.photoFile(a.photo).path)?.asImageBitmap()
+                    picked != null -> AircraftPhotos.decode(w, h) { options -> BitmapFactory.decodeByteArray(picked, 0, picked.size, options) }?.asImageBitmap()
+                    a.photo.isNotEmpty() && !removed -> AircraftPhotos.decode(vm.photoFile(a.photo), w, h)
                     else -> null
                 }
             }.getOrNull()

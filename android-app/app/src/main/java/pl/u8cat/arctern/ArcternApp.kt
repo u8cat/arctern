@@ -5,10 +5,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import pl.u8cat.arctern.data.DashboardNotes
 import pl.u8cat.arctern.data.EditHistory
 import pl.u8cat.arctern.data.FlightRepository
 import pl.u8cat.arctern.data.ImportQueue
+import pl.u8cat.arctern.data.ReferenceData
 import pl.u8cat.arctern.ui.Appearance
 import pl.u8cat.arctern.util.AirlineIcons
 import pl.u8cat.arctern.util.AirlineNames
@@ -31,9 +33,12 @@ class ArcternApp : Application() {
         PassportSettings.load(this)
         EditHistory.start(java.io.File(cacheDir, "edit-history.json")) // edits of the last 30 minutes, back after a restart
         ImportQueue.start(java.io.File(filesDir, "import-conflicts.json")) // import conflicts still to settle
-        // The payment methods and payees that prices name, wherever they are shown.
-        CoroutineScope(SupervisorJob() + Dispatchers.Main).launch {
-            FlightRepository.get(this@ArcternApp).paymentBook.collect { Payments.book = it }
+        // The airports and airlines, read from now on in the background while the first screen is made.
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { runCatching { ReferenceData.get(this@ArcternApp) } }
+        // The payment methods and payees that prices name, wherever they are shown. The database is opened (and checked,
+        // AppDatabase.get) off the main thread, at once: the view model finds it open.
+        CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).launch {
+            withContext(Dispatchers.IO) { FlightRepository.get(this@ArcternApp) }.paymentBook.collect { Payments.book = it }
         }
         Thread {
             // The icons and short airline names appear as soon as they are read; the kept exchange rates add up

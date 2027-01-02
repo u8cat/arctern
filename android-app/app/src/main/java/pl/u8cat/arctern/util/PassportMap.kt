@@ -58,30 +58,46 @@ object PassportMap {
      * middle is at [middle]: split where it crosses the map's edge (the opposite meridian), so no part runs across it.
      */
     fun greatCircle(lat1: Double, lon1: Double, lat2: Double, lon2: Double, steps: Int = 48, middle: Double = 0.0): List<FloatArray> {
-        fun v(lat: Double, lon: Double): DoubleArray {
-            val p = Math.toRadians(lat)
-            val l = Math.toRadians(lon)
-            return doubleArrayOf(cos(p) * cos(l), cos(p) * sin(l), sin(p))
-        }
-        val a = v(lat1, lon1)
-        val b = v(lat2, lon2)
-        val angle = acos((a[0] * b[0] + a[1] * b[1] + a[2] * b[2]).coerceIn(-1.0, 1.0))
-        val points = (0..steps).map { i ->
+        // In plain numbers, none boxed: a passport's map draws thousands of these.
+        val p1 = Math.toRadians(lat1)
+        val l1 = Math.toRadians(lon1)
+        val p2 = Math.toRadians(lat2)
+        val l2 = Math.toRadians(lon2)
+        val ax = cos(p1) * cos(l1)
+        val ay = cos(p1) * sin(l1)
+        val az = sin(p1)
+        val bx = cos(p2) * cos(l2)
+        val by = cos(p2) * sin(l2)
+        val bz = sin(p2)
+        val angle = acos((ax * bx + ay * by + az * bz).coerceIn(-1.0, 1.0))
+        // Each point's x and y, in order; a line ends where the next point is across the map's edge.
+        val xy = FloatArray(2 * (steps + 1))
+        val ends = BooleanArray(steps + 1)
+        var last = 0.0
+        for (i in 0..steps) {
             val t = i.toDouble() / steps
-            val (ka, kb) = if (angle < 1e-9) 1.0 - t to t else sin((1 - t) * angle) / sin(angle) to sin(t * angle) / sin(angle)
-            val px = ka * a[0] + kb * b[0]
-            val py = ka * a[1] + kb * b[1]
-            val pz = ka * a[2] + kb * b[2]
-            Math.toDegrees(atan2(pz, hypot(px, py))) to Math.toDegrees(atan2(py, px))
+            val ka = if (angle < 1e-9) 1.0 - t else sin((1 - t) * angle) / sin(angle)
+            val kb = if (angle < 1e-9) t else sin(t * angle) / sin(angle)
+            val px = ka * ax + kb * bx
+            val py = ka * ay + kb * by
+            val pz = ka * az + kb * bz
+            val lat = Math.toDegrees(atan2(pz, hypot(px, py)))
+            val across = wrap(Math.toDegrees(atan2(py, px)) - middle)
+            if (i > 0 && abs(across - last) > 180) ends[i - 1] = true
+            last = across
+            xy[2 * i] = ((across + 180.0) / 360.0).toFloat()
+            xy[2 * i + 1] = y(lat)
         }
-        val lines = mutableListOf<MutableList<Float>>(mutableListOf())
-        val across = points.map { (_, lon) -> wrap(lon - middle) }
-        points.forEachIndexed { i, (lat, _) ->
-            if (i > 0 && abs(across[i] - across[i - 1]) > 180) lines += mutableListOf<Float>()
-            lines.last() += ((across[i] + 180.0) / 360.0).toFloat()
-            lines.last() += y(lat)
+        ends[steps] = true
+        val lines = ArrayList<FloatArray>(1)
+        var from = 0
+        for (i in 0..steps) {
+            if (!ends[i]) continue
+            // Lines of one point are left out.
+            if (i > from) lines += xy.copyOfRange(2 * from, 2 * i + 2)
+            from = i + 1
         }
-        return lines.filter { it.size >= 4 }.map { it.toFloatArray() }
+        return lines
     }
 
     /** [lon] as −180 until 180. */

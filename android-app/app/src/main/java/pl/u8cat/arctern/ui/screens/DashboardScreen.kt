@@ -172,7 +172,10 @@ fun DashboardScreen(vm: ArcternViewModel = viewModel(), onUndoable: (String, Und
     // The flight as it was when the form opened (as My Flights does): a change saved meanwhile doesn't move what it began with.
     val editingFlight = remember(editingId, flights.isNotEmpty()) { flights.firstOrNull { it.id == editingId } }
     editingFlight?.let { editing ->
-        val trips = remember(flights) { listTrips(flights) }
+        // My Flights' cards as worked out off the main thread, once ready for these flights; until then found here.
+        val flightTrips by vm.flightTrips.collectAsStateWithLifecycle()
+        val ready = flightTrips?.takeIf { it.flights === flights }
+        val trips = if (ready != null) ready.trips else remember(flights) { listTrips(flights) }
         FlightFormScreen(
             ref = ref,
             editing = editing,

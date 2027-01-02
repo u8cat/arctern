@@ -130,6 +130,18 @@ import org.json.JSONObject
 /** As wide as a flight number gets: an ICAO airline code and four digits. */
 private const val WIDEST_FLIGHT_NUMBER = "MMM2222"
 
+/** The widest titles a flight's details can have, for the language and date style they were made for: made once each. */
+@Volatile
+private var widestTitles: Triple<Locale, pl.u8cat.arctern.util.DateStyle, List<String>>? = null
+
+/** Every date's title with a long flight number ([Format.everyWeekdayAndMonth]): the same list while the language and date style are. */
+private fun widestTitles(): List<String> {
+    val locale = Locale.getDefault()
+    val style = Units.dates
+    widestTitles?.let { (l, s, titles) -> if (l == locale && s == style) return titles }
+    return Format.everyWeekdayAndMonth().map { "$it · $WIDEST_FLIGHT_NUMBER" }.also { widestTitles = Triple(locale, style, it) }
+}
+
 @Composable
 internal fun FlightDetailScreen(
     flight: Flight,
@@ -153,7 +165,11 @@ internal fun FlightDetailScreen(
     vm: ArcternViewModel = viewModel(),
 ) {
     val allFlights by vm.flights.collectAsStateWithLifecycle()
-    val tripShown = trip ?: remember(allFlights, flight.id) {
+    // The trips worked out for My Flights' cards, once ready for these flights; until then found here.
+    val flightTrips by vm.flightTrips.collectAsStateWithLifecycle()
+    val ready = flightTrips?.takeIf { it.flights === allFlights }
+    val tripShown = trip ?: if (ready != null) remember(ready, flight.id) { ready.tripOf(flight.id) ?: listOf(flight) }
+    else remember(allFlights, flight.id) {
         Groups.trips(allFlights).firstOrNull { t -> t.any { it.id == flight.id } } ?: listOf(flight)
     }
     var iconSheet by remember { mutableStateOf(false) }
@@ -177,7 +193,7 @@ internal fun FlightDetailScreen(
                 title = listOf(Format.dateWithWeekday(flight.flightDate), CardSettings.shown(flight).flightNumber).filter { it.isNotEmpty() }.joinToString(" · "),
                 small = true,
                 // One size for every flight: the widest date this locale writes with a long flight number fits.
-                widest = remember(Locale.getDefault(), Units.dates) { Format.everyWeekdayAndMonth().map { "$it · $WIDEST_FLIGHT_NUMBER" } },
+                widest = remember(Locale.getDefault(), Units.dates) { widestTitles() },
                 navigationIcon = {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
                 },

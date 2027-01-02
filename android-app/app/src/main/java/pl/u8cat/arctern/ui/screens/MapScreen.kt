@@ -52,16 +52,13 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapLibreMap
-import pl.u8cat.arctern.data.FlightTimes
 import pl.u8cat.arctern.ui.ArcternViewModel
 import pl.u8cat.arctern.ui.ScreenTopBar
 import pl.u8cat.arctern.ui.isAppInDarkTheme
@@ -80,7 +77,6 @@ import pl.u8cat.arctern.ui.map.SkyView
 import pl.u8cat.arctern.ui.map.SpaceBackdrop
 import pl.u8cat.arctern.util.Online
 import pl.u8cat.arctern.util.RouteColors
-import pl.u8cat.arctern.util.Stats
 
 private val markerColors = listOf(
     0xFF60A5FA.toInt(), // blue
@@ -122,12 +118,15 @@ fun MapScreen(vm: ArcternViewModel = viewModel()) {
     val loaded by vm.flightsLoaded.collectAsStateWithLifecycle()
     val ref by vm.refData.collectAsStateWithLifecycle()
     val issues by vm.flightIssues.collectAsStateWithLifecycle()
-    val now by vm.now.collectAsStateWithLifecycle()
-    // A set, so the routes are worked out again only when a flight leaves, not each minute.
-    val upcoming = remember(flights, now) { flights.filterNot { FlightTimes.departedBy(it, now) }.mapTo(HashSet()) { it.id } }
-    val routes = remember(flights, ref, upcoming) { ref?.let { Stats.mapRoutes(flights, it, upcoming) } ?: emptyList() }
-    // Until the airports and the flights are read: not "No flight routes yet" meanwhile.
-    val loading = ref == null || !loaded
+    // The routes, their airports and their GeoJSON, worked out off the main thread (a long logbook means thousands of
+    // great circles) again only when the flights, the reference data or which flights are still to come change
+    // ([ArcternViewModel.mapLayers]); those of the flights before a change until it's done.
+    val layers by vm.mapLayers.collectAsStateWithLifecycle()
+    // Whether they are of the flights now.
+    val current = layers?.takeIf { it.flights === flights && it.ref === ref } != null
+    val routes = layers?.routes.orEmpty()
+    // Until the airports and the flights are read, and the routes worked out: not "No flight routes yet" meanwhile.
+    val loading = ref == null || !loaded || layers == null || (!current && routes.isEmpty())
 
     val context = LocalContext.current
     // Read each time the tab opens, so choices restored from a backup show.
@@ -140,12 +139,10 @@ fun MapScreen(vm: ArcternViewModel = viewModel()) {
     val detail = detailId?.let { id -> flights.firstOrNull { it.id == id } }
 
     val dark = isAppInDarkTheme()
+    // The routes' colors are the style's, by band: a switch of theme only restyles them.
     val style = remember(dark, viewId) { MapStyle.build(if (dark) MapPalette.DARK else MapPalette.LIGHT, globe = viewId == "globe") }
-    val airports = remember(routes, ref) { MapData.airports(routes, ref) }
-    // Worked out off the main thread: a long logbook means thousands of great circles.
-    val routeJson by produceState<String?>(null, routes, airports, dark) {
-        value = withContext(Dispatchers.Default) { MapData.routes(routes, airports, dark) }
-    }
+    val airports = layers?.airports.orEmpty()
+    val routeJson = layers?.routeJson
     val airportJson = remember(airports, markerColor) { MapData.airports(airports, markerColor) }
     var selected by remember { mutableStateOf<MapAirport?>(null) }
     var expanded by remember { mutableStateOf(false) }
@@ -196,6 +193,8 @@ fun MapScreen(vm: ArcternViewModel = viewModel()) {
                     data = listOfNotNull(MapStyle.AIRPORTS to airportJson, routeJson?.let { MapStyle.ROUTES to it }).toMap(),
                     modifier = Modifier.fillMaxSize(),
                     transparent = true,
+                    // Under a flight's details, which have a map of their own, it rests: one map drawing at a time.
+                    paused = detail != null,
                     // Placed again once the airports are in (the tab's flights or the reference data read late).
                     cameraKey = airports.isNotEmpty(),
                     placeCamera = { map, width, height ->

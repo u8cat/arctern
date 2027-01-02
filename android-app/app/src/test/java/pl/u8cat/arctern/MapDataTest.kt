@@ -20,16 +20,22 @@ class MapDataTest {
     private fun route(a: Pair<Double, Double>, b: Pair<Double, Double>, upcoming: Boolean = false) =
         FlightRoute(a.first, a.second, b.first, b.second, upcoming = upcoming)
 
+    /** The color the style gives a route of [band] ([MapStyle.routeColor]), on a [dark] map or a light one. */
+    private fun styleColor(band: Int, dark: Boolean): String {
+        val match = MapStyle.routeColor(dark)
+        return (2 until match.length() - 1 step 2).first { match.getInt(it) == band }.let { match.getString(it + 1) }
+    }
+
     @Test
     fun returnFlights_shareOneLine_andCountAtBothAirports() {
         val routes = listOf(route(fra, jfk), route(jfk, fra), route(fra, jfk))
         val airports = MapData.airports(routes, null)
         assertEquals(listOf(3, 3), airports.map { it.flights })
-        val features = JSONObject(MapData.routes(routes, airports, dark = false)).getJSONArray("features")
+        val features = JSONObject(MapData.routes(routes, airports)).getJSONArray("features")
         assertEquals(1, features.length())
         val props = features.getJSONObject(0).getJSONObject("properties")
         assertEquals(RouteColors.Band.THREE_FOUR.ordinal, props.getInt("band"))
-        assertEquals("#C6005D", props.getString("color"))
+        assertEquals("#C6005D", styleColor(props.getInt("band"), dark = false))
         assertEquals(3, props.getInt("flown"))
     }
 
@@ -39,7 +45,7 @@ class MapDataTest {
         fun flown(id: String, a: Pair<Double, Double>, b: Pair<Double, Double>) =
             FlightRoute(a.first, a.second, b.first, b.second, Flight(id = id, flightDate = 0L))
         val routes = listOf(flown("out", fra, jfk), flown("other", fra, lhr), flown("back", jfk, fra))
-        val features = JSONObject(MapData.routes(routes, MapData.airports(routes, null), dark = false)).getJSONArray("features")
+        val features = JSONObject(MapData.routes(routes, MapData.airports(routes, null))).getJSONArray("features")
         // Each line says which pair it is, as numbered by flightsOn.
         assertEquals(listOf(0, 1), (0 until features.length()).map { features.getJSONObject(it).getJSONObject("properties").getInt("k") })
         assertEquals(listOf("out", "back"), MapData.flightsOn(routes, 0).map { it.id })
@@ -51,8 +57,9 @@ class MapDataTest {
     fun anUpcomingRoute_isWhiteOnDarkMaps_andGrayOnLightOnes() {
         val routes = listOf(route(fra, jfk, upcoming = true))
         val airports = MapData.airports(routes, null)
-        fun color(dark: Boolean) = JSONObject(MapData.routes(routes, airports, dark)).getJSONArray("features").getJSONObject(0)
-            .getJSONObject("properties").getString("color")
+        fun color(dark: Boolean) = styleColor(
+            JSONObject(MapData.routes(routes, airports)).getJSONArray("features").getJSONObject(0).getJSONObject("properties").getInt("band"), dark,
+        )
         assertEquals("#FFFFFF", color(dark = true))
         assertEquals("#8E98A6", color(dark = false))
     }

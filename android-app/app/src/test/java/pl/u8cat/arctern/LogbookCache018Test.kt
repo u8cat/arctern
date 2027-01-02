@@ -1,10 +1,12 @@
 package pl.u8cat.arctern
 
-import org.json.JSONObject
 import org.junit.After
 import org.junit.Before
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import pl.u8cat.arctern.data.Aircraft
 import pl.u8cat.arctern.data.Airport
@@ -20,23 +22,29 @@ import pl.u8cat.arctern.util.CardSettings
 import pl.u8cat.arctern.util.Codeshare
 import pl.u8cat.arctern.util.DateStyle
 import pl.u8cat.arctern.util.ExchangeRates
+import pl.u8cat.arctern.util.FlightFacts
 import pl.u8cat.arctern.util.Format
+import pl.u8cat.arctern.util.LogbookCodec
 import pl.u8cat.arctern.util.LogbookEngine
 import pl.u8cat.arctern.util.LogbookFiles
 import pl.u8cat.arctern.util.LogbookInputs
-import pl.u8cat.arctern.util.LogbookJson
 import pl.u8cat.arctern.util.Passport
+import pl.u8cat.arctern.util.Sink
+import pl.u8cat.arctern.util.Source
 import pl.u8cat.arctern.util.StatsView
+import pl.u8cat.arctern.util.StreamSink
 import pl.u8cat.arctern.util.Units
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.lang.reflect.Modifier
 import java.time.LocalDate
 import java.time.ZoneOffset
 import java.util.Random
 
 /**
  * The statistics' and passports' cache (LogbookEngine): after any change, every passport and Stats view it keeps equals
- * Passport.Book.of and StatsView.of worked out afresh; what it keeps on the phone reads back the same; an edit redoes
- * only the years it can change.
+ * Passport.Book.of and StatsView.of worked out afresh; what it keeps on the phone reads back the same, and files of
+ * another format, cut short or of other data are worked out again; an edit redoes only the years it can change.
  */
 class LogbookCache018Test {
     private val day = 86_400_000L
@@ -291,17 +299,110 @@ class LogbookCache018Test {
         }
     }
 
+    private fun bytes(put: Sink.() -> Unit): ByteArray = ByteArrayOutputStream().also { out -> StreamSink(out).apply { put(); flush() } }.toByteArray()
+
     @Test
-    fun booksAndViewsRoundTripThroughJson() {
+    fun booksAndViewsRoundTripThroughTheirFiles() {
         val s = State(11)
         repeat(10) { s.edit() }
         s.flights = s.flights + randomFlight(s.r, "codeshare", date("2025-04-04"))
-            .copy(operatingAirlineCode = "LH", operatingAirlineName = "Lufthansa", payments = listOf(Payment(100.0, "EUR")))
+            .copy(operatingAirlineCode = "KL", operatingAirlineName = "KLM", payments = listOf(Payment(100.0, "EUR")))
+        // Codeshares shown as flown (KLM's sample): flights that aren't the book's own, written whole.
+        s.codeshare = Codeshare.OPERATING
         val (books, views) = s.expected()
-        for ((year, book) in books) assertEquals("passport $year", book, LogbookJson.book(JSONObject(LogbookJson.book(book).toString())))
-        for ((year, view) in views) assertEquals("Stats $year", view, LogbookJson.view(JSONObject(LogbookJson.view(view).toString())))
+        for ((year, book) in books) {
+            val src = Source(bytes { LogbookCodec.book(this, book) })
+            assertEquals("passport $year", book, LogbookCodec.book(src, book.flights))
+            assertTrue(src.done)
+        }
+        for ((year, view) in views) {
+            val src = Source(bytes { LogbookCodec.view(this, view, s.taken) })
+            assertEquals("Stats $year", view, LogbookCodec.view(src, s.taken))
+            assertTrue(src.done)
+        }
         // With payments, land travels and codeshares in it.
         assertTrue(books.getValue(null).spending != null && s.landTaken.isNotEmpty() && s.taken.any { CardSettings.isCodeshare(it) })
+        assertTrue(books.getValue(null).airlines.any { a -> books.getValue(null).flights.none { it === a.sample } })
+    }
+
+    /** Sets each field of [x] in turn to another value; [check] gets the field's name and the changed copy. */
+    private fun <T : Any> everyField(x: T, copy: (T) -> T, check: (String, T) -> Unit) {
+        for (field in x.javaClass.declaredFields) {
+            if (Modifier.isStatic(field.modifiers)) continue
+            field.isAccessible = true
+            val value = field.get(x)
+            val other: Any? = when (field.type) {
+                String::class.java -> "$value·é😀"
+                Int::class.javaPrimitiveType -> value as Int + 1
+                Long::class.javaPrimitiveType -> value as Long + 1
+                Double::class.javaPrimitiveType -> value as Double + 0.5
+                Boolean::class.javaPrimitiveType -> !(value as Boolean)
+                Int::class.javaObjectType -> if (value == null) 7 else null
+                Long::class.javaObjectType -> if (value == null) 7L else null
+                Double::class.javaObjectType -> if (value == null) 7.5 else null
+                List::class.java -> (value as List<*>) + Payment(1.0)
+                else -> return fail("a field of ${x.javaClass.simpleName} the cache doesn't know: ${field.name} (${field.type})")
+            }
+            val changed = copy(x)
+            field.set(changed, other)
+            check(field.name, changed)
+        }
+    }
+
+    private fun roundTrip(f: Flight): Flight = Source(bytes { LogbookCodec.flight(this, f) }).let { src -> LogbookCodec.flight(src).also { assertTrue(src.done) } }
+
+    @Test
+    fun aFlightsHashAndRecordHoldEveryField() {
+        val payment = Payment(10.0, "EUR", method = 1, payee = 2, date = 5)
+        val f = randomFlight(Random(3), "hash").copy(payments = listOf(payment), notes = "x".repeat(70_000) + "😀\u0000€")
+        assertEquals(f, roundTrip(f))
+        everyField(f, { it.copy() }) { name, g ->
+            assertNotEquals(name, f, g)
+            assertFalse(name, FlightFacts.hash(f).contentEquals(FlightFacts.hash(g)))
+            assertEquals(name, g, roundTrip(g))
+        }
+        everyField(payment, { it.copy() }) { name, p ->
+            val g = f.copy(payments = listOf(p))
+            assertFalse("payment $name", FlightFacts.hash(f).contentEquals(FlightFacts.hash(g)))
+            assertEquals("payment $name", g, roundTrip(g))
+        }
+        // Equal flights, equal hashes; −0 and NaN as the flight's equality takes them.
+        assertTrue(FlightFacts.hash(f).contentEquals(FlightFacts.hash(f.copy())))
+        assertFalse(FlightFacts.hash(f.copy(distance = 0.0)).contentEquals(FlightFacts.hash(f.copy(distance = -0.0))))
+        assertEquals(f.copy(distance = Double.NaN), roundTrip(f.copy(distance = Double.NaN)))
+        val otherNaN = Double.fromBits(0x7ff8000000000001L)
+        assertEquals(f.copy(distance = Double.NaN), f.copy(distance = otherNaN))
+        assertTrue(FlightFacts.hash(f.copy(distance = Double.NaN)).contentEquals(FlightFacts.hash(f.copy(distance = otherNaN))))
+    }
+
+    @Test
+    fun filesOfAnotherFormatCutShortOrOfOtherDataAreWorkedOutAgain() {
+        val s = State(17)
+        val files = LogbookFiles(scratch)
+        files.write(LogbookEngine().update(s.inputs(), files))
+        val years = s.taken.map { Passport.year(it.flightDate) }.distinct().sorted()
+        val (a, b) = years[0] to years[1]
+        // The format before: JSON, the fingerprint on the first line.
+        File(scratch, "passport-all.json").writeText("0123abcd\n{}")
+        File(scratch, "facts-$a.json").writeText("env\n[]")
+        // Cut short; of another format (the first byte); another year's under this year's name.
+        File(scratch, "stats-all.bin").let { it.writeBytes(it.readBytes().copyOf(it.length().toInt() / 2)) }
+        File(scratch, "passport-all.bin").let { it.writeBytes(it.readBytes().also { bytes -> bytes[0] = 6 }) }
+        File(scratch, "passport-$a.bin").copyTo(File(scratch, "passport-$b.bin"), overwrite = true)
+        File(scratch, "facts-$a.bin").copyTo(File(scratch, "facts-$b.bin"), overwrite = true)
+        File(scratch, "stats-$b.bin").let { it.writeBytes(it.readBytes() + 0) }
+        val again = LogbookEngine().update(s.inputs(), files)
+        assertMatches(s.expected(), again, "from damaged files")
+        assertEquals(setOf(0, b), again.viewPrints.keys)
+        assertEquals(setOf<Int?>(null, b), again.bookPrints.keys)
+        assertTrue(b in again.facts.keys)
+        files.write(again)
+        assertFalse(File(scratch, "passport-all.json").exists() || File(scratch, "facts-$a.json").exists())
+        assertTrue(scratch.listFiles().orEmpty().all { it.name.endsWith(".bin") })
+        // Written again, all of it reads back.
+        val third = LogbookEngine().update(s.inputs(), files)
+        assertTrue(third.bookPrints.isEmpty() && third.viewPrints.isEmpty() && third.facts.isEmpty())
+        assertMatches(s.expected(), third, "after writing them again")
     }
 
     @Test
@@ -346,10 +447,10 @@ class LogbookCache018Test {
         val engine = LogbookEngine()
         files.write(engine.update(s.inputs(), files))
         val gone = s.taken.minOf { Passport.year(it.flightDate) }
-        assertTrue(listOf("passport", "stats", "facts").all { File(scratch, "$it-$gone.json").isFile })
+        assertTrue(listOf("passport", "stats", "facts").all { File(scratch, "$it-$gone.bin").isFile })
         s.flights = s.flights.filter { Passport.year(it.flightDate) != gone }
         files.write(engine.update(s.inputs(), files))
-        assertTrue(listOf("passport", "stats", "facts").none { File(scratch, "$it-$gone.json").exists() })
-        assertTrue(File(scratch, "passport-all.json").isFile && File(scratch, "stats-all.json").isFile)
+        assertTrue(listOf("passport", "stats", "facts").none { File(scratch, "$it-$gone.bin").exists() })
+        assertTrue(File(scratch, "passport-all.bin").isFile && File(scratch, "stats-all.bin").isFile)
     }
 }

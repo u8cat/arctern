@@ -69,7 +69,9 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
@@ -77,7 +79,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
@@ -98,6 +101,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sign
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -138,13 +142,51 @@ private val PAGES = listOf(
 /** The pages' titles after the cover, in order. */
 internal val passportPageTitles: List<String> get() = PAGES.map { it.first }
 
-/** The land of the world map, read once from the bundled `map/world.pmtiles` ([PassportMap.readLand]). */
+/**
+ * The land of the world map, read once from the bundled `map/world.pmtiles` ([PassportMap.readLand]), as one outline in
+ * the map's units ([RouteLines]).
+ */
 private object PassportLand {
-    @Volatile private var land: List<FloatArray>? = null
+    @Volatile private var land: Path? = null
 
     /** The land if read already. */
-    val cached: List<FloatArray>? get() = land
-    fun get(context: Context): List<FloatArray> = land ?: context.assets.open("map/world.pmtiles").buffered().use { PassportMap.readLand(it) }.also { land = it }
+    val cached: Path? get() = land
+    fun get(context: Context): Path = land ?: context.assets.open("map/world.pmtiles").buffered().use { PassportMap.readLand(it) }.let { rings ->
+        Path().apply {
+            for (ring in rings) {
+                for (i in ring.indices step 2) if (i == 0) moveTo(ring[i], ring[i + 1] - PassportMap.top) else lineTo(ring[i], ring[i + 1] - PassportMap.top)
+                close()
+            }
+        }
+    }.also { land = it }
+}
+
+/**
+ * Each route of a passport's map on its flat world map, one path per color band ([RouteColors.band]), least flown first:
+ * a book's routes come by how often flown, so drawn so, the most flown are on top as before; a band's one color is
+ * opaque, so its routes make one path. In the map's units: x as [PassportMap]'s, y from the map's top ([PassportMap.top]),
+ * both fractions of its width. The latest few kept, so a page shown again draws at once.
+ */
+private object RouteLines {
+    private val made = object : LinkedHashMap<Pair<List<Passport.Route>, Double>, List<Pair<RouteColors.Band, Path>>>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<List<Passport.Route>, Double>, List<Pair<RouteColors.Band, Path>>>?): Boolean = size > 4
+    }
+
+    fun cached(routes: List<Passport.Route>, middle: Double): List<Pair<RouteColors.Band, Path>>? = synchronized(made) { made[routes to middle] }
+
+    /** [routes]' great circles on a map whose middle is [middle], by band: worked out off the main thread. */
+    fun of(routes: List<Passport.Route>, middle: Double): List<Pair<RouteColors.Band, Path>> {
+        val top = PassportMap.top
+        val bands = java.util.EnumMap<RouteColors.Band, Path>(RouteColors.Band::class.java)
+        for (r in routes) {
+            val path = bands.getOrPut(RouteColors.band(r.flown)) { Path() }
+            PassportMap.greatCircle(r.depLat, r.depLon, r.arrLat, r.arrLon, middle = middle).forEach { part ->
+                for (i in part.indices step 2) if (i == 0) path.moveTo(part[i], part[i + 1] - top) else path.lineTo(part[i], part[i + 1] - top)
+            }
+        }
+        // In the bands' order, the least flown first.
+        return bands.entries.map { it.key to it.value }.also { synchronized(made) { made[routes to middle] = it } }
+    }
 }
 
 /**
@@ -449,7 +491,13 @@ private object PassportPhoto {
 @Composable
 private fun RouteMap(routes: List<Passport.Route>, middle: Double, look: PassportLook, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val land by produceState(PassportLand.cached ?: emptyList()) { value = withContext(Dispatchers.IO) { PassportLand.get(context) } }
+    val land by produceState(PassportLand.cached) { value = withContext(Dispatchers.IO) { PassportLand.get(context) } }
+    // The routes' paths, worked out off the main thread once for these routes (as kept, when they were lately): none
+    // meanwhile, never another book's.
+    val lines = remember(routes, middle) { mutableStateOf(RouteLines.cached(routes, middle)) }
+    LaunchedEffect(lines) {
+        if (lines.value == null) lines.value = withContext(Dispatchers.Default) { RouteLines.of(routes, middle) }
+    }
     val top = PassportMap.top
     val height = PassportMap.bottom - top
     Box(
@@ -458,28 +506,20 @@ private fun RouteMap(routes: List<Passport.Route>, middle: Double, look: Passpor
             .drawWithCache {
                 val w = size.width
                 fun at(x: Float, y: Float) = Offset(x * w, (y - top) * w)
-                val shores = Path().apply {
-                    for (ring in land) {
-                        for (i in ring.indices step 2) at(ring[i], ring[i + 1]).let { if (i == 0) moveTo(it.x, it.y) else lineTo(it.x, it.y) }
-                        close()
-                    }
-                }
-                val lines = routes.map { r ->
-                    val path = Path()
-                    PassportMap.greatCircle(r.depLat, r.depLon, r.arrLat, r.arrLon, middle = middle).forEach { part ->
-                        for (i in part.indices step 2) at(part[i], part[i + 1]).let { if (i == 0) path.moveTo(it.x, it.y) else path.lineTo(it.x, it.y) }
-                    }
-                    path to Color(RouteColors.band(r.flown).color(look.dark))
-                }
                 val ends = routes.flatMap { listOf(at(PassportMap.x(it.depLon, middle), PassportMap.y(it.depLat)), at(PassportMap.x(it.arrLon, middle), PassportMap.y(it.arrLat))) }
                     .distinctBy { (it.x * 10).toInt() to (it.y * 10).toInt() }
-                val stroke = Stroke(width = 1.2.dp.toPx(), cap = StrokeCap.Round)
+                // The paths are in the map's units, drawn [w] times as large: the stroke as much thinner.
+                val stroke = Stroke(width = 1.2.dp.toPx() / w, cap = StrokeCap.Round)
                 // The land's outlines are of a map whose middle is 0°: moved left by the middle's share of the world.
                 val shift = (((-middle / 360.0) % 1.0 + 1.0) % 1.0).toFloat() * w
                 onDrawBehind {
-                    translate(left = shift) { drawPath(shores, look.land) }
-                    translate(left = shift - w) { drawPath(shores, look.land) }
-                    lines.forEach { (p, c) -> drawPath(p, c, style = stroke) }
+                    land?.let { shores ->
+                        withTransform({ translate(left = shift); scale(w, w, pivot = Offset.Zero) }) { drawPath(shores, look.land) }
+                        withTransform({ translate(left = shift - w); scale(w, w, pivot = Offset.Zero) }) { drawPath(shores, look.land) }
+                    }
+                    lines.value?.let { bands ->
+                        scale(w, w, pivot = Offset.Zero) { bands.forEach { (band, p) -> drawPath(p, Color(band.color(look.dark)), style = stroke) } }
+                    }
                     ends.forEach {
                         drawCircle(look.page, radius = 2.2.dp.toPx(), center = it)
                         drawCircle(look.dot, radius = 1.6.dp.toPx(), center = it)
@@ -1036,6 +1076,33 @@ private fun RecordsPage(book: Passport.Book, look: PassportLook) {
     r.fastest?.let { record("FASTEST", (if (it.estimated) "~" else "") + Format.speed(it.value), route(it.flight) + " · " + Format.date(it.flight.flightDate)) }
 }
 
+/**
+ * A month's days side by side, a cell each in its [shades]' color (see-through: none), 2 dp apart, their corners rounded
+ * 1.5 dp: drawn at once, where and as large as a [Row] of them at equal weights would lay them out (its room shared out
+ * in whole pixels, the pixels left over one each to the first), rather than as a box each.
+ */
+@Composable
+private fun DayCells(shades: List<Color>, modifier: Modifier) {
+    Canvas(modifier) {
+        val space = 2.dp.roundToPx()
+        // As Row measures children of weight 1: the room less the gaps, shared out, rounded, the rest one by one.
+        val room = (size.width.roundToInt() - (shades.size - 1) * space).coerceAtLeast(0)
+        val each = room.toFloat() / shades.size
+        var left = room - shades.size * each.roundToInt()
+        val corner = 1.5.dp.toPx()
+        var x = 0
+        for (shade in shades) {
+            val one = left.sign
+            left -= one
+            val w = maxOf(0, each.roundToInt() + one)
+            if (shade.alpha > 0f) {
+                drawRoundRect(shade, Offset(x.toFloat(), 0f), Size(w.toFloat(), size.height), CornerRadius(minOf(corner, minOf(w.toFloat(), size.height) / 2f)))
+            }
+            x += w + space
+        }
+    }
+}
+
 @Composable
 private fun CalendarPage(book: Passport.Book, look: PassportLook) {
     val most = book.days.values.maxOrNull() ?: 1
@@ -1048,17 +1115,17 @@ private fun CalendarPage(book: Passport.Book, look: PassportLook) {
             "JFMAMJJASOND".forEachIndexed { m, letter ->
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(letter.toString(), Modifier.width(12.dp), color = look.label, fontSize = 9.sp)
-                    for (day in 1..31) {
+                    val shades = (1..31).map { day ->
                         val n = book.days[(m + 1) * 100 + day] ?: 0
-                        val shade = when {
+                        when {
                             day > lengths[m] -> Color.Transparent
                             n == 0 -> look.shades[0]
                             n * 3 <= most -> look.shades[1]
                             n * 3 <= most * 2 -> look.shades[2]
                             else -> look.shades[3]
                         }
-                        Box(Modifier.weight(1f).height(7.dp).clip(RoundedCornerShape(1.5.dp)).background(shade))
                     }
+                    DayCells(shades, Modifier.weight(1f).height(7.dp))
                 }
             }
         }

@@ -57,13 +57,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.AlertDialog
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -98,6 +102,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.EditHistory
 import pl.u8cat.arctern.data.LandTravel
+import pl.u8cat.arctern.data.ReferenceData
 import pl.u8cat.arctern.ui.ArcternViewModel
 import pl.u8cat.arctern.ui.PanelCard
 import pl.u8cat.arctern.ui.ScreenTopBar
@@ -140,7 +145,7 @@ private fun sortTrips(trips: List<List<Flight>>, sortKey: String, soonestFirst: 
     else trips.sortedWith(compareByDescending<List<Flight>> { it.first().flightDate }.thenByDescending { FlightTimes.departureOrDate(it.first()) })
 }
 
-private fun matchesQuery(f: Flight, query: String): Boolean {
+internal fun matchesQuery(f: Flight, query: String): Boolean {
     val q = query.trim()
     if (q.isEmpty()) return true
     fun m(vararg fields: String) = fields.any { it.contains(q, ignoreCase = true) }
@@ -155,6 +160,74 @@ private fun matchesQuery(f: Flight, query: String): Boolean {
     )
 }
 
+/**
+ * What My Flights lists in a [view]: its [trips] in [sortKey]'s order ([sorted]), those a search for [query] finds
+ * among them ([found]: a trip by any of its flights), the view's [land] travels it finds ([landFound]) and, in date
+ * order, the months they fall in ([sections]).
+ */
+internal class Listed(
+    val trips: List<List<Flight>>,
+    val sortKey: String,
+    val view: Int,
+    val sorted: List<List<Flight>>,
+    val query: String,
+    val found: List<List<Flight>>,
+    val land: List<LandTravel>,
+    val ref: ReferenceData?,
+    val landFound: List<LandTravel>,
+    val sections: List<MonthSection>?,
+)
+
+/** Whether [a] and [b] hold the same objects in the same order. */
+private fun <T> sameItems(a: List<T>, b: List<T>): Boolean = a === b || a.size == b.size && a.indices.all { a[it] === b[it] }
+
+/** The trips of [trips] a search for [q] (trimmed) finds, in their order; [check] is called now and then, to stop early. */
+private fun foundTrips(trips: List<List<Flight>>, q: String, check: () -> Unit): List<List<Flight>> {
+    if (q.isEmpty()) return trips
+    val out = ArrayList<List<Flight>>()
+    trips.forEachIndexed { i, trip ->
+        if (i % 256 == 0) check()
+        if (trip.any { matchesQuery(it, q) }) out += trip
+    }
+    return out
+}
+
+/**
+ * My Flights' list for [view], [sortKey] and [query] ([Listed]), taking what [prev] worked out where it holds: the
+ * order while the view's trips (the same objects) and the order are, and, for a search that contains the last one
+ * (case aside), only the trips that one found, as no other can match. Typing never sorts again. [check] is called now
+ * and then, to stop early.
+ */
+internal fun listed(
+    prev: Listed?, trips: List<List<Flight>>, sortKey: String, view: Int, query: String, land: List<LandTravel>,
+    ref: ReferenceData?, check: () -> Unit = {},
+): Listed {
+    val sorted = if (prev != null && prev.sortKey == sortKey && prev.view == view && sameItems(prev.trips, trips)) prev.sorted
+    else sortTrips(trips, sortKey, soonestFirst = view == UPCOMING)
+    val q = query.trim()
+    val before = prev?.takeIf { it.sorted === sorted }
+    val beforeQ = before?.query?.trim()
+    val found = when {
+        before == null -> foundTrips(sorted, q, check)
+        q == beforeQ -> before.found
+        q.contains(beforeQ!!, ignoreCase = true) -> foundTrips(before.found, q, check)
+        else -> foundTrips(sorted, q, check)
+    }
+    val landFound = if (prev != null && prev.query.trim() == q && prev.ref === ref && sameItems(prev.land, land)) prev.landFound
+    else land.filter { LandTravels.matches(it, q, ref) }
+    val sections = when {
+        sortKey != "date" -> null
+        prev != null && prev.sortKey == sortKey && prev.view == view && prev.found === found && prev.landFound === landFound -> prev.sections
+        else -> monthSections(found, landFound, soonestFirst = view == UPCOMING)
+    }
+    if (prev != null && prev.sorted === sorted && prev.query == query && prev.found === found && prev.landFound === landFound && prev.sections === sections) return prev
+    return Listed(trips, sortKey, view, sorted, query, found, land, ref, landFound, sections)
+}
+
+/** The list My Flights last showed: shown again at once when it opens again (another tab, say) on the same trips. */
+@Volatile
+private var lastListed: Listed? = null
+
 @OptIn(ExperimentalFoundationApi::class) // LazyListScope.stickyHeader
 @Composable
 fun FlightsScreen(
@@ -164,8 +237,10 @@ fun FlightsScreen(
     snackbar: SnackbarHostState? = null,
     onUndoable: (String, Undo) -> Unit = { _, _ -> },
 ) {
-    val flights by vm.flights.collectAsStateWithLifecycle()
-    val loaded by vm.flightsLoaded.collectAsStateWithLifecycle()
+    // The flights and their cards (trips), worked out together off the main thread; null until the flights are read.
+    val flightTrips by vm.flightTrips.collectAsStateWithLifecycle()
+    val flights = flightTrips?.flights.orEmpty()
+    val loaded = flightTrips != null
     val ref by vm.refData.collectAsStateWithLifecycle()
     val issues by vm.flightIssues.collectAsStateWithLifecycle()
     // Null until read: an editor kept open finds its land travel once they are.
@@ -216,7 +291,7 @@ fun FlightsScreen(
     // One card per trip. "Past" lists the trips that are over; "Upcoming" those with a flight still to leave, soonest
     // first when sorted by date. A trip goes under the month of its first flight; a search finds a trip by any of its
     // flights.
-    val trips = remember(flights) { listTrips(flights) }
+    val trips = flightTrips?.trips.orEmpty()
     val (upcomingTrips, pastTrips) = remember(trips, now) { trips.partition { !FlightTimes.departedBy(it.last(), now) } }
     // Land travels are upcoming until they leave, as flights are.
     val (upcomingLand, pastLand) = remember(landTravels, now) { landTravels.partition { !LandTravels.departedBy(it, now) } }
@@ -236,32 +311,43 @@ fun FlightsScreen(
     if (allRead && (trips.isNotEmpty() || landTravels.isNotEmpty()) && viewIsEmpty) {
         view = PAST
     }
-    val display = remember(pastTrips, upcomingTrips, attentionTrips, sortKey, view, query) {
-        val shown = when (view) {
-            UPCOMING -> sortTrips(upcomingTrips, sortKey, soonestFirst = true)
-            ATTENTION -> sortTrips(attentionTrips, sortKey, soonestFirst = false)
-            else -> sortTrips(pastTrips, sortKey, soonestFirst = false)
-        }
-        shown.filter { trip -> trip.any { matchesQuery(it, query) } }
+    val viewTrips = when (view) {
+        UPCOMING -> upcomingTrips
+        ATTENTION -> attentionTrips
+        else -> pastTrips
     }
     // Land travels show among the trips in date order, in Upcoming and Past by when they leave, found by a search of
     // their airports; another order shows none. Needs attention has those with an error, in any order (after the trips
     // when not by date).
-    val shownLand = remember(upcomingLand, pastLand, attentionLand, sortKey, view, query, ref) {
-        when {
-            view == ATTENTION -> attentionLand
-            sortKey != "date" -> emptyList()
-            view == UPCOMING -> upcomingLand
-            view == PAST -> pastLand
-            else -> emptyList()
-        }.filter { LandTravels.matches(it, query, ref) }
-    }
-    // In date order, the trips under a header for each month (and over a long list, a scrubber through the years).
-    val sections = remember(display, shownLand, sortKey, view) {
-        if (sortKey == "date") monthSections(display, shownLand, soonestFirst = view == UPCOMING) else null
+    val viewLand = when {
+        view == ATTENTION -> attentionLand
+        sortKey != "date" -> emptyList()
+        view == UPCOMING -> upcomingLand
+        view == PAST -> pastLand
+        else -> emptyList()
     }
     val selection = remember(selected, flights) { flights.mapTo(HashSet()) { it.id }.let { ids -> selected.filter { it in ids }.toSet() } }
     val listState = rememberLazyListState()
+    // The view's trips in order and what the search finds, with the months in date order ([listed]): worked out off the
+    // main thread, so typing in the search box never waits for it; at once when the screen comes back to the same trips.
+    val listedAtStart = remember { if (allRead) listed(lastListed, viewTrips, sortKey, view, query, viewLand, ref).also { lastListed = it } else null }
+    val shownList by produceState(listedAtStart, viewTrips, viewLand, sortKey, view, query, ref, allRead) {
+        if (!allRead) return@produceState
+        val before = value
+        val next = withContext(Dispatchers.Default) { listed(before, viewTrips, sortKey, view, query, viewLand, ref) { ensureActive() } }
+        lastListed = next
+        // Back to the top for a new order, view or search, on the layout that shows it: scrolled earlier, the list would
+        // keep the old first trip in place.
+        if (before != null && (before.sortKey != next.sortKey || before.view != next.view || before.query != next.query)) listState.requestScrollToItem(0)
+        value = next
+    }
+    val display = shownList?.found.orEmpty()
+    val shownLand = shownList?.landFound.orEmpty()
+    // In date order, the trips under a header for each month (and over a long list, a scrubber through the years).
+    val sections = shownList?.sections
+    // The view and search the list shows, a moment behind those chosen while it is worked out.
+    val listedView = shownList?.view ?: view
+    val listedQuery = shownList?.query ?: query
     val focusManager = LocalFocusManager.current
     // The search box and the chips under it hide while the list scrolls down and come back when it scrolls up; not
     // while the search box has the focus or holds a search.
@@ -300,14 +386,10 @@ fun FlightsScreen(
         }
     }
 
-    // Jump to the top when the order, year or search changes, so the new order is immediately visible; coming back
-    // from another tab, or a split, merge or edit, keeps the place in the list.
+    // Jump to the top when the order, year or search changes (as the new list is shown, above), so the new order is
+    // immediately visible; coming back from another tab, or a split, merge or edit, keeps the place in the list.
     LaunchedEffect(Unit) {
-        snapshotFlow { Triple(sortKey, view, query) }.drop(1).collect {
-            // On the next layout, with the new order: scrolled now, the list would keep the old first trip in place.
-            listState.requestScrollToItem(0)
-            searchVisible = true
-        }
+        snapshotFlow { Triple(sortKey, view, query) }.drop(1).collect { searchVisible = true }
     }
 
     LaunchedEffect(keepSearchVisible) {
@@ -487,7 +569,7 @@ fun FlightsScreen(
         val problems = landIssues[travel.id].orEmpty()
         Column {
             // In "Needs attention", why, as above a trip.
-            if (view == ATTENTION && problems.isNotEmpty()) {
+            if (listedView == ATTENTION && problems.isNotEmpty()) {
                 Column(Modifier.padding(start = 4.dp, end = 4.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     problems.forEach {
                         Text(LandTravels.issueText(it, ref, Units.time == TimeMode.UTC), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -505,7 +587,7 @@ fun FlightsScreen(
     @Composable
     fun TripItem(trip: List<Flight>) {
         Column {
-            if (view == ATTENTION) AttentionNote(trip, issues)
+            if (listedView == ATTENTION) AttentionNote(trip, issues)
             TripCard(
                 trip = trip,
                 issues = issues,
@@ -595,7 +677,7 @@ fun FlightsScreen(
     ) { pad ->
         // A moment, while the flights and land travels are read: not "No flights yet" meanwhile, and the list's place kept
         // is applied to the whole list.
-        if (!allRead) return@Scaffold
+        if (!allRead || shownList == null) return@Scaffold
         if (flights.isEmpty() && landTravels.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(pad), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -702,8 +784,8 @@ fun FlightsScreen(
                     Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
                         Text(
                             when {
-                                query.isNotBlank() -> "No matches for “${query.trim()}”"
-                                view == ATTENTION -> "Nothing needs attention"
+                                listedQuery.isNotBlank() -> "No matches for “${listedQuery.trim()}”"
+                                listedView == ATTENTION -> "Nothing needs attention"
                                 else -> "No flights here"
                             },
                             style = MaterialTheme.typography.bodyMedium,
@@ -727,8 +809,8 @@ fun FlightsScreen(
                             } else {
                                 // The counts clear of the scrubber's tab, which shows while the list scrolls.
                                 val scrubbed = wantsScrubber(sections)
-                                sections.forEachIndexed { i, s ->
-                                    stickyHeader(key = "month-$i-${s.year}-${s.month}", contentType = "month") { MonthHeader(s, scrubbed) }
+                                sections.forEach { s ->
+                                    stickyHeader(key = "month-${s.year}-${s.month}", contentType = "month") { MonthHeader(s, scrubbed) }
                                     items(s.rows, key = { it.key }, contentType = { if (it is ListRow.Land) "land" else "trip" }) { row ->
                                         when (row) {
                                             is ListRow.Trip -> TripItem(row.flights)

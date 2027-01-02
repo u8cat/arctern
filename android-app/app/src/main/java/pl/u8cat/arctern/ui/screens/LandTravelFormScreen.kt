@@ -33,6 +33,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -54,6 +55,8 @@ import pl.u8cat.arctern.util.Format
 import pl.u8cat.arctern.util.LandTravels
 import pl.u8cat.arctern.util.TimeMode
 import pl.u8cat.arctern.util.Units
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
@@ -104,7 +107,7 @@ internal fun LandTravelFormScreen(
     // Whether the arrival's date was picked for it (a stored one's counts): until then it follows the departure's.
     var arrDatePicked by rememberSaveable { mutableStateOf(arrAtStart != null) }
 
-    val airportOpts = remember(ref) { airportSuggestions(ref) }
+    val airportOpts = suggestionsOf(Suggest.AIRPORTS, ref) // made off the main thread, once per reference data
     val fromCode = fieldCode(from)
     val toCode = fieldCode(to)
     // Airports as on the travel's date (codes move between airports over the years).
@@ -153,10 +156,13 @@ internal fun LandTravelFormScreen(
         if (problem == null) draft()?.let(onSave)
     }
 
-    // Whether it connects the legs around it, as it would be saved.
+    // Whether it connects the legs around it, as it would be saved: checked off the main thread (it goes through every
+    // flight), the last answer kept meanwhile.
     val current = if (problem == null) draft() else null
-    val issues = remember(current, flights, others) {
-        current?.let { t -> Connections.landIssues(flights, others.filter { it.id != t.id } + t, ref)[t.id] }.orEmpty()
+    val issues by produceState(emptyList<Connections.LandIssue>(), current, flights, others) {
+        value = withContext(Dispatchers.Default) {
+            current?.let { t -> Connections.landIssues(flights, others.filter { it.id != t.id } + t, ref)[t.id] }.orEmpty()
+        }
     }
 
     // What the form holds, to tell a change before leaving; kept in saved state with the form. The airports by their
