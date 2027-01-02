@@ -32,7 +32,8 @@ class ArcternApp : Application() {
         DashboardNotes.load(this)
         PassportSettings.load(this)
         // Edits of the last 30 minutes, back after a restart; the copies of track files they keep outside the cache,
-        // which Android may clear while a step needs them. Files from before 0.1.8 need the reference data.
+        // which Android may clear while a step needs them. Their flights come in as the logbook takes them, which needs
+        // the reference data (Backup.flightFromJson).
         val reference: suspend () -> ReferenceData = { ReferenceData.get(this) }
         EditHistory.start(java.io.File(cacheDir, "edit-history.json"), java.io.File(noBackupFilesDir, "edit-history-tracks"), reference)
         ImportQueue.start(java.io.File(filesDir, "import-conflicts.json"), reference) // import conflicts still to settle

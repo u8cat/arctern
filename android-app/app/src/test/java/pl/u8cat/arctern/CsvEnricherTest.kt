@@ -4,6 +4,9 @@ import pl.u8cat.arctern.data.Airline
 import pl.u8cat.arctern.data.Airport
 import pl.u8cat.arctern.data.Enricher
 import pl.u8cat.arctern.data.Flight
+import pl.u8cat.arctern.data.FlightTimes
+import pl.u8cat.arctern.data.Incoming
+import pl.u8cat.arctern.data.LocalTimes
 import pl.u8cat.arctern.data.Plane
 import pl.u8cat.arctern.data.ReferenceData
 import pl.u8cat.arctern.ui.screens.rankedSuggestions
@@ -11,6 +14,7 @@ import pl.u8cat.arctern.util.Csv
 import pl.u8cat.arctern.util.Format
 import pl.u8cat.arctern.util.Stats
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -18,10 +22,11 @@ class CsvEnricherTest {
 
     private fun ref(): ReferenceData {
         val airports = mapOf(
-            "LYS" to Airport("LYS", "LFLL", "Lyon Saint-Exupery Airport", "Lyon", "France", 45.7256, 5.0811),
-            "TIA" to Airport("TIA", "LATI", "Tirana Intl", "Tirana", "Albania", 41.4147, 19.7206),
-            "LFLL" to Airport("LYS", "LFLL", "Lyon Saint-Exupery Airport", "Lyon", "France", 45.7256, 5.0811),
-            "LATI" to Airport("TIA", "LATI", "Tirana Intl", "Tirana", "Albania", 41.4147, 19.7206),
+            "LYS" to Airport("LYS", "LFLL", "Lyon Saint-Exupery Airport", "Lyon", "France", 45.7256, 5.0811, "Europe/Paris"),
+            "TIA" to Airport("TIA", "LATI", "Tirana Intl", "Tirana", "Albania", 41.4147, 19.7206, "Europe/Tirane"),
+            "LFLL" to Airport("LYS", "LFLL", "Lyon Saint-Exupery Airport", "Lyon", "France", 45.7256, 5.0811, "Europe/Paris"),
+            "LATI" to Airport("TIA", "LATI", "Tirana Intl", "Tirana", "Albania", 41.4147, 19.7206, "Europe/Tirane"),
+            "YUL" to Airport("YUL", "CYUL", "Montreal Trudeau", "Montreal", "Canada", 45.47, -73.74, "America/Toronto"),
         )
         val airlines = mapOf(
             "W6" to Airline("W6", "WZZ", "Wizz Air"),
@@ -115,7 +120,9 @@ class CsvEnricherTest {
         assertEquals("Wizz Air", enriched.airlineName)
         assertEquals("Airbus A321neo", enriched.aircraftName)
         assertTrue("distance should be positive", enriched.distance > 0)
-        assertTrue("duration should be estimated from distance", enriched.durationMinutes > 0)
+        // No duration is kept: estimated from the distance where shown ("~").
+        assertEquals(0, enriched.durationMinutes)
+        assertTrue("duration should be estimated from distance", FlightTimes.duration(enriched)!!.let { it.estimated && it.minutes > 0 })
     }
 
     @Test
@@ -187,7 +194,7 @@ class CsvEnricherTest {
         val flights = (1..10).map {
             Flight(
                 id = "$it", flightDate = 0L,
-                depHour = when (it % 3) { 0 -> 6; 1 -> 23; else -> 12 },
+                depUtc = (when (it % 3) { 0 -> 6; 1 -> 23; else -> 12 }) * 3_600_000L, depUtcOffset = 0,
                 cabinClass = if (it % 2 == 0) "Business" else "Economy",
                 aircraftType = if (it <= 3) "A388" else "A320",
             )
@@ -212,42 +219,45 @@ class CsvEnricherTest {
             registration = "D-AIKF",
             seatNumber = "14A",
             cabinClass = "Business",
-            depHour = 10,
-            depMinute = 55,
-            arrHour = 13,
-            arrMinute = 20,
+            depUtc = Format.parseIso("2026-09-01")!! + (10 * 60 + 55) * 60_000L,
+            arrUtc = Format.parseIso("2026-09-01")!! + (13 * 60 + 20) * 60_000L,
             distance = 6190.0,
         )
         val parsed = Csv.parseFlights(Csv.serialize(listOf(original))).single()
         assertEquals(original.flightDate, parsed.flightDate)
         assertEquals("D-AIKF", parsed.registration)
-        assertEquals(10, parsed.depHour)
-        assertEquals(55, parsed.depMinute)
-        assertEquals(13, parsed.arrHour)
-        assertEquals(20, parsed.arrMinute)
+        assertEquals(original.depUtc, parsed.depUtc)
+        assertEquals(original.arrUtc, parsed.arrUtc)
         assertEquals(6190.0, parsed.distance, 0.0)
 
         val enriched = Enricher.enrich(parsed, ref())
-        assertEquals(145, enriched.durationMinutes)
+        assertEquals(145, FlightTimes.minutesBetween(enriched))
     }
 
     @Test
     fun parseFlightdiary_format_timesAndRegistration() {
         val csv = "Date,Flight number,From,To,Dep time,Arr time,Duration,Airline,Aircraft,Registration,Seat number,Flight class,Note\n" +
                 "2021-12-23,AC876,Montreal (YUL/CYUL),Lyon (LYS/LFLL),21:30:00,11:00:00,07:30:00,Air Canada (AC/ACA),Airbus A330-300 (A333),C-GEG,,0,\n"
-        val flights = Csv.parseFlights(csv)
-        assertEquals(1, flights.size)
-        val f = flights[0]
+        val file = Csv.read(csv)
+        assertEquals(1, file.flights.size)
+        val f = file.flights[0]
         assertEquals("YUL", f.departureIata)
         assertEquals("LYS", f.arrivalIata)
         assertEquals("AC", f.airlineIata)
         assertEquals("A333", f.aircraftType)
         assertEquals("C-GEG", f.registration)
-        assertEquals(21, f.depHour)
-        assertEquals(30, f.depMinute)
-        assertEquals(11, f.arrHour)
-        assertEquals(0, f.arrMinute)
+        // Local clocks, converted with the airports' zones as the flight comes in.
+        val local = file.local.getValue(f.id)
+        assertEquals(listOf(21, 30, 11, 0), listOf(local.depHour, local.depMinute, local.arrHour, local.arrMinute))
         assertEquals(450, f.durationMinutes)
+        val (admitted, skipped) = Incoming.admitAll(file.flights, file.local, ref())
+        assertEquals(0, skipped.flights)
+        // 21:30 in Montreal (UTC−5) to 11:00 in Lyon (UTC+1): 7 h 30 m, as the file says; measured, so none is kept
+        // once enriched (the import compares the file's with the times first).
+        assertEquals(java.time.Instant.parse("2021-12-24T02:30:00Z").toEpochMilli(), admitted.single().depUtc)
+        assertEquals(450, FlightTimes.minutesBetween(admitted.single()))
+        assertEquals(450, admitted.single().durationMinutes)
+        assertEquals(0, Enricher.enrich(admitted.single(), ref()).durationMinutes)
     }
 
     @Test
@@ -277,18 +287,17 @@ class CsvEnricherTest {
         val csv = "Date,Flight number,From,To,Dep time,Arr time,Airline,Aircraft\n" +
                 "2024-03-01,W61234,Tirana (TIA/LATI),Lyon (LYS/LFLL),00:00:00,02:25:00,Wizz Air (W6/WZZ),Airbus A321neo (A21N)\n" +
                 "2024-03-02,W61235,Tirana (TIA/LATI),Lyon (LYS/LFLL),21:35:00,00:00:00,Wizz Air (W6/WZZ),Airbus A321neo (A21N)\n"
-        val (depMidnight, arrMidnight) = Csv.parseFlights(csv).map { Enricher.enrich(it, ref()) }
-        assertEquals(0, depMidnight.depHour)
-        assertEquals(0, depMidnight.depMinute)
-        assertEquals(0, arrMidnight.arrHour)
-        assertEquals(0, arrMidnight.arrMinute)
-        assertEquals("00:00", Format.time(depMidnight.depHour, depMidnight.depMinute))
-        assertEquals(145, depMidnight.durationMinutes)
-        assertEquals(145, arrMidnight.durationMinutes) // arrives at midnight the next day
+        val file = Csv.read(csv)
+        val (depMidnight, arrMidnight) = Incoming.admitAll(file.flights, file.local, ref()).first.map { Enricher.enrich(it, ref()) }
+        fun local(f: Flight, kind: FlightTimes.Kind) = FlightTimes.clock(f, kind, inUtc = false)!!.let { it.hour to it.minute }
+        assertEquals(0 to 0, local(depMidnight, FlightTimes.Kind.SCHEDULED_DEPARTURE))
+        assertEquals(0 to 0, local(arrMidnight, FlightTimes.Kind.SCHEDULED_ARRIVAL))
+        assertEquals(145, FlightTimes.minutesBetween(depMidnight))
+        assertEquals(145, FlightTimes.minutesBetween(arrMidnight)) // arrives at midnight the next day
 
         val (depAgain, arrAgain) = Csv.parseFlights(Csv.serialize(listOf(depMidnight, arrMidnight)))
-        assertEquals(0 to 0, depAgain.depHour to depAgain.depMinute)
-        assertEquals(0 to 0, arrAgain.arrHour to arrAgain.arrMinute)
+        assertEquals(depMidnight.depUtc, depAgain.depUtc)
+        assertEquals(arrMidnight.arrUtc, arrAgain.arrUtc)
     }
 
     @Test
@@ -367,30 +376,33 @@ class CsvEnricherTest {
         assertEquals("223", alreadyA220.aircraftType)
     }
 
+    /** Local clocks [dh]:[dm] and [ah]:[am] on [date] between [dep] and [arr], converted ([LocalTimes.applyTo]); null when they can't be. */
+    private fun localFlight(date: String, dh: Int, dm: Int, ah: Int, am: Int, dep: Airport, arr: Airport): Flight? =
+        LocalTimes(depHour = dh, depMinute = dm, arrHour = ah, arrMinute = am)
+            .applyTo(Flight(id = "x", flightDate = Format.parseIso(date)!!, departureIata = dep.iata, arrivalIata = arr.iata), dep, arr)
+
     @Test
-    fun durationMinutes_usesSeasonalDstOffsets() {
+    fun localTimes_useSeasonalDstOffsets() {
         val cdg = Airport("CDG", "LFPG", "Paris CDG", "Paris", "France", 49.0, 2.5, "Europe/Paris")
         val jfk = Airport("JFK", "KJFK", "New York JFK", "New York", "USA", 40.6, -73.8, "America/New_York")
         // 2026-03-14: US already on DST (UTC-4), France not yet (UTC+1) -> 7h15m
-        assertEquals(435, Enricher.durationMinutes(Format.parseIso("2026-03-14")!!, 13, 35, 15, 50, cdg, jfk))
+        assertEquals(435, localFlight("2026-03-14", 13, 35, 15, 50, cdg, jfk)?.let(FlightTimes::minutesBetween))
         // 2026-01-15: US UTC-5, France UTC+1 -> 8h15m
-        assertEquals(495, Enricher.durationMinutes(Format.parseIso("2026-01-15")!!, 13, 35, 15, 50, cdg, jfk))
+        assertEquals(495, localFlight("2026-01-15", 13, 35, 15, 50, cdg, jfk)?.let(FlightTimes::minutesBetween))
     }
 
     @Test
-    fun durationMinutes_wrapsToNextDay_withZones() {
+    fun localTimes_wrapToTheNextDay_withZones() {
         val cdg = Airport("CDG", "LFPG", "Paris CDG", "Paris", "France", 49.0, 2.5, "Europe/Paris")
         val tne = Airport("TNE", "LFPV", "Toulouse", "Toulouse", "France", 43.6, 1.36, "Europe/Paris")
-        assertEquals(840, Enricher.durationMinutes(Format.parseIso("2026-01-15")!!, 21, 0, 11, 0, cdg, tne))
+        assertEquals(840, localFlight("2026-01-15", 21, 0, 11, 0, cdg, tne)?.let(FlightTimes::minutesBetween))
     }
 
     @Test
-    fun durationMinutes_unknownZones_fallsBackToWallClock() {
+    fun localTimes_withoutZones_cantBeConverted() {
         val a = Airport("AAA", "AAAA", "A", "A", "A", 0.0, 0.0)
         val b = Airport("BBB", "BBBB", "B", "B", "B", 0.0, 0.0)
-        assertEquals(135, Enricher.durationMinutes(0L, 13, 35, 15, 50, a, b))
-        assertEquals(450, Enricher.durationMinutes(0L, 21, 0, 4, 30, a, b))
-        assertEquals(0, Enricher.durationMinutes(0L, -1, 0, 15, 50, a, b))
+        assertNull(localFlight("1970-01-01", 13, 35, 15, 50, a, b))
     }
 
     @Test

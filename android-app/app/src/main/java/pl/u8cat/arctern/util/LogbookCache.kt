@@ -33,11 +33,26 @@ import java.util.Locale
 /**
  * The statistics' and passports' cache on the phone: [LogbookEngine]'s facts and finished books and views, in
  * `noBackupFilesDir/logbook/` (never in Android's backup, nor in the app's own backups: rebuilt from the flights when
- * missing). One file per kind and year ([LogbookCodec]), headed by the format, its kind and the fingerprint (facts: the
- * settings) it holds for; a flight in it is its place among those the file is about (one that isn't among them whole).
+ * missing). One file per kind and year ([LogbookCodec]), headed by its kind and the fingerprint (facts: the settings)
+ * it holds for; a flight in it is its place among those the file is about (one that isn't among them whole). The cache
+ * is never upgraded: the first time it is used after any update of the app ([build], the app's version code and when it
+ * was installed, differs from the one the folder was kept for: [BUILD_FILE]), the whole folder is deleted and rebuilt.
  */
-class LogbookFiles(private val dir: File) : LogbookStore {
+class LogbookFiles(private val dir: File, private val build: String) : LogbookStore {
+    /** Once per process, before the folder is first read or written: kept by another build of the app, it all goes. */
+    private val fresh: Unit by lazy {
+        val stamp = File(dir, BUILD_FILE)
+        if (runCatching { stamp.readText() }.getOrNull() != build) {
+            dir.listFiles().orEmpty().forEach { it.delete() }
+            runCatching {
+                dir.mkdirs()
+                stamp.writeText(build)
+            }
+        }
+    }
+
     override fun facts(env: String): Map<String, LogbookStore.StoredFact> {
+        fresh
         val out = HashMap<String, LogbookStore.StoredFact>()
         for (file in dir.listFiles().orEmpty()) {
             val name = file.name
@@ -49,14 +64,19 @@ class LogbookFiles(private val dir: File) : LogbookStore {
         return out
     }
 
-    override fun book(year: Int?, print: String, flights: List<Flight>): Passport.Book? =
-        runCatching { read(bookFile(year), "passport", print) { LogbookCodec.book(it, flights) } }.getOrNull()
+    override fun book(year: Int?, print: String, flights: List<Flight>): Passport.Book? {
+        fresh
+        return runCatching { read(bookFile(year), "passport", print) { LogbookCodec.book(it, flights) } }.getOrNull()
+    }
 
-    override fun view(year: Int, print: String, flights: List<Flight>): StatsView? =
-        runCatching { read(viewFile(year), "stats", print) { LogbookCodec.view(it, flights) } }.getOrNull()
+    override fun view(year: Int, print: String, flights: List<Flight>): StatsView? {
+        fresh
+        return runCatching { read(viewFile(year), "stats", print) { LogbookCodec.view(it, flights) } }.getOrNull()
+    }
 
-    /** Writes what [r] changed, and deletes every other file but those of the years there are (older formats too). */
+    /** Writes what [r] changed, and deletes every other file but those of the years there are (and the build's). */
     fun write(r: LogbookEngine.Result) {
+        fresh
         dir.mkdirs()
         for ((year, print) in r.bookPrints) r.books[year]?.let { b -> write(bookFile(year), "passport", print) { LogbookCodec.book(it, b) } }
         for ((year, print) in r.viewPrints) {
@@ -65,7 +85,7 @@ class LogbookFiles(private val dir: File) : LogbookStore {
             write(viewFile(year), "stats", print) { LogbookCodec.view(it, v, flights) }
         }
         for ((year, facts) in r.facts) write(factsFile(year), "facts", r.factsEnv) { LogbookCodec.facts(it, facts) }
-        val keep = HashSet<String>()
+        val keep = hashSetOf(BUILD_FILE)
         for (year in r.books.keys) {
             keep += bookFile(year).name
             if (year != null) keep += factsFile(year).name
@@ -74,9 +94,10 @@ class LogbookFiles(private val dir: File) : LogbookStore {
         for (file in dir.listFiles().orEmpty()) if (file.name !in keep) file.delete()
     }
 
-    /** Deletes everything kept. */
+    /** Deletes everything kept (but which build it is kept for). */
     fun clear() {
-        dir.listFiles().orEmpty().forEach { it.delete() }
+        fresh
+        dir.listFiles().orEmpty().forEach { if (it.name != BUILD_FILE) it.delete() }
     }
 
     private fun bookFile(year: Int?) = File(dir, "passport-${year ?: "all"}$EXT")
@@ -85,11 +106,11 @@ class LogbookFiles(private val dir: File) : LogbookStore {
 
     private fun factsFile(year: Int) = File(dir, "facts-$year$EXT")
 
-    /** What [body] reads from [file] when it is of this format, [kind] and [key], and read to its end; null when none. */
+    /** What [body] reads from [file] when it is of [kind] and [key], and read to its end; null when none. */
     private fun <T> read(file: File, kind: String, key: String, body: (Source) -> T): T? {
         if (!file.isFile) return null
         val s = Source(file.readBytes())
-        if (s.int() != LogbookEngine.FORMAT || s.string() != kind || s.string() != key) return null
+        if (s.string() != kind || s.string() != key) return null
         return body(s).takeIf { s.done }
     }
 
@@ -99,7 +120,6 @@ class LogbookFiles(private val dir: File) : LogbookStore {
         try {
             FileOutputStream(part).use { out ->
                 val s = StreamSink(out)
-                s.int(LogbookEngine.FORMAT)
                 s.string(kind)
                 s.string(key)
                 body(s)
@@ -111,8 +131,11 @@ class LogbookFiles(private val dir: File) : LogbookStore {
         }
     }
 
-    private companion object {
+    internal companion object {
         const val EXT = ".bin"
+
+        /** The file naming the build the folder is kept for ([build]). */
+        const val BUILD_FILE = "build"
     }
 }
 
@@ -153,19 +176,19 @@ class LogbookCache(context: Context) {
 
     /** The process's engine, its files and newest result, and the lock one update at a time holds. */
     private class Shared(context: Context) {
-        val files = LogbookFiles(File(context.noBackupFilesDir, "logbook"))
-        val engine = LogbookEngine()
-        val lock = Mutex()
-
-        @Volatile var latest: LogbookEngine.Result? = null
-
-        /** The app's build, which bundles the reference data: kept facts and views hold for it only. */
+        /** The app's build, which bundles the reference data: the kept facts and views hold for it only ([LogbookFiles]). */
         val refId: String = runCatching {
             val info = if (Build.VERSION.SDK_INT >= 33) context.packageManager.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(0))
             else @Suppress("DEPRECATION") context.packageManager.getPackageInfo(context.packageName, 0)
             val code = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong()
             "$code-${info.lastUpdateTime}"
         }.getOrDefault("unknown")
+
+        val files = LogbookFiles(File(context.noBackupFilesDir, "logbook"), refId)
+        val engine = LogbookEngine()
+        val lock = Mutex()
+
+        @Volatile var latest: LogbookEngine.Result? = null
 
         companion object {
             @Volatile private var instance: Shared? = null

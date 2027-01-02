@@ -2,6 +2,8 @@ package pl.u8cat.arctern
 
 import pl.u8cat.arctern.data.Airport
 import pl.u8cat.arctern.data.Enricher
+import pl.u8cat.arctern.data.FlightTimes
+import pl.u8cat.arctern.data.Incoming
 import pl.u8cat.arctern.data.ReferenceData
 import pl.u8cat.arctern.util.Csv
 import pl.u8cat.arctern.util.ImportCheck
@@ -31,6 +33,20 @@ class ImportCheckTest {
         assertEquals("XQ610", m.flight.flightNumber)
         assertEquals(77, m.fileMinutes)
         assertEquals(137, m.timesMinutes)
-        assertEquals(137, m.flight.durationMinutes) // the times win
+        assertEquals(137, FlightTimes.duration(m.flight)!!.minutes) // the times win
+        assertEquals(0, m.flight.durationMinutes) // and the file's isn't kept
+    }
+
+    @Test
+    fun durationColumn_isStillComparedAfterTheFlightsComeIn() {
+        // As an import takes them in (airports known, local times converted): the file's duration is kept until enriched.
+        val csv = "Date,Flight number,From,To,Dep time,Arr time,Duration\n2025-05-14,XQ610,ORD,EWR,08:05:00,11:22:00,01:17:00\n"
+        val file = Csv.read(csv)
+        val (admitted, skipped) = Incoming.admitAll(file.flights, file.local, ref)
+        assertEquals(0, skipped.flights)
+        assertEquals(77, admitted.single().durationMinutes)
+        // 08:05 in Chicago (UTC−5) to 11:22 in Newark (UTC−4): 2 h 17 m.
+        val m = ImportCheck.durationMismatches(admitted, admitted.map { Enricher.enrich(it, ref) }).single()
+        assertEquals(77 to 137, m.fileMinutes to m.timesMinutes)
     }
 }

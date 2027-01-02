@@ -223,7 +223,7 @@ private fun CompactFlightRow(flight: Flight, onClick: () -> Unit, times: Boolean
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(Format.distance(flight.distance), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
-                Text(Format.duration(flight.durationMinutes), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(Format.flightDuration(flight), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }

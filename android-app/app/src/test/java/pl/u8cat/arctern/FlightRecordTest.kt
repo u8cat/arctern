@@ -5,6 +5,8 @@ import pl.u8cat.arctern.data.Airport
 import pl.u8cat.arctern.data.Enricher
 import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.FlightTimes
+import pl.u8cat.arctern.data.Incoming
+import pl.u8cat.arctern.data.LocalTimes
 import pl.u8cat.arctern.data.ReferenceData
 import pl.u8cat.arctern.util.Connections
 import pl.u8cat.arctern.util.Csv
@@ -31,12 +33,20 @@ class FlightRecordTest {
 
     private fun wall(iso: String, hour: Int, minute: Int) = FlightTimes.wall(day(iso), hour * 60 + minute)
 
+    /** [f] with [local] times as a file or the form gives them, converted with its airports' zones as it comes in. */
+    private fun local(f: Flight, local: LocalTimes, r: ReferenceData = ref): Flight = Incoming.admit(f, local, false, r).flight!!
+
+    /** A CSV file's flights as an import takes them in ([Incoming.admitAll]), enriched. */
+    private fun imported(csv: String): List<Flight> = Csv.read(csv).let { Incoming.admitAll(it.flights, it.local, ref).first }.map { Enricher.enrich(it, ref) }
+
     /** CDG 22:30 → JFK 00:55 local, scheduled; departs 50 min late, after midnight. Local dates and times as typed. */
-    private fun lateNight() = Flight(
-        id = "1", flightDate = day("2026-07-01"), departureIata = "CDG", arrivalIata = "JFK",
-        depHour = 22, depMinute = 30, arrHour = 0, arrMinute = 55,
-        actualDepLocal = wall("2026-07-01", 23, 20), takeoffLocal = wall("2026-07-01", 23, 41),
-        landingLocal = wall("2026-07-02", 1, 32), actualArrLocal = wall("2026-07-02", 1, 44),
+    private fun lateNight() = local(
+        Flight(id = "1", flightDate = day("2026-07-01"), departureIata = "CDG", arrivalIata = "JFK"),
+        LocalTimes(
+            depHour = 22, depMinute = 30, arrHour = 0, arrMinute = 55,
+            actualDep = wall("2026-07-01", 23, 20), takeoff = wall("2026-07-01", 23, 41),
+            landing = wall("2026-07-02", 1, 32), actualArr = wall("2026-07-02", 1, 44),
+        ),
     )
 
     @Test
@@ -48,11 +58,11 @@ class FlightRecordTest {
         assertEquals(utc("2026-07-01T21:41:00Z"), f.takeoffUtc)
         assertEquals(utc("2026-07-02T05:32:00Z"), f.landingUtc)
         assertEquals(utc("2026-07-02T05:44:00Z"), f.actualArrUtc)
-        assertNull(f.actualDepLocal)
         assertEquals(day("2026-07-01"), f.flightDate) // the scheduled departure date
         assertEquals(50, FlightTimes.delayMinutes(f, departure = true))
         assertEquals(49, FlightTimes.delayMinutes(f, departure = false))
-        assertEquals(504, f.durationMinutes) // actual gate to gate: 21:20 → 05:44 UTC
+        assertEquals(504, FlightTimes.minutesBetween(f)) // actual gate to gate: 21:20 → 05:44 UTC
+        assertEquals(0, f.durationMinutes) // measured: not kept
         assertEquals(21, FlightTimes.span(f.actualDepUtc, f.takeoffUtc))
         assertEquals(12, FlightTimes.span(f.landingUtc, f.actualArrUtc))
         assertEquals("23:20 · UTC+02:00", Format.timeDetail(f, FlightTimes.Kind.ACTUAL_DEPARTURE))
@@ -105,16 +115,17 @@ class FlightRecordTest {
     }
 
     @Test
-    fun actualTimesWait_whileTheAirportsZoneIsUnknown() {
-        val f = Enricher.enrich(Flight(id = "1", flightDate = day("2026-05-01"), departureIata = "LOS", arrivalIata = "CDG",
-            depHour = 10, depMinute = 0, arrHour = 16, arrMinute = 30, actualDepLocal = wall("2026-05-01", 10, 20)), ref)
-        assertNull(f.actualDepUtc)
-        assertEquals(wall("2026-05-01", 10, 20), f.actualDepLocal)
-        assertEquals("10:20 · local, UTC offset unknown", Format.timeDetail(f, FlightTimes.Kind.ACTUAL_DEPARTURE))
+    fun localTimes_atAnAirportWithoutItsZone_cantComeIn() {
+        val f = Flight(id = "1", flightDate = day("2026-05-01"), departureIata = "LOS", arrivalIata = "CDG")
+        val times = LocalTimes(depHour = 10, depMinute = 0, arrHour = 16, arrMinute = 30, actualDep = wall("2026-05-01", 10, 20))
+        // No zone to convert them with: the flight stays out (no airport unknown, a time that can't be converted).
+        val out = Incoming.admit(f, times, false, ref)
+        assertNull(out.flight)
+        assertEquals(emptyList<String>(), out.unknown)
         val lagos = ReferenceData(mapOf("LOS" to los.copy(tz = "Africa/Lagos"), "CDG" to cdg), emptyMap(), emptyMap())
-        val later = Enricher.refreshDerived(f, lagos)
-        assertEquals(utc("2026-05-01T09:20:00Z"), later.actualDepUtc)
-        assertNull(later.actualDepLocal)
+        val converted = local(f, times, lagos)
+        assertEquals(utc("2026-05-01T09:20:00Z"), converted.actualDepUtc)
+        assertEquals("10:20 · UTC+01:00", Format.timeDetail(converted, FlightTimes.Kind.ACTUAL_DEPARTURE))
     }
 
     @Test
@@ -166,7 +177,7 @@ class FlightRecordTest {
     fun import_readsFlightyStyleColumns() {
         val csv = "Date,From,To,Gate Departure (Scheduled),Gate Departure (Actual),Take off (Actual),Landing (Actual),Gate Arrival (Actual),Dep Terminal,Dep Gate,Arr Gate,PNR,Canceled\n" +
                 "2026-07-01,CDG,JFK,22:30,23:20,23:41,01:32,01:44,2E,K41,B22,abc123,false\n"
-        val f = Enricher.enrich(Csv.parseFlights(csv).single(), ref)
+        val f = imported(csv).single()
         assertEquals(utc("2026-07-01T21:20:00Z"), f.actualDepUtc)
         assertEquals(utc("2026-07-02T05:44:00Z"), f.actualArrUtc)
         assertEquals("K41", f.depGate)
@@ -240,8 +251,8 @@ class FlightRecordTest {
 
     @Test
     fun estimatedSchedule_isMarked_andHasNoDelay() {
-        val f = Enricher.enrich(lateNight().copy(scheduledEstimated = true, actualDepLocal = null, takeoffLocal = null,
-            landingLocal = null, actualArrLocal = null), ref)
+        val f = Enricher.enrich(lateNight().copy(scheduledEstimated = true, actualDepUtc = null, takeoffUtc = null,
+            landingUtc = null, actualArrUtc = null), ref)
         assertEquals("~22:30", Format.departureShort(f))
         assertEquals("22:30 · UTC+02:00 · estimated", Format.timeDetail(f, FlightTimes.Kind.SCHEDULED_DEPARTURE))
         assertTrue(Format.flightDuration(f).startsWith("~"))
@@ -259,38 +270,34 @@ class FlightRecordTest {
 
     @Test
     fun anExplicitArrivalDate_allowsFlightsLongerThanADay() {
-        val auto = Enricher.enrich(Flight(id = "1", flightDate = day("2026-07-01"), departureIata = "CDG", arrivalIata = "JFK",
-            depHour = 10, depMinute = 0, arrHour = 18, arrMinute = 0), ref)
+        val plain = Flight(id = "1", flightDate = day("2026-07-01"), departureIata = "CDG", arrivalIata = "JFK")
+        val auto = Enricher.enrich(local(plain, LocalTimes(depHour = 10, depMinute = 0, arrHour = 18, arrMinute = 0)), ref)
         assertEquals(utc("2026-07-01T22:00:00Z"), auto.arrUtc)
-        val long = Enricher.enrich(auto.copy(depUtc = null, arrUtc = null, depHour = 10, depMinute = 0, arrHour = 18, arrMinute = 0,
-            arrLocalDate = day("2026-07-02"), durationMinutes = 0), ref)
+        val long = Enricher.enrich(local(plain, LocalTimes(depHour = 10, depMinute = 0, arrHour = 18, arrMinute = 0, arrDate = day("2026-07-02"))), ref)
         assertEquals(utc("2026-07-02T22:00:00Z"), long.arrUtc)
-        assertEquals(38 * 60, long.durationMinutes)
-        assertNull(long.arrLocalDate) // the arrival is in UTC now
+        assertEquals(38 * 60, FlightTimes.minutesBetween(long))
         assertEquals("18:00+1 · UTC\u221204:00", Format.timeDetail(long, FlightTimes.Kind.SCHEDULED_ARRIVAL))
         // UTC entry and CSV files with an arrival date column work the same way.
         val utcPlaced = FlightTimes.placeUtc(day("2026-07-01"), FlightTimes.Clocks(schedDep = 8 * 60, schedArr = 22 * 60, schedArrDays = 1))
         assertEquals(utc("2026-07-02T22:00:00Z"), utcPlaced.schedArr)
         val csv = "date,origin,destination,departure_time,arrival_time,arrival_date\n2026-07-01,CDG,JFK,10:00,18:00,2026-07-02\n"
-        assertEquals(utc("2026-07-02T22:00:00Z"), Enricher.enrich(Csv.parseFlights(csv).single(), ref).arrUtc)
+        assertEquals(utc("2026-07-02T22:00:00Z"), imported(csv).single().arrUtc)
     }
 
     @Test
-    fun aChosenArrivalDate_waitsWithItsClock_whileTheZoneIsUnknown() {
-        val f = Enricher.enrich(Flight(id = "1", flightDate = day("2026-05-01"), departureIata = "CDG", arrivalIata = "LOS",
-            depHour = 22, depMinute = 0, arrHour = 6, arrMinute = 0, arrLocalDate = day("2026-05-03")), ref)
-        assertNull(f.arrUtc)
-        assertEquals(day("2026-05-03"), f.arrLocalDate)
-        assertEquals("06:00+2 · local, UTC offset unknown", Format.timeDetail(f, FlightTimes.Kind.SCHEDULED_ARRIVAL))
+    fun aChosenArrivalDate_isKept_asTheTimesComeIn() {
         val lagos = ReferenceData(mapOf("LOS" to los.copy(tz = "Africa/Lagos"), "CDG" to cdg), emptyMap(), emptyMap())
-        assertEquals(utc("2026-05-03T05:00:00Z"), Enricher.refreshDerived(f, lagos).arrUtc)
+        val f = Enricher.enrich(local(Flight(id = "1", flightDate = day("2026-05-01"), departureIata = "CDG", arrivalIata = "LOS"),
+            LocalTimes(depHour = 22, depMinute = 0, arrHour = 6, arrMinute = 0, arrDate = day("2026-05-03")), lagos), lagos)
+        assertEquals(utc("2026-05-03T05:00:00Z"), f.arrUtc)
+        assertEquals("06:00+2 · UTC+01:00", Format.timeDetail(f, FlightTimes.Kind.SCHEDULED_ARRIVAL))
     }
 
     @Test
     fun theFlightDate_isTheSameInBothTimeModes_andDayMarkersCountFromIt() {
         // CDG 00:30 local on 2 July is 22:30 UTC on 1 July: the flight date stays 2 July.
-        val f = Enricher.enrich(Flight(id = "1", flightDate = day("2026-07-02"), departureIata = "CDG", arrivalIata = "JFK",
-            depHour = 0, depMinute = 30, arrHour = 2, arrMinute = 55), ref)
+        val f = Enricher.enrich(local(Flight(id = "1", flightDate = day("2026-07-02"), departureIata = "CDG", arrivalIata = "JFK"),
+            LocalTimes(depHour = 0, depMinute = 30, arrHour = 2, arrMinute = 55)), ref)
         assertEquals(day("2026-07-02"), f.flightDate)
         assertEquals("00:30 · UTC+02:00", Format.timeDetail(f, FlightTimes.Kind.SCHEDULED_DEPARTURE))
         val inUtc = FlightTimes.clock(f, FlightTimes.Kind.SCHEDULED_DEPARTURE, inUtc = true)!!
@@ -300,16 +307,18 @@ class FlightRecordTest {
     }
 
     @Test
-    fun localTimesWaitingForAZone_keepTheirDates_throughCsv() {
-        val f = Enricher.enrich(Flight(id = "1", flightDate = day("2026-05-01"), departureIata = "LOS", arrivalIata = "CDG",
-            depHour = 23, depMinute = 50, actualDepLocal = wall("2026-05-02", 0, 40)), ref)
-        val csv = Csv.serialize(listOf(f))
-        assertTrue(csv, csv.contains("2026-05-02 00:40 local"))
-        assertTrue(csv, csv.contains("2026-05-01 23:50 local"))
-        val back = Enricher.enrich(Csv.parseFlights(csv, timesAreUtc = true).single(), ref)
-        assertEquals(wall("2026-05-02", 0, 40), back.actualDepLocal)
-        assertEquals(day("2026-05-01"), back.flightDate)
-        assertEquals("00:40+1 · local, UTC offset unknown", Format.timeDetail(back, FlightTimes.Kind.ACTUAL_DEPARTURE))
+    fun localCells_convertAsTheyComeIn_andFlightsWithUnknownAirportsAreSkipped() {
+        // Cells marked "local" keep their dates and are converted with the airports' zones; every time is exported in UTC.
+        val csv = "Date,From,To,Scheduled Dep Time (UTC),Actual Dep Time (UTC)\n" +
+            "2026-05-01,CDG,JFK,2026-05-01 23:50 local,2026-05-02 00:40 local\n2026-05-01,ZZZ,JFK,2026-05-01 10:00,\n"
+        val file = Csv.read(csv, timesAreUtc = true)
+        val (inFile, skipped) = Incoming.admitAll(file.flights, file.local, ref)
+        val f = Enricher.enrich(inFile.single(), ref)
+        assertEquals(utc("2026-05-01T21:50:00Z"), f.depUtc)
+        assertEquals(utc("2026-05-01T22:40:00Z"), f.actualDepUtc)
+        assertEquals(day("2026-05-01"), f.flightDate)
+        assertTrue(Csv.serialize(listOf(f)).contains("2026-05-01 22:40,"))
+        assertEquals(Incoming.Skipped(1, listOf("ZZZ")), skipped)
     }
 
     @Test
@@ -317,7 +326,7 @@ class FlightRecordTest {
         // The date column is the flight date, an anchor; local cells with a date keep theirs, the departure's too.
         val csv = "Date,From,To,Gate Departure (Scheduled),Gate Arrival (Scheduled),Gate Arrival (Actual)\n" +
             "2026-07-01,CDG,JFK,2026-07-02T00:30,2026-07-02T02:55,2026-07-03T01:10\n"
-        val f = Enricher.enrich(Csv.parseFlights(csv).single(), ref)
+        val f = imported(csv).single()
         assertEquals(day("2026-07-01"), f.flightDate)
         assertEquals(utc("2026-07-01T22:30:00Z"), f.depUtc) // 00:30 on 2 July in Paris
         assertEquals(utc("2026-07-02T06:55:00Z"), f.arrUtc)

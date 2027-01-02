@@ -2,10 +2,11 @@ package pl.u8cat.arctern.util
 
 import pl.u8cat.arctern.data.Aircraft
 import pl.u8cat.arctern.data.DashboardNotes
-import pl.u8cat.arctern.data.Enricher
 import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.FlightNote
+import pl.u8cat.arctern.data.Incoming
 import pl.u8cat.arctern.data.LandTravel
+import pl.u8cat.arctern.data.LocalTimes
 import pl.u8cat.arctern.data.Payee
 import pl.u8cat.arctern.data.Payment
 import pl.u8cat.arctern.data.PaymentBook
@@ -97,7 +98,8 @@ object Backup {
 
     /**
      * Writes the backup to [out] (and closes it). Tracks of flights not in [flights] are left out. On a failure [out] is
-     * closed with the ZIP unfinished, so that what was written is never taken for a backup.
+     * closed with the ZIP unfinished, so that what was written is never taken for a backup. [local]: flights' local
+     * times as an older version kept them ([LocalTimes]), written as it wrote them (the flights 0.1.8's update took out).
      */
     suspend fun write(
         out: OutputStream,
@@ -113,6 +115,7 @@ object Backup {
         dashboard: Map<String, FlightNote> = emptyMap(),
         passportPhoto: (() -> ByteArray)? = null,
         landTravels: List<LandTravel> = emptyList(),
+        local: Map<String, LocalTimes> = emptyMap(),
     ) {
         val ids = flights.map { it.id }.toSet()
         val notes = dashboard.filterKeys { it in ids }
@@ -125,7 +128,7 @@ object Backup {
             "version" to VERSION,
             "app" to appVersion,
             "exported" to Instant.ofEpochMilli(now).toString(),
-            "flights" to flights.asSequence().map { flightToJson(it) },
+            "flights" to flights.asSequence().map { f -> flightToJson(f).also { o -> local[f.id]?.putInto(o) } },
             "tracks" to kept.asSequence().mapIndexed { i, t -> JSONObject().put("flightId", t.flightId).put("name", t.name).put("file", paths[i]) },
             "airlineIcons" to icons.asSequence().map { JSONObject().put("airline", it.key).put("file", iconPath(it.key, it.file)) },
             "paymentMethods" to book.methods.asSequence().map { methodToJson(it) },
@@ -242,6 +245,8 @@ object Backup {
         private val passportPhotoEntry: ZipEntry? = null,
         /** The land travels (backups from 0.1.8 on; none in older ones). */
         val landTravels: List<LandTravel> = emptyList(),
+        /** The flights left out: airports the reference data doesn't know, or times that can't be converted ([Incoming]). */
+        val skipped: Incoming.Skipped = Incoming.Skipped(),
     ) : Closeable {
         /** The photo of the passport's data page, or null (none, or too large to be one). */
         fun passportPhoto(): ByteArray? = passportPhotoEntry?.let { runCatching { readBytes(zip, it, MAX_PHOTO_BYTES) }.getOrNull() }
@@ -279,7 +284,8 @@ object Backup {
     /**
      * Opens a backup ZIP, an airline icon pack or a seat map package, checking it is one this version understands. [ref]
      * names the types of the flights of aircraft using seat maps from before the grid without a type of their own, and
-     * judges the durations of a backup from before 0.1.8 ([Enricher.withOldDurationJudged]).
+     * takes the flights in as the logbook takes them ([flightsFromJson]): those with an airport it doesn't know are left
+     * out ([Archive.skipped]). Without it, the flights are read as written, but for those with local times, left out.
      */
     fun open(file: File, maxEntryBytes: Long = MAX_ENTRY_BYTES, ref: ReferenceData? = null): Archive {
         val zip = try {
@@ -313,12 +319,9 @@ object Backup {
                 return Archive(zip, emptyList(), emptyList(), seatMapsOnly = true, mapFiles = files)
             }
             var connectionsKnown = true
-            val flights = (if (iconsOnly) emptySequence() else manifest.objects("flights")).map { o ->
+            val (flights, skipped) = flightsFromJson((if (iconsOnly) emptySequence() else manifest.objects("flights")).onEach { o ->
                 if (!o.has("grouped")) connectionsKnown = false
-                // A backup from before 0.1.8 doesn't say which durations the app estimated: judged once, by value, as the
-                // logbook's own were, whether it is restored or added.
-                flightFromJson(o, ref)
-            }.toList()
+            }, ref)
             val ids = flights.map { it.id }.toSet()
             val tracks = list("tracks").mapNotNull { t ->
                 val flightId = t.optString("flightId")
@@ -365,13 +368,19 @@ object Backup {
             val dashboard = zip.getEntry(DashboardNotes.FILE)?.takeIf { !it.isDirectory }?.let { e ->
                 runCatching { DashboardNotes.fromJson(JSONObject(read(zip, e, MAX_ICON_BYTES))).filterKeys { it in ids } }.getOrNull()
             }.orEmpty()
-            val landTravels = if (iconsOnly) emptyList() else list("landTravels").map(::landTravelFromJson)
+            // Only between airports the app knows, as every one it keeps.
+            val landTravels = if (iconsOnly) emptyList() else list("landTravels").map(::landTravelFromJson).filter { t ->
+                ref == null || listOf(t.departureIata.ifEmpty { t.departureIcao }, t.arrivalIata.ifEmpty { t.arrivalIcao }).all { code ->
+                    code.isNotBlank() && (ref.airportOn(code, t.travelDate) ?: ref.airport(code)) != null
+                }
+            }
             return Archive(
                 zip, paid, tracks, connectionsKnown, icons, iconsOnly, settings, book, aircraft, photos, seatMaps,
                 hasBook = manifest.has("paymentMethods") || manifest.has("aircraft"),
                 dashboard = dashboard,
                 passportPhotoEntry = zip.getEntry(PASSPORT_PHOTO)?.takeIf { !it.isDirectory },
                 landTravels = landTravels,
+                skipped = skipped,
             )
         } catch (e: Throwable) {
             // Whatever went wrong, running out of memory too, the file is let go.
@@ -585,10 +594,6 @@ object Backup {
         put("seatType", f.seatType)
         put("flightReason", f.flightReason)
         put("notes", f.notes)
-        put("depHour", f.depHour)
-        put("depMinute", f.depMinute)
-        put("arrHour", f.arrHour)
-        put("arrMinute", f.arrMinute)
         putIfKnown("depUtc", f.depUtc)
         putIfKnown("arrUtc", f.arrUtc)
         putIfKnown("depUtcOffset", f.depUtcOffset)
@@ -600,10 +605,6 @@ object Backup {
         putIfKnown("actualArrUtc", f.actualArrUtc)
         putIfKnown("takeoffUtc", f.takeoffUtc)
         putIfKnown("landingUtc", f.landingUtc)
-        putIfKnown("actualDepLocal", f.actualDepLocal)
-        putIfKnown("actualArrLocal", f.actualArrLocal)
-        putIfKnown("takeoffLocal", f.takeoffLocal)
-        putIfKnown("landingLocal", f.landingLocal)
         put("depTerminal", f.depTerminal)
         put("depGate", f.depGate)
         put("depRunway", f.depRunway)
@@ -620,29 +621,36 @@ object Backup {
         putIfKnown("trackDistance", f.trackDistance)
         put("scheduledEstimated", f.scheduledEstimated)
         put("grouped", f.grouped)
-        putIfKnown("arrLocalDate", f.arrLocalDate)
         put("dataSource", f.dataSource)
-        putIfKnown("depLocalDate", f.depLocalDate)
         putIfKnown("aircraftId", f.aircraftId)
-        put("durationEstimated", f.durationEstimated)
+        // Its duration is one given (the app's estimates aren't kept): a file from before, without this, is judged by value.
+        put("durationEstimated", false)
         if (f.payments.isNotEmpty()) put("payments", JSONArray().apply { f.payments.forEach { put(paymentToJson(it)) } })
     }
 
     /**
-     * [flightFromJson], with [ref] a flight from before 0.1.8 (no `durationEstimated`) having its duration judged once,
-     * by value, as the logbook's own were ([Enricher.withOldDurationJudged]): a backup opened to be restored, the import
-     * conflict queue and the edit history kept over the update.
+     * The flight [flightToJson] (or an older version) wrote, as the logbook takes it with [ref] ([Incoming.admit]): its
+     * airports known, its local times (older versions kept them while a zone was unknown) in UTC, its duration kept only
+     * as given (`durationEstimated`: true for the app's estimate, false for one given; without it, as older files are,
+     * judged by value). Without [ref], as written; one with local times is left out then. A backup, the import conflict
+     * queue and the edit history read their flights by this.
      */
-    fun flightFromJson(o: JSONObject, ref: ReferenceData?): Flight =
-        flightFromJson(o).let { f -> if (ref != null && !o.has("durationEstimated")) Enricher.withOldDurationJudged(f, ref) else f }
+    fun flightFromJson(o: JSONObject, ref: ReferenceData?): Incoming.Admitted {
+        val f = flightFromJson(o)
+        val local = LocalTimes.fromJson(o)
+        val mark = if (o.has("durationEstimated") && !o.isNull("durationEstimated")) o.optBoolean("durationEstimated") else null
+        if (ref == null) return Incoming.Admitted(f.takeIf { local.isEmpty }, emptyList())
+        return Incoming.admit(f, local, mark, ref)
+    }
 
-    /**
-     * Whether [text], flights as [flightToJson] writes them (a file of the import conflict queue or the edit history),
-     * says which durations the app estimated: from 0.1.8 on each flight does, before none did.
-     */
-    fun marksDurations(text: String): Boolean = "\"durationEstimated\"" in text
+    /** [flightFromJson] of each of [objects], in order: the flights taken in, and those left out. */
+    fun flightsFromJson(objects: Sequence<JSONObject>, ref: ReferenceData?): Pair<List<Flight>, Incoming.Skipped> {
+        var skipped = Incoming.Skipped()
+        val flights = objects.mapNotNull { o -> flightFromJson(o, ref).also { skipped += it }.flight }.toList()
+        return flights to skipped
+    }
 
-    /** The flight [flightToJson] wrote; fields missing from the file get the defaults. */
+    /** The flight [flightToJson] wrote, as written (no local times: [LocalTimes.fromJson]); fields missing from the file get the defaults. */
     fun flightFromJson(o: JSONObject): Flight {
         fun str(key: String) = if (o.has(key) && !o.isNull(key)) o.getString(key) else ""
         fun long(key: String) = if (o.has(key) && !o.isNull(key)) o.getLong(key) else null
@@ -673,10 +681,6 @@ object Backup {
             seatType = str("seatType"),
             flightReason = str("flightReason"),
             notes = str("notes"),
-            depHour = int("depHour") ?: -1,
-            depMinute = int("depMinute") ?: -1,
-            arrHour = int("arrHour") ?: -1,
-            arrMinute = int("arrMinute") ?: -1,
             depUtc = long("depUtc"),
             arrUtc = long("arrUtc"),
             depUtcOffset = int("depUtcOffset"),
@@ -688,10 +692,6 @@ object Backup {
             actualArrUtc = long("actualArrUtc"),
             takeoffUtc = long("takeoffUtc"),
             landingUtc = long("landingUtc"),
-            actualDepLocal = long("actualDepLocal"),
-            actualArrLocal = long("actualArrLocal"),
-            takeoffLocal = long("takeoffLocal"),
-            landingLocal = long("landingLocal"),
             depTerminal = str("depTerminal"),
             depGate = str("depGate"),
             depRunway = str("depRunway"),
@@ -707,13 +707,9 @@ object Backup {
             operatingFlightNumber = str("operatingFlightNumber"),
             trackDistance = double("trackDistance"),
             scheduledEstimated = o.optBoolean("scheduledEstimated"),
-            arrLocalDate = long("arrLocalDate"),
             grouped = o.optBoolean("grouped"),
             dataSource = str("dataSource"),
-            depLocalDate = long("depLocalDate"),
             aircraftId = long("aircraftId"),
-            // Missing (written before 0.1.8): given; a backup's are judged by value when opened to be restored ([open]).
-            durationEstimated = o.optBoolean("durationEstimated"),
             // Backups before 0.1.4 have one price and its currency instead. Their purchase date is the date of the
             // payments that have none.
             payments = (o.optJSONArray("payments")?.let { a -> (0 until a.length()).map { paymentFromJson(a.getJSONObject(it)) } }

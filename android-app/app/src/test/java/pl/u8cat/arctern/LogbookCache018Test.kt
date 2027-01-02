@@ -16,6 +16,7 @@ import org.junit.Test
 import pl.u8cat.arctern.data.Aircraft
 import pl.u8cat.arctern.data.Airport
 import pl.u8cat.arctern.data.Flight
+import pl.u8cat.arctern.data.FlightTimes
 import pl.u8cat.arctern.data.LandTravel
 import pl.u8cat.arctern.data.Payment
 import pl.u8cat.arctern.data.PaymentBook
@@ -140,7 +141,7 @@ class LogbookCache018Test {
             registration = r.pick(listOf("SP-LRA", "D-AIBA", "sp-lra ", "F-GKXA", "", "")),
             seatNumber = r.pick(listOf("12A", " 12a", "3C", "", "40K")), seatType = r.pick(listOf("Window", "Middle", "Aisle", "")),
             cabinClass = r.pick(listOf("Economy", "Business", "First", "Premium Economy", "")), flightReason = r.pick(listOf("Leisure", "Business", "")),
-            durationMinutes = if (r.nextInt(4) == 0) 0 else block, durationEstimated = r.nextBoolean(),
+            durationMinutes = if (r.nextInt(4) == 0) 0 else block,
             distance = if (r.nextInt(10) == 0) 0.0 else 150 + r.nextDouble() * 9000,
             aircraftId = r.pick(listOf(null, 1L, 2L, 3L)),
             grouped = r.nextInt(4) == 0,
@@ -290,7 +291,7 @@ class LogbookCache018Test {
     @Test
     fun whatIsKeptOnThePhoneReadsBackTheSame() {
         val s = State(7)
-        val files = LogbookFiles(scratch)
+        val files = LogbookFiles(scratch, "test")
         val engine = LogbookEngine()
         for (step in 0..40) {
             if (step > 0) s.edit()
@@ -382,19 +383,19 @@ class LogbookCache018Test {
     }
 
     @Test
-    fun filesOfAnotherFormatCutShortOrOfOtherDataAreWorkedOutAgain() {
+    fun filesOfAnotherKindCutShortOrOfOtherDataAreWorkedOutAgain() {
         val s = State(17)
-        val files = LogbookFiles(scratch)
+        val files = LogbookFiles(scratch, "test")
         files.write(LogbookEngine().update(s.inputs(), files))
         val years = s.taken.map { Passport.year(it.flightDate) }.distinct().sorted()
         val (a, b) = years[0] to years[1]
         // The format before: JSON, the fingerprint on the first line.
         File(scratch, "passport-all.json").writeText("0123abcd\n{}")
         File(scratch, "facts-$a.json").writeText("env\n[]")
-        // Cut short; of another format (the first byte); another year's under this year's name.
+        // Cut short; of another kind (its name's length, the first byte, another: a zigzag varint, twice the number);
+        // another year's under this year's name.
         File(scratch, "stats-all.bin").let { it.writeBytes(it.readBytes().copyOf(it.length().toInt() / 2)) }
-        // The first byte the format before's (a zigzag varint: twice the number).
-        File(scratch, "passport-all.bin").let { it.writeBytes(it.readBytes().also { bytes -> bytes[0] = (2 * (LogbookEngine.FORMAT - 1)).toByte() }) }
+        File(scratch, "passport-all.bin").let { it.writeBytes(it.readBytes().also { bytes -> bytes[0] = (2 * "stats".length).toByte() }) }
         File(scratch, "passport-$a.bin").copyTo(File(scratch, "passport-$b.bin"), overwrite = true)
         File(scratch, "facts-$a.bin").copyTo(File(scratch, "facts-$b.bin"), overwrite = true)
         File(scratch, "stats-$b.bin").let { it.writeBytes(it.readBytes() + 0) }
@@ -405,7 +406,7 @@ class LogbookCache018Test {
         assertTrue(b in again.facts.keys)
         files.write(again)
         assertFalse(File(scratch, "passport-all.json").exists() || File(scratch, "facts-$a.json").exists())
-        assertTrue(scratch.listFiles().orEmpty().all { it.name.endsWith(".bin") })
+        assertTrue(scratch.listFiles().orEmpty().all { it.name.endsWith(".bin") || it.name == LogbookFiles.BUILD_FILE })
         // Written again, all of it reads back.
         val third = LogbookEngine().update(s.inputs(), files)
         assertTrue(third.bookPrints.isEmpty() && third.viewPrints.isEmpty() && third.facts.isEmpty())
@@ -415,7 +416,7 @@ class LogbookCache018Test {
     @Test
     fun anEditRedoesOnlyItsYearLaterYearsAndAllTime() {
         val s = State(5)
-        val files = LogbookFiles(scratch)
+        val files = LogbookFiles(scratch, "test")
         val engine = LogbookEngine()
         files.write(engine.update(s.inputs(), files))
         val years = s.taken.map { Passport.year(it.flightDate) }.distinct().sorted()
@@ -436,7 +437,7 @@ class LogbookCache018Test {
     fun theCurrentYearAndAllTimeAreRedoneWithTheDay() {
         val s = State(9)
         s.flights = s.flights + randomFlight(s.r, "this year", date("2026-05-01"))
-        val files = LogbookFiles(scratch)
+        val files = LogbookFiles(scratch, "test")
         files.write(LogbookEngine().update(s.inputs(), files))
         val engine = LogbookEngine()
         val sameDay = engine.update(s.inputs(now + 3_600_000L), files)
@@ -478,7 +479,7 @@ class LogbookCache018Test {
     @Test
     fun anUpdateWithoutFlights_leavesTheKeptFactsToBeReadByTheNext() {
         val s = State(19)
-        val files = LogbookFiles(scratch)
+        val files = LogbookFiles(scratch, "test")
         files.write(LogbookEngine().update(s.inputs(), files))
         val engine = LogbookEngine()
         val flights = s.flights
@@ -491,9 +492,51 @@ class LogbookCache018Test {
     }
 
     @Test
+    fun afterAnUpdateOfTheApp_theWholeFolderIsDeletedAndRebuilt() {
+        val s = State(23)
+        val files = LogbookFiles(scratch, "107-1000")
+        files.write(LogbookEngine().update(s.inputs(), files))
+        File(scratch, "facts-1999.json").writeText("a file of some other version")
+        assertTrue(File(scratch, "passport-all.bin").isFile)
+        // The same build, started again: everything kept reads back.
+        val same = LogbookFiles(scratch, "107-1000")
+        assertTrue(LogbookEngine().update(s.inputs(), same).let { it.bookPrints.isEmpty() && it.facts.isEmpty() })
+        // Another build (a new version, or the same one installed again): nothing of the folder is read; it all goes
+        // before the first read, whatever it holds, and the new build's is worked out and written afresh.
+        val updated = LogbookFiles(scratch, "108-2000")
+        assertEquals(emptyMap<String, Any>(), updated.facts(""))
+        assertEquals(listOf(LogbookFiles.BUILD_FILE), scratch.listFiles().orEmpty().map { it.name })
+        assertEquals("108-2000", File(scratch, LogbookFiles.BUILD_FILE).readText())
+        val rebuilt = LogbookEngine().update(s.inputs(), updated)
+        assertMatches(s.expected(), rebuilt, "after the update")
+        assertTrue(rebuilt.bookPrints.isNotEmpty() && rebuilt.viewPrints.isNotEmpty() && rebuilt.facts.isNotEmpty())
+        updated.write(rebuilt)
+        assertTrue(File(scratch, "passport-all.bin").isFile)
+    }
+
+    @Test
+    fun theEstimatedDuration_isAFactKeptOnThePhoneOnly() {
+        // A flight without times or a duration given: its estimate from the distance is worked out into its facts.
+        val f = Flight(id = "e", flightDate = date("2024-02-02"), departureIata = "WAW", arrivalIata = "CDG", distance = 800.0)
+        val derived = FlightFacts.derive(f, ref, ref.taxiTimes)
+        assertEquals(FlightTimes.duration(f, ref.taxiTimes)!!.minutes, derived.durationMinutes)
+        assertTrue(derived.durationEstimated)
+        assertEquals(0, f.durationMinutes) // the flight (the database, files) holds none
+        // Kept with the facts, it reads back.
+        val s = State(29)
+        s.flights = s.flights + f
+        val files = LogbookFiles(scratch, "test")
+        files.write(LogbookEngine().update(s.inputs(), files))
+        val kept = files.facts(LogbookEngine().update(s.inputs(), files).factsEnv).getValue("e")
+        assertEquals(derived, kept.derived)
+        // A duration given (a file's) is no estimate.
+        assertEquals(125 to false, FlightFacts.derive(f.copy(durationMinutes = 125), ref, ref.taxiTimes).let { it.durationMinutes to it.durationEstimated })
+    }
+
+    @Test
     fun filesOfYearsWithoutFlightsAreDeleted() {
         val s = State(13)
-        val files = LogbookFiles(scratch)
+        val files = LogbookFiles(scratch, "test")
         val engine = LogbookEngine()
         files.write(engine.update(s.inputs(), files))
         val gone = s.taken.minOf { Passport.year(it.flightDate) }

@@ -124,7 +124,7 @@ class LogbookEngine {
      */
     fun update(inputs: LogbookInputs, store: LogbookStore? = null, check: () -> Unit = {}): Result {
         val ref = inputs.ref
-        val core = listOf(FORMAT, inputs.refId, ref != null, inputs.codeshare, inputs.locale).joinToString("|")
+        val core = listOf(inputs.refId, ref != null, inputs.codeshare, inputs.locale).joinToString("|")
         val fresh = ref !== this.ref || core != this.core
         // A new reference data or setting: nothing kept in memory holds (but the flights' hashes).
         val memo = if (fresh) PassportBuild.Memo(ref) else this.memo
@@ -394,7 +394,7 @@ class LogbookEngine {
         list(taken) { x ->
             val f = x.flight
             string(f.departureIata); string(f.departureIcao); string(f.arrivalIata); string(f.arrivalIcao); long(x.departureOrDate)
-            opt(f.actualArrUtc) { long(it) }; opt(f.landingUtc) { long(it) }; opt(f.arrUtc) { long(it) }; int(f.durationMinutes)
+            opt(f.actualArrUtc) { long(it) }; opt(f.landingUtc) { long(it) }; opt(f.arrUtc) { long(it) }; opt(x.derived.durationMinutes) { int(it) }
         }
         list(land) { string(it.toString()) }
     })
@@ -405,7 +405,7 @@ class LogbookEngine {
      */
     private fun bookPrint(key: String, env: String, upTo: ByteArray, land: List<LandTravel>, day: Long?, since: Long?): String =
         FlightFacts.hex(DigestSink().digest {
-            string("$FORMAT|passport|$key|$env|$land|$day|$since")
+            string("passport|$key|$env|$land|$day|$since")
             bytes(upTo)
         })
 
@@ -441,16 +441,11 @@ class LogbookEngine {
 
     /** The fingerprint of a Stats view: everything it is worked out from, the flights by their facts' digests. */
     private fun fingerprint(kind: String, key: Any, env: String, facts: List<FlightFacts>): String = FlightFacts.hex(DigestSink().digest {
-        string("$FORMAT|$kind|$key|$env")
+        string("$kind|$key|$env")
         list(facts) { bytes(it.digest) }
     })
 
     private fun same(a: List<FlightFacts>, b: List<FlightFacts>): Boolean = a.size == b.size && a.indices.all { a[it] === b[it] }
 
     private fun yearStart(year: Int): Long = LocalDate.of(year, 1, 1).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-
-    companion object {
-        /** The layout of what is kept: a new one makes the kept facts and views of no use. */
-        const val FORMAT = 3
-    }
 }

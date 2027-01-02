@@ -222,16 +222,15 @@ internal object LogbookCodec {
         string(f.departureIata); string(f.departureIcao); string(f.departureName); string(f.departureCity); string(f.departureCountry)
         string(f.arrivalIata); string(f.arrivalIcao); string(f.arrivalName); string(f.arrivalCity); string(f.arrivalCountry)
         string(f.aircraftType); string(f.aircraftName); string(f.registration); string(f.seatNumber); string(f.cabinClass); string(f.seatType)
-        string(f.flightReason); string(f.notes); int(f.depHour); int(f.depMinute); int(f.arrHour); int(f.arrMinute)
+        string(f.flightReason); string(f.notes)
         opt(f.depUtc) { long(it) }; opt(f.arrUtc) { long(it) }; opt(f.depUtcOffset) { int(it) }; opt(f.arrUtcOffset) { int(it) }
         int(f.durationMinutes); double(f.distance); bool(f.confirmed)
         opt(f.actualDepUtc) { long(it) }; opt(f.actualArrUtc) { long(it) }; opt(f.takeoffUtc) { long(it) }; opt(f.landingUtc) { long(it) }
-        opt(f.actualDepLocal) { long(it) }; opt(f.actualArrLocal) { long(it) }; opt(f.takeoffLocal) { long(it) }; opt(f.landingLocal) { long(it) }
         string(f.depTerminal); string(f.depGate); string(f.depRunway); string(f.arrTerminal); string(f.arrGate); string(f.arrRunway)
         string(f.baggageBelt); string(f.bookingReference); bool(f.cancelled); string(f.divertedTo)
         string(f.operatingAirlineCode); string(f.operatingAirlineName); string(f.operatingFlightNumber); opt(f.trackDistance) { double(it) }
-        bool(f.scheduledEstimated); opt(f.arrLocalDate) { long(it) }; bool(f.grouped); string(f.dataSource); opt(f.depLocalDate) { long(it) }
-        opt(f.aircraftId) { long(it) }; bool(f.durationEstimated)
+        bool(f.scheduledEstimated); bool(f.grouped); string(f.dataSource)
+        opt(f.aircraftId) { long(it) }
         list(f.payments) { p ->
             double(p.amount); string(p.currency); opt(p.method) { long(it) }; double(p.adjustment); opt(p.payee) { long(it) }; string(p.item)
             opt(p.date) { long(it) }
@@ -244,16 +243,15 @@ internal object LogbookCodec {
             departureIata = string(), departureIcao = string(), departureName = string(), departureCity = string(), departureCountry = string(),
             arrivalIata = string(), arrivalIcao = string(), arrivalName = string(), arrivalCity = string(), arrivalCountry = string(),
             aircraftType = string(), aircraftName = string(), registration = string(), seatNumber = string(), cabinClass = string(), seatType = string(),
-            flightReason = string(), notes = string(), depHour = int(), depMinute = int(), arrHour = int(), arrMinute = int(),
+            flightReason = string(), notes = string(),
             depUtc = opt { long() }, arrUtc = opt { long() }, depUtcOffset = opt { int() }, arrUtcOffset = opt { int() },
             durationMinutes = int(), distance = double(), confirmed = bool(),
             actualDepUtc = opt { long() }, actualArrUtc = opt { long() }, takeoffUtc = opt { long() }, landingUtc = opt { long() },
-            actualDepLocal = opt { long() }, actualArrLocal = opt { long() }, takeoffLocal = opt { long() }, landingLocal = opt { long() },
             depTerminal = string(), depGate = string(), depRunway = string(), arrTerminal = string(), arrGate = string(), arrRunway = string(),
             baggageBelt = string(), bookingReference = string(), cancelled = bool(), divertedTo = string(),
             operatingAirlineCode = string(), operatingAirlineName = string(), operatingFlightNumber = string(), trackDistance = opt { double() },
-            scheduledEstimated = bool(), arrLocalDate = opt { long() }, grouped = bool(), dataSource = string(), depLocalDate = opt { long() },
-            aircraftId = opt { long() }, durationEstimated = bool(),
+            scheduledEstimated = bool(), grouped = bool(), dataSource = string(),
+            aircraftId = opt { long() },
             payments = list {
                 Payment(amount = double(), currency = string(), method = opt { long() }, adjustment = double(), payee = opt { long() }, item = string(), date = opt { long() })
             },
@@ -422,7 +420,7 @@ internal object LogbookCodec {
             bytes(x.flightHash)
             val d = x.derived
             int(d.localHour); bool(d.wideBody); opt(d.airMinutes) { int(it) }; bool(d.airEstimated); opt(d.delayMinutes) { int(it) }
-            bool(d.delayEstimated); bool(d.durationEstimated); opt(d.speedKmh) { double(it) }; bool(d.speedEstimated); opt(d.zones) { double(it) }
+            bool(d.delayEstimated); opt(d.durationMinutes) { int(it) }; bool(d.durationEstimated); opt(d.speedKmh) { double(it) }; bool(d.speedEstimated); opt(d.zones) { double(it) }
             place(d.dep); place(d.arr)
             string(d.scope); list(d.continents) { string(it) }; opt(d.depContinent) { string(it) }; opt(d.arrContinent) { string(it) }
             opt(d.typeName) { string(it) }; opt(d.emissions) { amount(this, it) }
@@ -442,7 +440,7 @@ internal object LogbookCodec {
                 string(), bytes(),
                 FlightFacts.Derived(
                     localHour = int(), wideBody = bool(), airMinutes = opt { int() }, airEstimated = bool(), delayMinutes = opt { int() },
-                    delayEstimated = bool(), durationEstimated = bool(), speedKmh = opt { double() }, speedEstimated = bool(), zones = opt { double() },
+                    delayEstimated = bool(), durationMinutes = opt { int() }, durationEstimated = bool(), speedKmh = opt { double() }, speedEstimated = bool(), zones = opt { double() },
                     dep = place(), arr = place(),
                     scope = string(), continents = list { string() }, depContinent = opt { string() }, arrContinent = opt { string() },
                     typeName = opt { string() }, emissions = opt { amount(this) },

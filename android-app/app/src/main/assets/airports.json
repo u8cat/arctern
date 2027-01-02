@@ -117728,22 +117728,6 @@
     "source": "OurAirports"
   },
   {
-    "id": "13011",
-    "name": "[Duplicate] Illertissen see EDMI - ED-0425 location moved out-of-the way",
-    "city": "Not Specified",
-    "country": "New Zealand",
-    "iata": null,
-    "icao": "XXXX",
-    "latitude": 89.5,
-    "longitude": 0.0001,
-    "altitude": 0,
-    "timezone": 0.0,
-    "dst": "U",
-    "tzDatabase": null,
-    "type": "airport",
-    "source": "OurAirports"
-  },
-  {
     "id": "13016",
     "name": "New Smyrna Beach Municipal Airport",
     "city": "New Smyrna Beach",

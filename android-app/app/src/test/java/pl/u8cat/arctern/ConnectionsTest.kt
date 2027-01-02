@@ -114,10 +114,10 @@ class ConnectionsTest {
     }
 
     @Test
-    fun flightsWithoutUtcTimes_areSkipped() {
-        val waiting = Flight(id = "w", flightDate = 0L, departureIata = "ORD", arrivalIata = "EWR", depHour = 10, arrHour = 12)
+    fun flightsWithoutTimes_areSkipped() {
+        val dateOnly = Flight(id = "w", flightDate = 0L, departureIata = "ORD", arrivalIata = "EWR")
         val timed = flight("t", "ORD", "EWR", "1970-01-01T09:00:00Z", "1970-01-01T13:00:00Z")
-        assertTrue(Connections.check(listOf(waiting, timed), ref).isEmpty())
+        assertTrue(Connections.check(listOf(dateOnly, timed), ref).isEmpty())
     }
 
     private fun kinds(f: Flight) = Connections.flightIssues(f).map { it.level to it.kind }

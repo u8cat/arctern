@@ -85,7 +85,7 @@ internal class FlightTrips(val flights: List<Flight>, val trips: List<List<Fligh
  * both planned ([FlightTimes.gates]), never an actual time against a planned one.
  */
 internal fun tripMinutes(trip: List<Flight>): Int? =
-    if (trip.size == 1) trip[0].durationMinutes.takeIf { it > 0 }
+    if (trip.size == 1) FlightTimes.duration(trip[0])?.minutes
     else FlightTimes.gates(trip.first(), trip.last()).let { FlightTimes.span(it.departure, it.arrival) }
 
 /**
@@ -144,7 +144,7 @@ private fun countdown(f: Flight, now: Long): String = countdownTo(f, FlightTimes
 internal fun countdownTo(f: Flight, departs: Long, now: Long, timed: Boolean): String {
     if (timed) return Format.countdown((departs - now) / 60_000L)
     val day = 86_400_000L
-    return Format.countdownDays(Math.floorDiv(f.depLocalDate ?: f.flightDate, day) - Math.floorDiv(now, day))
+    return Format.countdownDays(Math.floorDiv(f.flightDate, day) - Math.floorDiv(now, day))
 }
 
 /**

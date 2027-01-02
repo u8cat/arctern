@@ -291,8 +291,7 @@ object Connections {
             if (t != null && t - now > FUTURE_MINUTES * 60_000L) add(Level.ERROR, Kind.FUTURE_TIME, from = name, minutes = (t - now) / 60_000)
         }
         if (f.cancelled) {
-            val actual = listOf(f.actualDepUtc, f.takeoffUtc, f.landingUtc, f.actualArrUtc, f.actualDepLocal,
-                f.takeoffLocal, f.landingLocal, f.actualArrLocal).any { it != null }
+            val actual = listOf(f.actualDepUtc, f.takeoffUtc, f.landingUtc, f.actualArrUtc).any { it != null }
             if (actual || f.trackDistance != null) add(Level.WARNING, Kind.CANCELLED_FLOWN)
             if (f.divertedTo.isNotBlank()) add(Level.ERROR, Kind.CANCELLED_DIVERTED) // not flown, yet landed elsewhere
         } else {

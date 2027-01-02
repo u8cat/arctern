@@ -156,9 +156,10 @@ object EditHistory {
 
     /**
      * At the app's start: the history is kept in [cacheFile] between runs, its copies of track files in [tracksDir]; what
-     * is saved there is read back now. A history from before 0.1.8, which doesn't say which durations the app estimated,
-     * has them judged by value as the logbook's own are ([Backup.flightFromJson]), with the [reference] data, read for
-     * it. Copies an older version kept next to the cache file are moved to [tracksDir].
+     * is saved there is read back now, its flights as the logbook takes them ([Backup.flightFromJson]) with the
+     * [reference] data, read for it: a history with a flight it doesn't take (an airport the app doesn't know, in one kept
+     * over the update to 0.1.8) isn't read back at all, as a step without it would undo wrongly. Copies an older version
+     * kept next to the cache file are moved to [tracksDir].
      */
     fun start(cacheFile: File, tracksDir: File, reference: suspend () -> ReferenceData? = { null }) {
         file = cacheFile
@@ -167,7 +168,7 @@ object EditHistory {
         scope.launch {
             lock.withLock {
                 val text = runCatching { cacheFile.takeIf { it.exists() }?.readText() }.getOrNull()
-                val ref = if (text != null && !Backup.marksDurations(text)) runCatching { reference() }.getOrNull() else null
+                val ref = if (text != null) runCatching { reference() }.getOrNull() else null
                 val saved = text?.let { runCatching { decode(it, tracksDir, ref, olderDir) }.getOrNull() }
                 // Those an older version kept in the cache that no step took over.
                 if (olderDir.absoluteFile != tracksDir.absoluteFile) {
@@ -509,8 +510,8 @@ object EditHistory {
     /**
      * The steps [encode] wrote; throws when the text isn't such a file. A kept track's original is its copy in [dir]
      * (none when that is gone), or in [olderDir], where an older version kept them, moved to [dir] now; one written into
-     * the file itself (`original`, before copies) is copied there now. With [ref], a flight from before 0.1.8 has its
-     * duration judged by value ([Backup.flightFromJson]); without, it is read as given.
+     * the file itself (`original`, before copies) is copied there now. Its flights come in as the logbook takes them
+     * with [ref] ([Backup.flightFromJson]); one it doesn't take makes the whole file unreadable.
      */
     internal fun decode(
         text: String, dir: File? = tracksDir, ref: ReferenceData? = null, olderDir: File? = null,
@@ -550,7 +551,9 @@ object EditHistory {
                 )
                 else -> Track.Untouched
             }
-            return Snapshot(id, if (o.isNull("flight")) null else Backup.flightFromJson(o.getJSONObject("flight"), ref), track)
+            val flight = if (o.isNull("flight")) null
+            else Backup.flightFromJson(o.getJSONObject("flight"), ref).flight ?: throw IllegalStateException("A flight the logbook doesn't take")
+            return Snapshot(id, flight, track)
         }
         fun list(a: JSONArray) = List(a.length()) { a.getJSONObject(it) }
         fun land(o: JSONObject) = LandSnapshot(o.getString("id"), if (o.isNull("travel")) null else Backup.landTravelFromJson(o.getJSONObject("travel")))

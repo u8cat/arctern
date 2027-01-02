@@ -357,7 +357,8 @@ class StatisticsTest {
     @Test
     fun timeRecords_areMarkedWhenTheDurationIsAnEstimate() {
         val timed = base.copy(id = "t", durationMinutes = 480)
-        val guessed = Flight(id = "g", flightDate = base.flightDate, departureIata = "LHR", arrivalIata = "FRA", distance = 650.0, durationMinutes = 49, durationEstimated = true)
+        // No times and none given: estimated from the distance (49 minutes in the air, and the taxiing).
+        val guessed = Flight(id = "g", flightDate = base.flightDate, departureIata = "LHR", arrivalIata = "FRA", distance = 650.0)
         val r = Records.of(listOf(timed, guessed), null)
         assertEquals("t" to false, r.longestTime!!.let { it.flight.id to it.estimated })
         assertEquals("g" to true, r.shortestTime!!.let { it.flight.id to it.estimated })

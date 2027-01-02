@@ -90,12 +90,13 @@ object TimeStats {
     /**
      * Time in the air: takeoff to landing. When one or both are missing, the gate times that go together (both actual,
      * else both planned: [InAir]) less the airports' typical taxi times, at least half the time gate to gate; without
-     * such times, the duration less both taxi times (at least half of it, for very short flights).
+     * such times, the duration (a file's, else estimated from the distance: [FlightTimes.duration]) less both taxi times
+     * (at least half of it, for very short flights).
      */
     fun airTime(f: Flight, taxi: TaxiTimes): AirTime? {
         val span = inAir(f, taxi)
         if (span == null) {
-            val block = f.durationMinutes.takeIf { it > 0 } ?: return null
+            val block = FlightTimes.duration(f, taxi)?.minutes?.takeIf { it > 0 } ?: return null
             return AirTime(max(block - taxi.outMinutes(depCode(f)) - taxi.inMinutes(arrCode(f)), block / 2), estimated = true)
         }
         val gateToGate = span.gateToGate

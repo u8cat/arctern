@@ -162,7 +162,7 @@ private fun AirportFlightRow(f: Flight, onClick: () -> Unit) {
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        val trip = listOf(Format.duration(f.durationMinutes), Format.distance(f.distance)).filter { it != "—" }
+        val trip = listOf(Format.flightDuration(f), Format.distance(f.distance)).filter { it != "—" }
         if (trip.isNotEmpty()) {
             Text(
                 trip.joinToString(" · "),

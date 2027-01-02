@@ -2,6 +2,7 @@ package pl.u8cat.arctern.util
 
 import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.FlightTimes
+import pl.u8cat.arctern.data.Incoming
 import kotlin.math.abs
 
 /** What an import did, and entries worth a second look. Connection problems show as markers in My Flights. */
@@ -33,6 +34,8 @@ object ImportCheck {
         val landTravels: Int = 0,
         /** A backup's land travels not added, as the user had them already ("Add"). */
         val landTravelsHad: Int = 0,
+        /** The file's flights left out: airports the app doesn't know ([Incoming]); not counted in [imported]. */
+        val skipped: Incoming.Skipped = Incoming.Skipped(),
     ) {
         val added: Int get() = imported - merged - conflicts - unchanged
     }
@@ -64,7 +67,8 @@ object ImportCheck {
      * The message once the flights of a CSV file or a [backup] are in: how many, and with [replace] ("Replace all") that
      * they and the backup's seat maps took the logbook's place, else how they went in; then the tracks attached, the
      * land travels restored or added and those the user had already, the seat maps likewise, the airlines given an icon,
-     * the [settings] restored and the flights marked. What there is none of is left out.
+     * the [settings] restored, the flights marked, and the flights left out with the airports the app doesn't know ("2
+     * flights skipped: airports not recognized: ZZZ, QQQ."). What there is none of is left out.
      */
     fun summary(report: Report, replace: Boolean, backup: Boolean, settings: Boolean = false): String = buildString {
         val flights = count(report.imported, "flight")
@@ -98,7 +102,23 @@ object ImportCheck {
         if (report.icons > 0) append(if (report.icons == 1) " An icon for 1 airline." else " Icons for ${count(report.icons, "airline")}.")
         if (settings) append(" Settings restored.")
         if (report.marked > 0) append(" ${count(report.marked, "flight")} ${if (report.marked == 1) "is" else "are"} marked as possibly wrong in My Flights.")
+        skippedText(report.skipped)?.let { append(" ").append(it) }
     }
+
+    /**
+     * "2 flights skipped: airports not recognized: ZZZ, QQQ.", for flights left out as they came in ([Incoming]): up to
+     * [MAX_CODES] codes, then "and 3 more"; "no airport given" for one without a code. Null when none were.
+     */
+    fun skippedText(skipped: Incoming.Skipped): String? {
+        if (skipped.flights == 0) return null
+        val codes = skipped.codes.map { it.ifEmpty { "no airport given" } }.distinct()
+        val shown = codes.take(MAX_CODES).joinToString(", ") + if (codes.size > MAX_CODES) " and ${codes.size - MAX_CODES} more" else ""
+        val head = "${count(skipped.flights, "flight")} skipped"
+        return if (codes.isEmpty()) "$head: times that couldn't be read." else "$head: airports not recognized: $shown."
+    }
+
+    /** How many airport codes [skippedText] names. */
+    private const val MAX_CODES = 8
 
     /**
      * What Add did with a backup's [things]: "Added 2 land travels; 1 was already here.", "Added 2 seat maps.", "No seat

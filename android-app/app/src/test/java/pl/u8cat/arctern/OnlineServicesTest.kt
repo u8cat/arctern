@@ -226,11 +226,9 @@ class OnlineServicesTest {
     }
 
     @Test
-    fun `a time waiting for its zone and a known aircraft type are left alone`() {
-        val waiting = stored.copy(takeoffUtc = null, takeoffLocal = 1_000L, aircraftType = "A20N")
-        val found = Flightera.found(waiting, leg)
-        assertNull(found.flight.takeoffUtc)
-        assertEquals("A20N", found.flight.aircraftType)
+    fun `a known aircraft type is left alone`() {
+        val typed = stored.copy(aircraftType = "A20N")
+        assertEquals("A20N", Flightera.found(typed, leg).flight.aircraftType)
     }
 
     @Test

@@ -40,17 +40,16 @@ class BackupTest {
         arrivalName = "John F. Kennedy", arrivalCity = "New York", arrivalCountry = "United States", aircraftType = "A359",
         aircraftName = "Airbus A350-900", registration = "D-AIXA", seatNumber = "32K", cabinClass = "Economy",
         seatType = "Window", flightReason = "Other", notes = "line one\nline \"two\", with a comma; 航站楼",
-        depHour = 10, depMinute = 5, arrHour = 15, arrMinute = 20,
         depUtc = 1_709_478_300_000L, arrUtc = 1_709_536_800_000L, depUtcOffset = 60, arrUtcOffset = -300,
         durationMinutes = 975, distance = 11462.5, confirmed = true,
         actualDepUtc = 1_709_478_060_000L, actualArrUtc = 1_709_534_280_000L, takeoffUtc = 1_709_479_020_000L,
-        landingUtc = 1_709_533_260_000L, actualDepLocal = 601, actualArrLocal = 878, takeoffLocal = 617, landingLocal = 861,
+        landingUtc = 1_709_533_260_000L,
         depTerminal = "Terminal 1", depGate = "Z25", depRunway = "25C", arrTerminal = "T1", arrGate = "7",
         arrRunway = "04L", baggageBelt = "12", bookingReference = "ABC123",
         cancelled = true, divertedTo = "BOS",
         operatingAirlineCode = "UA", operatingAirlineName = "United Airlines", operatingFlightNumber = "UA9001",
-        trackDistance = 11500.123, scheduledEstimated = true, arrLocalDate = 1_709_510_400_000L, grouped = true,
-        dataSource = "Airline e-mail; boarding pass", depLocalDate = 1_709_337_600_000L, aircraftId = 7, durationEstimated = true,
+        trackDistance = 11500.123, scheduledEstimated = true, grouped = true,
+        dataSource = "Airline e-mail; boarding pass", aircraftId = 7,
         payments = listOf(
             Payment(1234.5, "CNY", method = 3, adjustment = -0.01, payee = Payee.TICKET_AIRLINE, date = 1_708_300_800_000L),
             Payment(-20.0, "CNY", item = Payment.Item.SEAT),
@@ -65,7 +64,10 @@ class BackupTest {
     fun everyFlightField_isInTheBackup() {
         // A field added to Flight later must be added to the backup too, or this fails.
         val fields = Flight::class.java.declaredFields.filter { !Modifier.isStatic(it.modifiers) }.map { it.name }.toSet()
-        assertEquals(fields, Backup.flightToJson(full).keys().asSequence().toSet())
+        // And one more: its duration is given (older files without it have theirs judged by value).
+        val json = Backup.flightToJson(full)
+        assertEquals(fields + "durationEstimated", json.keys().asSequence().toSet())
+        assertFalse(json.getBoolean("durationEstimated"))
     }
 
     @Test

@@ -2,6 +2,7 @@ package pl.u8cat.arctern.util
 
 import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.FlightTimes
+import pl.u8cat.arctern.data.LocalTimes
 import pl.u8cat.arctern.data.Payment
 import pl.u8cat.arctern.data.PaymentBook
 import pl.u8cat.arctern.data.ReferenceData
@@ -16,13 +17,15 @@ import java.util.UUID
  * Minimal RFC-4180-ish CSV reader/writer for import/export.
  */
 object Csv {
-    /** Flights read from a file, and the payment methods and payees their payments name (ids from 1). */
-    data class Imported(val flights: List<Flight>, val book: PaymentBook = PaymentBook())
+    /**
+     * Flights read from a file, the payment methods and payees their payments name (ids from 1), and the local times of
+     * flights (by id) that the airports' zones convert as they come in ([pl.u8cat.arctern.data.Incoming.admitAll]).
+     */
+    data class Imported(val flights: List<Flight>, val book: PaymentBook = PaymentBook(), val local: Map<String, LocalTimes> = emptyMap())
 
     /**
      * The flight date (the local date of the scheduled departure, as flight trackers show it), and every time in UTC
-     * with its UTC date ("2026-05-27 08:55"), so a re-import needs no time zones. A local time still waiting for its
-     * airport's time zone is written with its local date as "2026-05-27 10:55 local". Price and Price Currency hold
+     * with its UTC date ("2026-05-27 08:55"), so a re-import needs no time zones. Price and Price Currency hold
      * what the flight's payments cost in all, in the first payment's currency (empty when they can't be added up);
      * "Payment breakdown" lists each payment ([Payments.breakdown]); "Purchase Date" is when it was bought, the earliest
      * payment date ([Payments.boughtOn]).
@@ -104,11 +107,9 @@ object Csv {
 
     private val UTC_DATE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.US).withZone(ZoneOffset.UTC)
 
-    /** A time in UTC with its UTC date, or a local time still waiting for its zone with its local date and "local". */
-    private fun timeCell(f: Flight, kind: FlightTimes.Kind): String {
-        FlightTimes.utc(f, kind)?.let { return UTC_DATE_TIME.format(Instant.ofEpochMilli(it)) }
-        return FlightTimes.localWall(f, kind)?.let { UTC_DATE_TIME.format(Instant.ofEpochMilli(it)) + " local" }.orEmpty()
-    }
+    /** A time in UTC with its UTC date. */
+    private fun timeCell(f: Flight, kind: FlightTimes.Kind): String =
+        FlightTimes.utc(f, kind)?.let { UTC_DATE_TIME.format(Instant.ofEpochMilli(it)) }.orEmpty()
 
     private fun field(value: String): String {
         if (value.any { it == ',' || it == '"' || it == '\n' || it == '\r' }) {
@@ -183,10 +184,6 @@ object Csv {
             sb.append(",\"distance\":").append(f.distance)
             sb.append(",\"depTimeUtc\":").append(jsonString(f.depUtc?.let { Instant.ofEpochMilli(it).toString() }))
             sb.append(",\"arrTimeUtc\":").append(jsonString(f.arrUtc?.let { Instant.ofEpochMilli(it).toString() }))
-            // local dates and times still waiting for the airport's time zone
-            fun local(kind: FlightTimes.Kind) = jsonString(FlightTimes.localWall(f, kind)?.let { UTC_DATE_TIME.format(Instant.ofEpochMilli(it)) })
-            sb.append(",\"depTimeLocal\":").append(local(FlightTimes.Kind.SCHEDULED_DEPARTURE))
-            sb.append(",\"arrTimeLocal\":").append(local(FlightTimes.Kind.SCHEDULED_ARRIVAL))
             fun iso(u: Long?) = jsonString(u?.let { Instant.ofEpochMilli(it).toString() })
             sb.append(",\"actualDepTimeUtc\":").append(iso(f.actualDepUtc))
             sb.append(",\"actualArrTimeUtc\":").append(iso(f.actualArrUtc))
@@ -597,8 +594,8 @@ object Csv {
         read(text, timesAreUtc, ref).flights
 
     /**
-     * The flights in a CSV file, with the payment methods and payees their payments name. [ref] knows the aircraft
-     * types' names ([aircraftOf]).
+     * The flights in a CSV file, with the payment methods and payees their payments name, and their local times (to be
+     * converted with the airports' zones as they come in). [ref] knows the aircraft types' names ([aircraftOf]).
      */
     fun read(text: String, timesAreUtc: Boolean = false, ref: ReferenceData? = ReferenceData.loaded()): Imported {
         val rows = parse(text)
@@ -675,6 +672,7 @@ object Csv {
         }
 
         val out = mutableListOf<Flight>()
+        val localTimes = HashMap<String, LocalTimes>()
         for (i in start until rows.size) {
             val r = rows[i]
             if (r.size < 2) continue
@@ -706,7 +704,7 @@ object Csv {
             val extraTimes = (0 until 4).map { k -> if (colExtraTime[k] >= 0) parseTimeCell(get(colExtraTime[k]), extraTimeIsUtc[k]) else null }
             val cells = listOf(depTime, arrTime) + extraTimes // in FlightTimes.Clocks/Instants order
             // UTC cells with a date are exact; UTC clocks are placed relative to each other and the flight date
-            // (FlightTimes.place). Local clocks wait until FlightTimes.resolve knows the airports' time zones.
+            // (FlightTimes.place). Local clocks are converted with the airports' zones as the flight comes in (LocalTimes).
             fun exact(i: Int) = cells[i]?.instant
             fun utcClock(i: Int) = cells[i]?.takeIf { it.utc && it.instant == null }?.let { it.hour * 60 + it.minute }
             fun extraField(key: String) = extra[key]?.takeIf { it >= 0 }?.let { get(it) }.orEmpty()
@@ -720,7 +718,7 @@ object Csv {
             val depLocal = depTime?.takeIf { !it.utc }
             val arrLocal = arrTime?.takeIf { !it.utc }
             // The flight date is the file's date column, an anchor; a local departure cell with a date of its own keeps it
-            // as the departure's date (depLocalDate).
+            // as the departure's date.
             val flightDate = date
             // Local actual times and takeoff/landing keep their date; one without a date gets it from the local
             // scheduled times and the flight date by the usual rules, reckoned in wall-clock time.
@@ -744,8 +742,14 @@ object Csv {
             }.orEmpty()
             val operatingFr24 = FR24_AIRLINE.find(operatingRaw)
             val operatingCode = operatingFr24?.groupValues?.get(2)?.ifEmpty { operatingFr24.groupValues[3] } ?: airlineCodeOf(operatingRaw)
+            val id = UUID.randomUUID().toString()
+            LocalTimes(
+                depHour = depLocal?.hour ?: -1, depMinute = depLocal?.minute ?: 0, depDate = depLocal?.date?.takeIf { it != flightDate },
+                arrHour = arrLocal?.hour ?: -1, arrMinute = arrLocal?.minute ?: 0, arrDate = arrLocal?.let { it.date ?: arrDate },
+                actualDep = walls.actualDep, actualArr = walls.actualArr, takeoff = walls.takeoff, landing = walls.landing,
+            ).takeIf { !it.isEmpty }?.let { localTimes[id] = it }
             out += Flight(
-                id = UUID.randomUUID().toString(),
+                id = id,
                 flightDate = flightDate,
                 flightNumber = get(colNumber),
                 airlineIata = airlineCode,
@@ -770,20 +774,12 @@ object Csv {
                 // Only a finite number: "NaN", "Infinity" and "1e999" are read by toDoubleOrNull too.
                 distance = get(colDistance).toDoubleOrNull()?.takeIf { it.isFinite() } ?: 0.0,
                 durationMinutes = durationMinutes,
-                depHour = depLocal?.hour ?: -1,
-                depMinute = depLocal?.minute ?: 0,
-                arrHour = arrLocal?.hour ?: -1,
-                arrMinute = arrLocal?.minute ?: 0,
                 depUtc = placed.schedDep,
                 arrUtc = placed.schedArr,
                 actualDepUtc = placed.actualDep,
                 actualArrUtc = placed.actualArr,
                 takeoffUtc = placed.takeoff,
                 landingUtc = placed.landing,
-                actualDepLocal = walls.actualDep,
-                actualArrLocal = walls.actualArr,
-                takeoffLocal = walls.takeoff,
-                landingLocal = walls.landing,
                 depTerminal = extraField("depTerminal"),
                 depGate = extraField("depGate"),
                 depRunway = extraField("depRunway"),
@@ -799,12 +795,10 @@ object Csv {
                 operatingAirlineName = operatingFr24?.groupValues?.get(1)?.trim() ?: if (operatingCode.isEmpty()) operatingRaw else nameBeforeCode(operatingRaw, operatingCode),
                 operatingFlightNumber = extraField("operatingFlightNumber"),
                 scheduledEstimated = truthy(extraField("estimated")),
-                arrLocalDate = arrLocal?.let { it.date ?: arrDate },
-                depLocalDate = depLocal?.date?.takeIf { it != flightDate },
                 grouped = truthy(extraField("connection")),
                 dataSource = extraField("dataSource"),
             )
         }
-        return Imported(out, fileBook.toBook())
+        return Imported(out, fileBook.toBook(), localTimes)
     }
 }

@@ -8,6 +8,9 @@ import pl.u8cat.arctern.data.Airline
 import pl.u8cat.arctern.data.Airport
 import pl.u8cat.arctern.data.Enricher
 import pl.u8cat.arctern.data.Flight
+import pl.u8cat.arctern.data.FlightTimes
+import pl.u8cat.arctern.data.Incoming
+import pl.u8cat.arctern.data.LocalTimes
 import pl.u8cat.arctern.data.ReferenceData
 import pl.u8cat.arctern.util.Csv
 import pl.u8cat.arctern.util.FlightFields
@@ -17,7 +20,7 @@ import java.time.Instant
 import kotlin.math.roundToInt
 
 /**
- * Two minor issues fixed: a duration estimated without the taxiing is found by the one-time judging of unmarked
+ * Two minor issues fixed: a duration estimated without the taxiing is found by the one-time judging of older versions'
  * durations only at its exact value (one a minute or two off is a file's), and a logbook's own CSV export read back finds
  * its flights under their stored airline names when the file names the same airline otherwise. Made-up airlines and
  * flights only.
@@ -32,47 +35,46 @@ class Import018Test {
     // --- A duration estimated without the taxiing ---
 
     /** A made-up airport on the equator, where the distance between two is exactly 6,378.137 km times the angle. */
-    private fun equator(code: String, lon: Double) = Airport(code, "X$code", "$code Field", code, "Nowhere", 0.0, lon)
+    private fun equator(code: String, lon: Double) = Airport(code, "X$code", "$code Field", code, "Nowhere", 0.0, lon, "Etc/UTC")
 
     private fun refWith(arrivalLon: Double) =
         ReferenceData(mapOf("XAA" to equator("XAA", 10.0), "XBB" to equator("XBB", arrivalLon)), emptyMap(), emptyMap())
 
     private val typed = Flight(id = "1", flightDate = day("2019-04-01"), departureIata = "XAA", arrivalIata = "XBB")
 
+    /** The duration an older version's flight keeps, judged by value (it didn't say which it estimated). */
+    private fun judged(f: Flight, ref: ReferenceData) = Incoming.admit(f, LocalTimes.NONE, null, ref).flight!!.durationMinutes
+
     @Test
-    fun anEstimateWithoutTheTaxiing_isEstimatedAgainInTheOneTimeJudging_onlyAtItsExactValue() {
+    fun anEstimateWithoutTheTaxiing_isTakenForOneInTheOneTimeJudging_onlyAtItsExactValue() {
         val moved = refWith(13.2) // 356.22 km: 27 minutes in the air
         val now = Enricher.enrich(typed, moved)
         assertEquals(27, airOnly(now.distance))
-        val estimate = Enricher.estimatedMinutes(now.distance, "XAA", "XBB", moved.taxiTimes)
-        assertEquals(now.durationMinutes, estimate)
-        // Stored as the time in the air alone (as estimates once were), unmarked: estimated again when judged, once.
-        val stored = now.copy(durationMinutes = 27, durationEstimated = false)
-        val refreshed = Enricher.refreshDerived(stored, moved, legacy = true)
-        assertEquals(estimate, refreshed.durationMinutes)
-        assertTrue(refreshed.durationEstimated)
-        assertEquals(refreshed, Enricher.refreshDerived(refreshed, moved))
-        // Any other start-up pass leaves an unmarked duration as it is.
+        assertEquals(0, now.durationMinutes) // the estimate isn't kept
+        assertEquals(FlightTimes.estimatedMinutes(now.distance, "XAA", "XBB", moved.taxiTimes), FlightTimes.duration(now, moved.taxiTimes)!!.minutes)
+        // Kept by an older version as the time in the air alone (as estimates once were): the app's, none given.
+        val stored = now.copy(durationMinutes = 27)
+        assertEquals(0, judged(stored, moved))
+        // The start-up pass leaves a duration kept as it is (only the update judges older ones).
         assertEquals(stored, Enricher.refreshDerived(stored, moved))
-        // A minute or two off (a file's duration) stays as it is, judged or not.
-        for (d in listOf(25, 26, 28, 29)) {
-            assertEquals(d, Enricher.refreshDerived(stored.copy(durationMinutes = d), moved, legacy = true).durationMinutes)
-        }
+        // A minute or two off (a file's duration) stays as it is.
+        for (d in listOf(25, 26, 28, 29)) assertEquals(d, judged(stored.copy(durationMinutes = d), moved))
     }
 
     @Test
-    fun aDurationNearTheTimeInTheAir_staysWhereItIsMeasured_orGiven() {
+    fun aDurationNearTheTimeInTheAir_staysWhereGiven_andIsMeasuredBetweenTimes() {
         val moved = refWith(13.2)
-        val stored = Enricher.enrich(typed, moved).copy(durationMinutes = 26, durationEstimated = false)
-        // Both scheduled clocks (the zones unknown): the duration is theirs.
-        val clocks = stored.copy(depHour = 10, depMinute = 0, arrHour = 10, arrMinute = 26)
-        assertEquals(26, Enricher.refreshDerived(clocks, moved, legacy = true).durationMinutes)
-        // Measured between times.
+        val stored = Enricher.enrich(typed, moved).copy(durationMinutes = 26)
+        // Both scheduled clocks of an older version, exactly what they give read in one zone: its estimate, none given.
+        val clocks = LocalTimes(depHour = 10, depMinute = 0, arrHour = 10, arrMinute = 26)
+        assertEquals(0, Incoming.givenDuration(stored, stored, clocks, null, null, null, moved.taxiTimes))
+        assertEquals(27, Incoming.givenDuration(stored.copy(durationMinutes = 27), stored, clocks, null, null, null, moved.taxiTimes))
+        // Measured between times: the times give it, none is kept.
         val measured = stored.copy(depUtc = utc("2019-04-01T07:00:00Z"), arrUtc = utc("2019-04-01T07:26:00Z"))
-        assertEquals(26, Enricher.refreshDerived(measured, moved).durationMinutes)
-        // Given in a file or the form: kept as given; only a duration the app estimated is estimated again.
+        assertEquals(0, Enricher.refreshDerived(measured, moved).durationMinutes)
+        assertEquals(26, FlightTimes.duration(Enricher.refreshDerived(measured, moved))!!.minutes)
+        // Given in a file: kept as given.
         assertEquals(26, Enricher.enrich(stored, moved).durationMinutes)
-        assertEquals(49, Enricher.enrich(stored.copy(durationEstimated = true), moved).durationMinutes)
     }
 
     // --- Airline names read back from a CSV file ---

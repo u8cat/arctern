@@ -58,9 +58,9 @@ object ImportQueue {
     @Volatile private var loaded: CompletableDeferred<Unit>? = null
 
     /**
-     * At the app's start: the queue is kept in [queueFile]; what an earlier run left there is read back now. A queue from
-     * before 0.1.8, which doesn't say which durations the app estimated, has them judged by value as the logbook's own
-     * are ([Backup.flightFromJson]), with the [reference] data, read for it.
+     * At the app's start: the queue is kept in [queueFile]; what an earlier run left there is read back now, its flights
+     * as the logbook takes them ([Backup.flightFromJson]) with the [reference] data, read for it: a conflict with a flight
+     * it doesn't take (an airport the app doesn't know, in a queue kept over the update to 0.1.8) is left out.
      */
     fun start(queueFile: File, reference: suspend () -> ReferenceData? = { null }) {
         file = queueFile
@@ -74,7 +74,7 @@ object ImportQueue {
             try {
                 saving.withLock {
                     val text = runCatching { queueFile.takeIf { it.exists() }?.readText() }.getOrNull()
-                    val ref = if (text != null && !Backup.marksDurations(text)) runCatching { reference() }.getOrNull() else null
+                    val ref = if (text != null) runCatching { reference() }.getOrNull() else null
                     val saved = text?.let { runCatching { decode(it, dir, ref) }.getOrNull() }
                     if (text != null && saved == null) queueFile.delete() // unreadable: nothing to bring back
                     synchronized(this@ImportQueue) {
@@ -260,17 +260,23 @@ object ImportQueue {
 
     /**
      * The queue [encode] wrote; null for another version. A waiting track is its file in [dir] (left out when that is
-     * gone); one written into the queue's file itself (`text`, before the files) is written to [dir] now. With [ref], a
-     * flight from before 0.1.8 has its duration judged by value ([Backup.flightFromJson]); without, it is read as given.
+     * gone); one written into the queue's file itself (`text`, before the files) is written to [dir] now. Its flights
+     * come in as the logbook takes them with [ref] ([Backup.flightFromJson]); a conflict one of whose flights it doesn't
+     * take is left out (its track with it).
      */
     internal fun decode(text: String, dir: File? = tracksDir, ref: ReferenceData? = null): Pair<List<FlightMerge.Conflict>, Map<String, Track>>? {
         val o = JSONObject(text)
         if (o.optInt("version") != 1) return null
         val conflicts = o.getJSONArray("conflicts").let { a ->
-            (0 until a.length()).map { i ->
-                a.getJSONObject(i).let { FlightMerge.Conflict(Backup.flightFromJson(it.getJSONObject("existing"), ref), Backup.flightFromJson(it.getJSONObject("imported"), ref)) }
+            (0 until a.length()).mapNotNull { i ->
+                a.getJSONObject(i).let {
+                    val existing = Backup.flightFromJson(it.getJSONObject("existing"), ref).flight ?: return@mapNotNull null
+                    val imported = Backup.flightFromJson(it.getJSONObject("imported"), ref).flight ?: return@mapNotNull null
+                    FlightMerge.Conflict(existing, imported)
+                }
             }
         }
+        val kept = conflicts.mapTo(HashSet()) { it.imported.id }
         val tracks = LinkedHashMap<String, Track>()
         o.optJSONArray("tracks")?.let { a ->
             for (i in 0 until a.length()) {
@@ -286,7 +292,11 @@ object ImportQueue {
                     }
                     else -> null
                 }
-                if (waiting != null) tracks[t.getString("flightId")] = waiting
+                val id = t.getString("flightId")
+                // The track of a conflict left out goes with it.
+                if (waiting != null) {
+                    if (id in kept) tracks[id] = waiting else waiting.file.delete()
+                }
             }
         }
         return conflicts to tracks

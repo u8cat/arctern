@@ -10,7 +10,7 @@ import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.ReferenceData
 import pl.u8cat.arctern.ui.screens.airportFieldCode
 import pl.u8cat.arctern.ui.screens.arrivalDateAfter
-import pl.u8cat.arctern.ui.screens.flightMinutes
+import pl.u8cat.arctern.ui.screens.flightDuration
 import pl.u8cat.arctern.ui.screens.iconPackQuestion
 import pl.u8cat.arctern.ui.screens.importQuestion
 import pl.u8cat.arctern.ui.screens.seatMapPackQuestion
@@ -162,12 +162,13 @@ class Pass2Fixes018Test {
     @Test
     fun aDurationWithoutTimes_showsInTheDetails() {
         val given = Flight(id = "d", flightDate = day("2025-05-05"), departureIata = "LHR", arrivalIata = "AMS", durationMinutes = 105)
-        assertEquals(105, flightMinutes(given))
+        assertEquals(105, flightDuration(given)?.minutes)
         val timed = given.copy(depUtc = day("2025-05-05") + 10 * 3_600_000L, arrUtc = day("2025-05-05") + 11 * 3_600_000L)
-        assertEquals(60, flightMinutes(timed))
-        assertNull(flightMinutes(given.copy(durationMinutes = 0)))
+        assertEquals(60, flightDuration(timed)?.minutes)
+        assertNull(flightDuration(given.copy(durationMinutes = 0)))
         assertEquals("1 h 45 m", Format.flightDuration(given).plain())
-        assertEquals("~1 h 45 m", Format.flightDuration(given.copy(durationEstimated = true)).plain())
+        // None given: the estimate from the distance (800 km: an hour in the air, 15 minutes out and 7 in by default).
+        assertEquals("~1 h 22 m", Format.flightDuration(given.copy(durationMinutes = 0, distance = 800.0)).plain())
     }
 
     @Test

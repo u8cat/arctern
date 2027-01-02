@@ -19,8 +19,8 @@ object Attention {
     fun missing(f: Flight): List<Missing> {
         if (f.cancelled) return emptyList()
         return buildList {
-            if (f.depUtc == null && f.depHour < 0) add(Missing.DEPARTURE_TIME)
-            if (f.arrUtc == null && f.arrHour < 0) add(Missing.ARRIVAL_TIME)
+            if (f.depUtc == null) add(Missing.DEPARTURE_TIME)
+            if (f.arrUtc == null) add(Missing.ARRIVAL_TIME)
             if (f.departureName.isBlank() || f.arrivalName.isBlank()) add(Missing.AIRPORT)
         }
     }

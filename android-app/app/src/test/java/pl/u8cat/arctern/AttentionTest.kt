@@ -32,8 +32,6 @@ class AttentionTest {
         assertEquals(listOf(Missing.DEPARTURE_TIME, Missing.ARRIVAL_TIME, Missing.AIRPORT), Attention.missing(bare))
         // A flight without an airline (a private flight, say) needs nothing.
         assertEquals(emptyList<Missing>(), Attention.missing(complete.copy(airlineName = "", airlineIata = "")))
-        // A local time waiting for its airport's time zone is still a time.
-        assertEquals(emptyList<Missing>(), Attention.missing(complete.copy(depUtc = null, depHour = 9, depMinute = 30)))
         // A cancelled flight needs no details.
         assertEquals(emptyList<Missing>(), Attention.missing(bare.copy(cancelled = true)))
     }

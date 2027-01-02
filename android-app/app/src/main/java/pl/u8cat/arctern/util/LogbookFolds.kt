@@ -14,8 +14,7 @@ internal object LogbookFolds {
     /** [Records.of] of [facts], the northernmost and southernmost judged in [sorted] ([facts] by departure, stably). */
     fun records(facts: List<FlightFacts>, ref: ReferenceData?, sorted: List<FlightFacts>): Records.All {
         val distances = facts.filter { it.flight.distance > 0 }.map { Records.FlightRecord(it.flight, it.flight.distance) }
-        val times = facts.filter { it.flight.durationMinutes > 0 }
-            .map { Records.FlightRecord(it.flight, it.flight.durationMinutes.toDouble(), it.derived.durationEstimated) }
+        val times = facts.mapNotNull { x -> x.derived.durationMinutes?.let { Records.FlightRecord(x.flight, it.toDouble(), x.derived.durationEstimated) } }
         val speeds = facts.mapNotNull { x -> x.derived.speedKmh?.let { Records.FlightRecord(x.flight, it, x.derived.speedEstimated) } }
         val zones = facts.mapNotNull { x -> x.derived.zones?.let { Records.FlightRecord(x.flight, it) } }
         var north: Records.AirportRecord? = null

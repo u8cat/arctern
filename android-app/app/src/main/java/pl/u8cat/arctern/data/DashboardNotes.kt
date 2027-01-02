@@ -57,14 +57,15 @@ object DashboardNotes {
     /**
      * When [f] gets to the gate: as it did, else (once landed) its landing plus the usual taxi to the gate, else as the user
      * expects, else as planned, later by as much as it left the gate late, else (with a time it leaves, [timed]) its
-     * departure plus its duration; never before it landed. Null when nothing tells.
+     * departure plus its duration (a file's, else estimated from its distance: [FlightTimes.duration]); never before it
+     * landed. Null when nothing tells.
      */
     fun arrives(f: Flight, n: FlightNote?): Long? {
         f.actualArrUtc?.let { return it }
         val late = f.actualDepUtc?.let { a -> f.depUtc?.let { p -> (a - p).coerceAtLeast(0) } } ?: 0L
         // Landed early or late, neither the plan nor an estimate made before tells any more: the landing does.
         val expected = f.landingUtc?.plus(TaxiTimes.DEFAULT_IN * 60_000L) ?: n?.arrives ?: f.arrUtc?.plus(late)
-            ?: f.durationMinutes.takeIf { it > 0 && timed(f, n) }?.let { departs(f, n) + it * 60_000L }
+            ?: FlightTimes.duration(f)?.minutes?.takeIf { timed(f, n) }?.let { departs(f, n) + it * 60_000L }
         return listOfNotNull(expected, f.landingUtc).maxOrNull()
     }
 
@@ -115,7 +116,7 @@ object DashboardNotes {
      * date begins, read as UTC: it may leave any time on it) until it is at the gate.
      */
     fun stepsShown(f: Flight, n: FlightNote?, now: Long): Boolean {
-        val from = if (timed(f, n)) departs(f, n) else f.depLocalDate ?: f.flightDate
+        val from = if (timed(f, n)) departs(f, n) else f.flightDate
         return !f.cancelled && f.actualArrUtc == null && from - now <= STEPS_BEFORE_MS && arrivedAt(f, n, now) == null
     }
 

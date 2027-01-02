@@ -175,14 +175,14 @@ object Flightera {
 
     /**
      * What [leg] says of [f]. Takeoff and landing are Flightera's measured times, else its actual times when they
-     * aren't estimates (they are runway times); gate times are left out when only roughly estimated. A time still
-     * waiting for its airport's zone is left alone, and so is a known aircraft type. Under another flight number than
+     * aren't estimates (they are runway times); gate times are left out when only roughly estimated. A known aircraft
+     * type is left alone. Under another flight number than
      * the user's, the flight was a codeshare: Flightera's number and airline become the operating ones. Status
      * (cancelled, diverted) is only noted, never changed.
      */
     fun found(f: Flight, leg: Leg): Found {
         val notes = mutableListOf<String>()
-        fun time(current: Long?, waiting: Long?, value: Long?) = if (waiting != null || value == null) current else value
+        fun time(current: Long?, value: Long?) = value ?: current
         val takeoff = leg.takeoff ?: leg.actualDeparture.takeIf { !leg.actualDepartureEstimated }
         val landing = leg.landing ?: leg.actualArrival.takeIf { !leg.actualArrivalEstimated && leg.deviation.isEmpty() }
         val gateOut = leg.gateOut.takeIf { leg.gateOutQuality != "rough" }
@@ -198,10 +198,10 @@ object Flightera {
         val depTerminal = terminal(leg.departureTerminal)
         val arrTerminal = terminal(leg.arrivalTerminal)
         var c = f.copy(
-            actualDepUtc = time(f.actualDepUtc, f.actualDepLocal, gateOut),
-            takeoffUtc = time(f.takeoffUtc, f.takeoffLocal, takeoff),
-            landingUtc = time(f.landingUtc, f.landingLocal, landing),
-            actualArrUtc = time(f.actualArrUtc, f.actualArrLocal, gateIn),
+            actualDepUtc = time(f.actualDepUtc, gateOut),
+            takeoffUtc = time(f.takeoffUtc, takeoff),
+            landingUtc = time(f.landingUtc, landing),
+            actualArrUtc = time(f.actualArrUtc, gateIn),
             depTerminal = depTerminal.ifEmpty { f.depTerminal },
             depGate = gate(leg.departureGate, depTerminal).ifEmpty { f.depGate },
             arrTerminal = arrTerminal.ifEmpty { f.arrTerminal },

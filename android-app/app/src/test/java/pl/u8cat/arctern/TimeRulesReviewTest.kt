@@ -40,9 +40,9 @@ class TimeRulesReviewTest {
         val landed = dateOnly.copy(landingUtc = date + 10 * hour)
         assertEquals(date + 10 * hour, FlightTimes.leavesAt(landed))
         assertTrue(FlightTimes.departedBy(landed, date + 11 * hour))
-        // A time of day still decides: planned, or a local clock waiting for its zone (read as UTC).
+        // A time of day still decides.
         assertTrue(FlightTimes.departedBy(dateOnly.copy(depUtc = date + 9 * hour), date + 10 * hour))
-        assertEquals(date + 9 * hour + 30 * minute, FlightTimes.leavesAt(dateOnly.copy(depHour = 9, depMinute = 30)))
+        assertEquals(date + 9 * hour + 30 * minute, FlightTimes.leavesAt(dateOnly.copy(depUtc = date + 9 * hour + 30 * minute)))
     }
 
     @Test
@@ -100,16 +100,16 @@ class TimeRulesReviewTest {
             depUtc = date + 10 * hour, arrUtc = date + day + 6 * hour, actualDepUtc = date + 12 * hour)
         // Nothing yet at the other end: the planned 20 h, not 18 h from the actual departure, at any time after.
         assertEquals(20 * 60, FlightTimes.minutesBetween(f))
-        assertFalse(FlightTimes.durationEstimated(f))
-        assertTrue(FlightTimes.durationEstimated(f.copy(scheduledEstimated = true)))
+        assertEquals(FlightTimes.Duration(20 * 60, estimated = false), FlightTimes.duration(f))
+        assertTrue(FlightTimes.duration(f.copy(scheduledEstimated = true))!!.estimated)
         // Landed 09:00: the landing plus the usual taxi in, an estimate.
         val landed = f.copy(takeoffUtc = date + 12 * hour + 20 * minute, landingUtc = date + day + 9 * hour)
         assertEquals(21 * 60 + TaxiTimes.DEFAULT_IN, FlightTimes.minutesBetween(landed))
-        assertTrue(FlightTimes.durationEstimated(landed))
+        assertTrue(FlightTimes.duration(landed)!!.estimated)
         // At the gate 09:12: both actual, exact.
         val arrived = landed.copy(actualArrUtc = date + day + 9 * hour + 12 * minute)
         assertEquals(21 * 60 + 12, FlightTimes.minutesBetween(arrived))
-        assertFalse(FlightTimes.durationEstimated(arrived))
+        assertFalse(FlightTimes.duration(arrived)!!.estimated)
         // Only the gate arrival and the takeoff: the takeoff less the usual taxi out (20 h 52 m from takeoff to the gate).
         assertEquals(20 * 60 + 52 + TaxiTimes.DEFAULT_OUT, FlightTimes.minutesBetween(arrived.copy(actualDepUtc = null)))
         // The gate arrival without a takeoff: both planned.

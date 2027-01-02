@@ -21,12 +21,14 @@ import pl.u8cat.arctern.data.FlightRepository
 import pl.u8cat.arctern.data.FlightTimes
 import pl.u8cat.arctern.data.FlightTrack
 import pl.u8cat.arctern.data.ImportQueue
+import pl.u8cat.arctern.data.Incoming
 import pl.u8cat.arctern.data.LandTravel
 import pl.u8cat.arctern.data.Payee
 import pl.u8cat.arctern.data.PaymentBook
 import pl.u8cat.arctern.data.PaymentMethod
 import pl.u8cat.arctern.data.TrackPreview
 import pl.u8cat.arctern.data.ReferenceData
+import pl.u8cat.arctern.data.RemovedFlights
 import pl.u8cat.arctern.data.SeatMap
 import pl.u8cat.arctern.data.SeatMapSummary
 import pl.u8cat.arctern.ui.screens.MapPrefs
@@ -186,6 +188,9 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
     private val _refData = MutableStateFlow<ReferenceData?>(null)
     val refData: StateFlow<ReferenceData?> = _refData
 
+    /** What [removedFlights] gives, set once the start-up passes are through (declared before the init that sets it). */
+    private val _removedFlights = MutableStateFlow<RemovedFlights?>(null)
+
     /**
      * Every land travel as stored, in the order they left; null until they have been read, so that an editor kept open
      * over a restart tells one not read yet from one deleted meanwhile.
@@ -308,20 +313,22 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
                 if (startupDone) return@withLock
                 // Between edits (and restores), so neither pass writes back a flight as read before one changed it.
                 EditHistory.between {
-                    resolvePendingTimes(ref)
+                    refreshStored(ref)
                     judgeConnections()
                 }
                 repo.prepareTrackPreviews()
                 measureTracksInTheAir(ref)
                 startupDone = true
             }
+            // Once the database is open (its update noted them), in every view model: the flights 0.1.8 took out.
+            _removedFlights.value = withContext(Dispatchers.IO) { RemovedFlights.read(application) }
         }
     }
 
     /**
-     * Once after the v2 migration: the connection rule for the flights logged before it, which the migration can't
-     * judge while their times are local clocks. [resolvePendingTimes] has converted them by now; a flight whose
-     * airport has no known time zone stays a trip of its own, as on import.
+     * Once after the v2 migration: the connection rule for the flights logged before it, which the migration couldn't
+     * judge while their times were local clocks. They are in UTC by now (since v7, [pl.u8cat.arctern.data.UtcUpgrade]
+     * converts any left).
      */
     private suspend fun judgeConnections() {
         val prefs = getApplication<Application>().getSharedPreferences(AppDatabase.DATA_UPDATES, Context.MODE_PRIVATE)
@@ -361,31 +368,35 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
     }
 
     /**
-     * Converts local times kept while an airport's time zone was unknown (and all times after the v2 migration) to
-     * UTC, now that the reference data may know the zone, and brings distances (WGS-84 geodesic since app 0.1.1) and
-     * the durations the app estimated from them up to date; names stay as stored (see [Enricher.refreshDerived]). Once
-     * after the v7 migration, the durations stored before it are judged by their values ([AppDatabase.DURATIONS_PENDING]),
-     * the mark removed only when that is done. A no-op for flights that are already up to date.
+     * Brings the stored flights up to date with the reference data ([Enricher.refreshDerived]): the times' UTC offsets,
+     * distances (WGS-84 geodesic since app 0.1.1, airports since moved) and missing airline codes; names stay as stored.
+     * A no-op for flights that are already up to date.
      */
-    private suspend fun resolvePendingTimes(ref: ReferenceData) {
-        val prefs = getApplication<Application>().getSharedPreferences(AppDatabase.DATA_UPDATES, Context.MODE_PRIVATE)
-        val legacy = prefs.getBoolean(AppDatabase.DURATIONS_PENDING, false)
+    private suspend fun refreshStored(ref: ReferenceData) {
         val changed = withContext(Dispatchers.Default) {
-            repo.getAll().mapNotNull { f -> Enricher.refreshDerived(f, ref, legacy).takeIf { it != f } }
+            repo.getAll().mapNotNull { f -> Enricher.refreshDerived(f, ref).takeIf { it != f } }
         }
         if (changed.isNotEmpty()) repo.updateAll(changed)
-        if (legacy) prefs.edit { remove(AppDatabase.DURATIONS_PENDING) }
     }
 
     /**
-     * Under the edit history's lock, before flights come in from a file (an import, a restore, the sample flights): the
-     * one-time judging of the durations stored before 0.1.8 ([resolvePendingTimes]), if the start-up pass hasn't done it
-     * yet. The file's flights say which durations the app estimated (or were judged as the file was read): never judged
-     * by value again after them.
+     * The flights 0.1.8's update took out (airports the app doesn't know) and their backup, until the one-time message
+     * about them is closed ([closeRemovedFlights]); null when there are none, or once it is.
      */
-    private suspend fun judgePendingDurations(ref: ReferenceData) {
-        val prefs = getApplication<Application>().getSharedPreferences(AppDatabase.DATA_UPDATES, Context.MODE_PRIVATE)
-        if (prefs.getBoolean(AppDatabase.DURATIONS_PENDING, false)) resolvePendingTimes(ref)
+    val removedFlights: StateFlow<RemovedFlights?> = _removedFlights
+
+    /** The message about the flights taken out is closed: it isn't shown again (their backup stays in the app's files). */
+    fun closeRemovedFlights() {
+        _removedFlights.value = null
+        viewModelScope.launch(Dispatchers.IO) { RemovedFlights.close(getApplication()) }
+    }
+
+    /**
+     * A copy of the backup of the flights taken out in the exports folder, to share or save ([file]: the app's own, which
+     * stays); null when it can't be made.
+     */
+    suspend fun removedFlightsCopy(removed: RemovedFlights, exports: File): File? = withContext(Dispatchers.IO) {
+        runCatching { removed.file.copyTo(File(exports, removed.file.name), overwrite = true) }.getOrNull()
     }
 
     private suspend fun ensureRef(): ReferenceData =
@@ -539,8 +550,8 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
                 val arrStand = arrGateStop?.point ?: arrAtStand?.second
 
                 // Empty: filled in. Set and more than 3 minutes off: proposed for the user to decide.
-                fun take(label: String, kind: FlightTimes.Kind, current: Long?, waiting: Long?, value: Long?, set: Flight.(Long) -> Flight) {
-                    if (value == null || waiting != null) return
+                fun take(label: String, kind: FlightTimes.Kind, current: Long?, value: Long?, set: Flight.(Long) -> Flight) {
+                    if (value == null) return
                     if (current == null) {
                         f = f.set(value)
                         proposed = proposed.set(value)
@@ -549,10 +560,10 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
                         proposed = proposed.set(value)
                     }
                 }
-                take("Actual departure", FlightTimes.Kind.ACTUAL_DEPARTURE, f.actualDepUtc, f.actualDepLocal, gateOut) { copy(actualDepUtc = it) }
-                take("Takeoff", FlightTimes.Kind.TAKEOFF, f.takeoffUtc, f.takeoffLocal, estimate.takeoff) { copy(takeoffUtc = it) }
-                take("Landing", FlightTimes.Kind.LANDING, f.landingUtc, f.landingLocal, estimate.landing) { copy(landingUtc = it) }
-                take("Actual arrival", FlightTimes.Kind.ACTUAL_ARRIVAL, f.actualArrUtc, f.actualArrLocal, gateIn) { copy(actualArrUtc = it) }
+                take("Actual departure", FlightTimes.Kind.ACTUAL_DEPARTURE, f.actualDepUtc, gateOut) { copy(actualDepUtc = it) }
+                take("Takeoff", FlightTimes.Kind.TAKEOFF, f.takeoffUtc, estimate.takeoff) { copy(takeoffUtc = it) }
+                take("Landing", FlightTimes.Kind.LANDING, f.landingUtc, estimate.landing) { copy(landingUtc = it) }
+                take("Actual arrival", FlightTimes.Kind.ACTUAL_ARRIVAL, f.actualArrUtc, gateIn) { copy(actualArrUtc = it) }
                 if (gateOut == null && gateIn == null) {
                     notes += if (depFeatures != null || arrFeatures != null)
                         "The track starts after the aircraft left its stand and ends before it reached one, so gate times couldn't be estimated."
@@ -810,11 +821,12 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
     suspend fun importFlights(file: Csv.Imported, replace: Boolean, connectionsKnown: Boolean = false): ImportCheck.Report =
         viewModelScope.async {
             val ref = ensureRef()
-            EditHistory.between { judgePendingDurations(ref) }
+            // Those with an airport the app doesn't know are left out (and said so); local times are in UTC from here on.
+            val (admitted, skipped) = withContext(Dispatchers.Default) { Incoming.admitAll(file.flights, file.local, ref) }
             // Their payments refer to the user's payment methods and payees from now on, made where the user has none.
-            val parsed = repo.adopt(file.flights, file.book)
+            val parsed = repo.adopt(admitted, file.book)
             if (replace) {
-                EditHistory.startingAfresh { importNow(parsed, replace = true, ref, connectionsKnown).first } // a new logbook
+                EditHistory.startingAfresh { importNow(parsed, replace = true, ref, connectionsKnown).first }.copy(skipped = skipped) // a new logbook
             } else {
                 val count = if (parsed.size == 1) "1 flight" else "${parsed.size} flights"
                 var queued = emptyList<FlightMerge.Conflict>()
@@ -826,7 +838,7 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
                 change?.queued = queued // undone, the import's questions go too
-                report
+                report.copy(skipped = skipped)
             }
         }.await()
 
@@ -978,7 +990,6 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
      */
     private suspend fun restoreLogbook(archive: Backup.Archive, replace: Boolean, ref: ReferenceData, icons: Int): ImportCheck.Report {
         _restoreProgress.value = RestoreProgress(archive.flights.size, archive.tracks.size, settings = replace && archive.settings != null)
-        judgePendingDurations(ref)
         if (replace) {
             // Stored as the backup has them; the connection rule, for a backup without the flags, once their times are
             // resolved (below).
@@ -994,7 +1005,7 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
                 repo.deleteBareAircraft() // after the photos, which keep an aircraft of nothing else
                 stored
             }
-            resolvePendingTimes(ref) // codes, names and times brought up to date now, not at the next start
+            refreshStored(ref) // codes, offsets and distances brought up to date now, not at the next start
             // Judged on UTC times: a backup from before 0.1.1 holds local ones, which only now are converted.
             if (!archive.connectionsKnown) applyConnectionRule()
             DashboardNotes.replace(getApplication(), archive.dashboard) // the flights' ids are kept
@@ -1024,7 +1035,9 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
             val logbook = repo.getAll()
             val issues = withContext(Dispatchers.Default) { Connections.check(logbook, ref) }
             val marked = logbook.count { Connections.marker(it, issues[it.id]) != null }
-            return ImportCheck.Report(flights.size, 0, 0, emptyList(), marked, restored, icons, seatMaps = maps, landTravels = archive.landTravels.size)
+            return ImportCheck.Report(
+                flights.size, 0, 0, emptyList(), marked, restored, icons, seatMaps = maps, landTravels = archive.landTravels.size, skipped = archive.skipped,
+            )
         }
         // The backup's ids may be in use already (restored before, or the flight edited since): those get new ones.
         val used = repo.ids().toSet()
@@ -1065,7 +1078,7 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
                 restoreStep { copy(tracksDone = tracksDone + 1) }
             }
             return report.copy(
-                tracks = restored, icons = icons, seatMaps = mapsAdded, seatMapsHad = mapsHad,
+                tracks = restored, icons = icons, seatMaps = mapsAdded, seatMapsHad = mapsHad, skipped = archive.skipped,
                 // Those not added were here already (or twice in the backup, once added).
                 landTravels = land.size, landTravelsHad = archive.landTravels.size - land.size,
             )
@@ -1201,8 +1214,8 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
     fun replaceAllFlights(file: Csv.Imported) {
         viewModelScope.launch {
             val ref = ensureRef()
-            EditHistory.between { judgePendingDurations(ref) }
-            val flights = repo.adopt(file.flights, file.book)
+            val (admitted, _) = withContext(Dispatchers.Default) { Incoming.admitAll(file.flights, file.local, ref) }
+            val flights = repo.adopt(admitted, file.book)
             val enriched = withContext(Dispatchers.Default) {
                 Groups.applyRule(flights.map { Enricher.enrich(it, ref) })
             }

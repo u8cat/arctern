@@ -45,7 +45,11 @@ class FlightFacts internal constructor(
         /** [TimeStats.arrivalDelay]. */
         val delayMinutes: Int?,
         val delayEstimated: Boolean,
-        /** [FlightTimes.durationEstimated] (the longest and shortest flight's "~"). */
+        /**
+         * [FlightTimes.duration]: measured, else a file's, else estimated from the distance. The estimate is kept here
+         * only (the database and files never hold it), with whether the duration is an estimate ("~").
+         */
+        val durationMinutes: Int?,
         val durationEstimated: Boolean,
         /** The speed record as [Records.of] takes it: under the impossible speed, estimated unless along a track and timed. */
         val speedKmh: Double?,
@@ -129,6 +133,7 @@ class FlightFacts internal constructor(
             val speed = TimeStats.speed(f, taxi, if (tracked) f.distance else f.distance * Emissions.UPLIFT)?.takeIf { it.kmh < Connections.FLIGHT_ERROR_KMH }
             val air = TimeStats.airTime(f, taxi)
             val delay = TimeStats.arrivalDelay(f, taxi)
+            val duration = FlightTimes.duration(f, taxi)?.takeIf { it.minutes > 0 }
             // As the passport's and Records' places: the code's airport on the flight date, else today's.
             fun place(iata: String, icao: String): Airport? = ref?.let { r ->
                 iata.ifEmpty { icao }.ifEmpty { null }?.let { r.airportOn(it, f.flightDate) ?: r.airport(it) }
@@ -140,7 +145,8 @@ class FlightFacts internal constructor(
                 airEstimated = air?.estimated == true,
                 delayMinutes = delay?.minutes,
                 delayEstimated = delay?.estimated == true,
-                durationEstimated = FlightTimes.durationEstimated(f),
+                durationMinutes = duration?.minutes,
+                durationEstimated = duration?.estimated == true,
                 speedKmh = speed?.kmh,
                 speedEstimated = speed != null && (speed.estimated || !tracked),
                 zones = Records.timeZonesCrossed(f)?.takeIf { it > 0 },

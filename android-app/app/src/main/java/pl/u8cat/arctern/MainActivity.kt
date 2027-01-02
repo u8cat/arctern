@@ -57,8 +57,10 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import pl.u8cat.arctern.ui.ArcternViewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -72,6 +74,7 @@ import pl.u8cat.arctern.ui.Undo
 import pl.u8cat.arctern.ui.isAppInDarkTheme
 import androidx.compose.runtime.DisposableEffect
 import pl.u8cat.arctern.ui.screens.StartWith
+import pl.u8cat.arctern.ui.screens.RemovedFlightsNotice
 import pl.u8cat.arctern.ui.screens.WelcomeScreen
 import pl.u8cat.arctern.util.Online
 import pl.u8cat.arctern.ui.screens.DashboardScreen
@@ -89,6 +92,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // The one view model every screen shares, made here rather than while the first screen is drawn: its flows start
+        // at once and read app-wide state (exchange rates, payment methods…) that drawing mustn't see being created.
+        ViewModelProvider(this)[ArcternViewModel::class.java]
         setContent {
             val dark = isAppInDarkTheme()
             // Status and navigation bar icons follow the app's theme (light icons on dark, dark icons on light).
@@ -296,6 +302,8 @@ private fun ArcternRoot(start: StartWith, message: String?, onStarted: () -> Uni
             composable("settings") { TabScreen { Shared(viewModels) { SettingsScreen(openImport = openImport, onImportOpened = { openImport = false }) } } }
         }
     }
+    // Once after the update to 0.1.8: the flights it took out (airports the app doesn't know) and their backup.
+    Shared(viewModels) { RemovedFlightsNotice() }
 }
 
 /**

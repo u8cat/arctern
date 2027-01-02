@@ -93,6 +93,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import pl.u8cat.arctern.data.Airline
+import pl.u8cat.arctern.data.Airport
 import pl.u8cat.arctern.data.Enricher
 import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.FlightTimes
@@ -462,6 +463,17 @@ internal fun fieldCode(text: String, minLen: Int = 3, maxLen: Int = 4): String {
 }
 
 /**
+ * The aircraft type an aircraft field stands for: as [fieldCode] reads one (2–4 characters), or a known type's longer
+ * code ([ReferenceData.plane]: "P2012"), picked from the list ("P2012 · Tecnam P2012 Traveller") or typed alone.
+ */
+internal fun aircraftFieldCode(text: String, ref: ReferenceData?): String {
+    val t = text.trim()
+    val head = t.substringBefore(" · ", missingDelimiterValue = t).trim()
+    if (head.length > 4 && head.all { it.isLetterOrDigit() } && ref?.plane(head) != null) return head.uppercase(Locale.ROOT)
+    return fieldCode(text, 2)
+}
+
+/**
  * The airport an airport field stands for ([fieldCode]), except that a word of 4 letters typed not all in capitals that
  * is an airport's city or name ([ReferenceData.isPlaceName]: "Lima", "lima") is that name, no ICAO code ("LIMA" is
  * Turin's): no airport until one is picked from the list. "LIMA" typed in capitals and "lhr" stay codes.
@@ -553,8 +565,8 @@ fun FlightFormScreen(
     var dataSource by rememberSaveable { mutableStateOf(editing?.dataSource ?: "") }
     var confirmed by rememberSaveable { mutableStateOf(editing?.confirmed ?: false) }
     // Times are typed in the user's time mode, unless this flight's stored times can only be shown the other way: a
-    // UTC time whose airport offset is unknown, or a local time still waiting for its airport's time zone. Kept, so a
-    // mode changed in Settings meanwhile doesn't read the times typed the other way.
+    // UTC time whose airport's offset isn't known yet (the reference data still being read). Kept, so a mode changed in
+    // Settings meanwhile doesn't read the times typed the other way.
     val timeInUtc = rememberSaveable {
         val inUtc = Units.time == TimeMode.UTC
         val stored = editing?.let { f -> FlightTimes.Kind.entries.mapNotNull { FlightTimes.clock(f, it, inUtc) } }
@@ -635,10 +647,13 @@ fun FlightFormScreen(
     fun currencyCode(): String = priceCurrency.trim().uppercase(Locale.ROOT).takeIf { it.matches(Regex("[A-Z]{3}")) }.orEmpty()
     val planeOpts = suggestionsOf(Suggest.TYPES, ref)
 
-    fun zoneOf(text: String): ZoneId? {
+    /** The airport a field's [text] stands for, as on the flight date (else today's); null while it isn't a known one. */
+    fun airportOf(text: String): Airport? {
         val code = airportFieldCode(text, ref).takeIf { it.isNotEmpty() } ?: return null
-        return ref?.let { r -> FlightTimes.zoneOf(r.airportOn(code, flightDate) ?: r.airport(code)) }
+        return ref?.let { r -> r.airportOn(code, flightDate) ?: r.airport(code) }
     }
+
+    fun zoneOf(text: String): ZoneId? = FlightTimes.zoneOf(airportOf(text))
 
     /** Every time's date: as picked, else from the flight date and the other times (null without a time or date). */
     fun datesFor(picked: List<Long?>): List<Long?> {
@@ -669,20 +684,23 @@ fun FlightFormScreen(
         val depCode = airportFieldCode(dep, ref)
         val arrCode = airportFieldCode(arr, ref)
         val airlineCode = fieldCode(airline, 2, 3) // airline IATA can be 2 chars (LH, AC, W6), ICAO 3; longer is a name
-        val aircraftCode = fieldCode(aircraft, 2)
-        if (depCode.isBlank() || arrCode.isBlank()) return
+        val aircraftCode = aircraftFieldCode(aircraft, ref)
+        // Only airports the app knows, each with its time zone: every time is saved in UTC.
+        val depZone = zoneOf(dep) ?: return
+        val arrZone = zoneOf(arr) ?: return
+        if (divertedTo.isNotBlank() && airportOf(divertedTo) == null) return
         val paid = parseAmount(price) // the amount, and a currency code if one was typed with it
         val payments = if (advanced) drafts.mapNotNull { it.toPayment(book) }
         else paid?.let { listOf(Payment(it.first, currencyCode().ifEmpty { it.second }, date = priceDate)) }.orEmpty()
-        // Each time with its date: in UTC an instant now; in local time a local date and time, which the enricher
-        // converts with the airport's time zone.
+        // Each time with its date, as an instant: typed in UTC, or in local time at its airport, converted with its zone
+        // (a time the clocks skipped is read as late as the gap).
         val clocks = times.map { parseClock(it) } // minutes after midnight, in FlightTimes.Kind order
         fun day(kind: FlightTimes.Kind) = shownDates[kind.ordinal] ?: shownFlightDate
         fun clock(kind: FlightTimes.Kind) = clocks[kind.ordinal]
-        fun utc(kind: FlightTimes.Kind) = if (timeInUtc) clock(kind)?.let { day(kind) + it * 60_000L } else null
-        fun localWall(kind: FlightTimes.Kind) = if (timeInUtc) null else clock(kind)?.let { FlightTimes.wall(day(kind), it) }
-        val localDep = if (timeInUtc) null else clock(FlightTimes.Kind.SCHEDULED_DEPARTURE)
-        val localArr = if (timeInUtc) null else clock(FlightTimes.Kind.SCHEDULED_ARRIVAL)
+        fun utc(kind: FlightTimes.Kind) = clock(kind)?.let { c ->
+            if (timeInUtc) day(kind) + c * 60_000L
+            else FlightTimes.wallToInstant(FlightTimes.wall(day(kind), c), if (kind.departureSide) depZone else arrZone)
+        }
         val operatingCode = fieldCode(operatingAirline, 2, 3)
         val digits = numberPart(flightDigits) // without a code still being typed in it ("XX", no digits yet)
 
@@ -703,22 +721,12 @@ fun FlightFormScreen(
             flightReason = flightReason,
             notes = notes.trim(),
             dataSource = dataSource.trim(),
-            depHour = localDep?.div(60) ?: -1,
-            depMinute = localDep?.rem(60) ?: -1,
-            depLocalDate = localDep?.let { day(FlightTimes.Kind.SCHEDULED_DEPARTURE).takeIf { it != shownFlightDate } },
-            arrHour = localArr?.div(60) ?: -1,
-            arrMinute = localArr?.rem(60) ?: -1,
-            arrLocalDate = localArr?.let { day(FlightTimes.Kind.SCHEDULED_ARRIVAL) },
             depUtc = utc(FlightTimes.Kind.SCHEDULED_DEPARTURE),
             arrUtc = utc(FlightTimes.Kind.SCHEDULED_ARRIVAL),
             actualDepUtc = utc(FlightTimes.Kind.ACTUAL_DEPARTURE),
             actualArrUtc = utc(FlightTimes.Kind.ACTUAL_ARRIVAL),
             takeoffUtc = utc(FlightTimes.Kind.TAKEOFF),
             landingUtc = utc(FlightTimes.Kind.LANDING),
-            actualDepLocal = localWall(FlightTimes.Kind.ACTUAL_DEPARTURE),
-            actualArrLocal = localWall(FlightTimes.Kind.ACTUAL_ARRIVAL),
-            takeoffLocal = localWall(FlightTimes.Kind.TAKEOFF),
-            landingLocal = localWall(FlightTimes.Kind.LANDING),
             depTerminal = depTerminal.trim(),
             depGate = depGate.trim().uppercase(Locale.ROOT),
             depRunway = depRunway.trim().uppercase(Locale.ROOT),
@@ -729,7 +737,7 @@ fun FlightFormScreen(
             bookingReference = booking.trim().uppercase(Locale.ROOT),
             payments = payments,
             cancelled = cancelled,
-            divertedTo = fieldCode(divertedTo).ifEmpty { divertedTo.trim().uppercase(Locale.ROOT) },
+            divertedTo = airportFieldCode(divertedTo, ref), // a known airport's code, or none
             operatingAirlineCode = operatingCode,
             operatingAirlineName = if (operatingCode.isEmpty()) operatingAirline.trim() else "",
             operatingFlightNumber = operatingNumber,
@@ -758,25 +766,20 @@ fun FlightFormScreen(
                 kept = kept.copy(operatingAirlineCode = editing.operatingAirlineCode, operatingAirlineName = editing.operatingAirlineName)
                 if (operatingDigits == operatingDigitsShown) kept = kept.copy(operatingFlightNumber = editing.operatingFlightNumber)
             }
-            // A time left as it was, at an airport left as it was, keeps exactly what it held: its UTC instant, or a local
-            // time still waiting for its airport's zone (read again from its clock it could move by an hour across a
-            // daylight-saving change, or change kind).
+            // A time left as it was, at an airport left as it was, keeps exactly its UTC instant (read again from its
+            // clock it could move by an hour across a daylight-saving change).
             fun same(kind: FlightTimes.Kind) = flightDate == editing.flightDate &&
                 times[kind.ordinal] == timesAtStart[kind.ordinal] && shownDates[kind.ordinal] == datesAtStart[kind.ordinal] &&
                 (if (kind.departureSide) dep == depShown else arr == arrShown)
-            if (same(FlightTimes.Kind.SCHEDULED_DEPARTURE)) {
-                kept = kept.copy(depUtc = editing.depUtc, depHour = editing.depHour, depMinute = editing.depMinute, depLocalDate = editing.depLocalDate)
-            }
-            if (same(FlightTimes.Kind.SCHEDULED_ARRIVAL)) {
-                kept = kept.copy(arrUtc = editing.arrUtc, arrHour = editing.arrHour, arrMinute = editing.arrMinute, arrLocalDate = editing.arrLocalDate)
-            }
-            if (same(FlightTimes.Kind.ACTUAL_DEPARTURE)) kept = kept.copy(actualDepUtc = editing.actualDepUtc, actualDepLocal = editing.actualDepLocal)
-            if (same(FlightTimes.Kind.ACTUAL_ARRIVAL)) kept = kept.copy(actualArrUtc = editing.actualArrUtc, actualArrLocal = editing.actualArrLocal)
-            if (same(FlightTimes.Kind.TAKEOFF)) kept = kept.copy(takeoffUtc = editing.takeoffUtc, takeoffLocal = editing.takeoffLocal)
-            if (same(FlightTimes.Kind.LANDING)) kept = kept.copy(landingUtc = editing.landingUtc, landingLocal = editing.landingLocal)
-            // A given duration (typed, or from a file; not the app's estimate) stays while the date, the airports and
-            // every time are as they were: the form has no field for it, so it would otherwise be estimated afresh.
-            if (!editing.durationEstimated && editing.durationMinutes > 0 && FlightTimes.Kind.entries.all { same(it) }) {
+            if (same(FlightTimes.Kind.SCHEDULED_DEPARTURE)) kept = kept.copy(depUtc = editing.depUtc)
+            if (same(FlightTimes.Kind.SCHEDULED_ARRIVAL)) kept = kept.copy(arrUtc = editing.arrUtc)
+            if (same(FlightTimes.Kind.ACTUAL_DEPARTURE)) kept = kept.copy(actualDepUtc = editing.actualDepUtc)
+            if (same(FlightTimes.Kind.ACTUAL_ARRIVAL)) kept = kept.copy(actualArrUtc = editing.actualArrUtc)
+            if (same(FlightTimes.Kind.TAKEOFF)) kept = kept.copy(takeoffUtc = editing.takeoffUtc)
+            if (same(FlightTimes.Kind.LANDING)) kept = kept.copy(landingUtc = editing.landingUtc)
+            // A given duration (a file's; the app's estimate isn't kept) stays while the date, the airports and every
+            // time are as they were: the form has no field for it, so it would otherwise be gone.
+            if (editing.durationMinutes > 0 && FlightTimes.Kind.entries.all { same(it) }) {
                 kept = kept.copy(durationMinutes = editing.durationMinutes)
             }
             kept
@@ -902,7 +905,11 @@ fun FlightFormScreen(
         }
         else -> (price.isBlank() || parseAmount(price) != null) && (priceCurrency.isBlank() || currencyCode().isNotEmpty())
     }
-    val canSave = airportFieldCode(dep, ref).isNotBlank() && airportFieldCode(arr, ref).isNotBlank() && paymentsOk
+    // Only airports the app knows (each with its time zone); until the reference data is read, none is.
+    val depKnown = airportOf(dep) != null
+    val arrKnown = airportOf(arr) != null
+    val divertedKnown = divertedTo.isBlank() || airportOf(divertedTo) != null
+    val canSave = depKnown && arrKnown && divertedKnown && paymentsOk
     Scaffold(
         topBar = {
             ScreenTopBar(
@@ -967,8 +974,11 @@ fun FlightFormScreen(
                 AutoCompleteField("Airline", airline, { airline = it }, airlineOpts, Modifier.fillMaxWidth())
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        AutoCompleteField("From", dep, { dep = it }, airportOpts)
-                        AutoCompleteField("To", arr, { arr = it }, airportOpts)
+                        val unknown = "Not a known airport code"
+                        AutoCompleteField("From", dep, { dep = it }, airportOpts,
+                            isError = ref != null && dep.isNotBlank() && !depKnown, supportingText = unknown.takeIf { ref != null && dep.isNotBlank() && !depKnown })
+                        AutoCompleteField("To", arr, { arr = it }, airportOpts,
+                            isError = ref != null && arr.isNotBlank() && !arrKnown, supportingText = unknown.takeIf { ref != null && arr.isNotBlank() && !arrKnown })
                     }
                     IconButton(onClick = { val d = dep; dep = arr; arr = d }) {
                         Icon(Icons.Default.SwapVert, contentDescription = "Swap the airports", tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1164,7 +1174,8 @@ fun FlightFormScreen(
                 )
                 CheckRow("Cancelled", cancelled, { cancelled = it },
                     info = "Cancelled flights stay in the list but are left out of statistics and the map.")
-                AutoCompleteField("Diverted to", divertedTo, { divertedTo = it }, airportOpts)
+                AutoCompleteField("Diverted to", divertedTo, { divertedTo = it }, airportOpts,
+                    isError = ref != null && !divertedKnown, supportingText = "Not a known airport code".takeIf { ref != null && !divertedKnown })
             }
             FoldedSection(
                 "Notes and data source",

@@ -163,10 +163,11 @@ object Format {
         return if (text != "—" && FlightTimes.isEstimated(f, kind)) "~$text" else text
     }
 
-    /** The flight's duration, with "~" in front when it is an estimate ([FlightTimes.durationEstimated]). */
+    /** The flight's duration ([FlightTimes.duration]), with "~" in front when it is an estimate; "—" without one. */
     fun flightDuration(f: Flight): String {
-        val text = duration(f.durationMinutes)
-        return if (text != "—" && FlightTimes.durationEstimated(f)) "~$text" else text
+        val d = FlightTimes.duration(f) ?: return "—"
+        val text = duration(d.minutes)
+        return if (text != "—" && d.estimated) "~$text" else text
     }
 
     /** "25 m late", "10 m early", "on time". */
@@ -198,22 +199,20 @@ object Format {
     }
 
     /**
-     * A time in the zone the user chose is shown bare. One that can't be: in local mode a UTC time ("09:55 UTC"), in
-     * UTC mode a local one ("10:55 local"), when the airport's UTC offset is unknown.
+     * A time in the zone the user chose is shown bare. One that can't be, in local mode a UTC time ("09:55 UTC"): its
+     * airport's UTC offset isn't known yet (the reference data still being read).
      */
     private fun clockShort(c: FlightTimes.Clock?): String = when {
         c == null -> "—"
         c.utc == (Units.time == TimeMode.UTC) -> clock(c)
-        c.utc -> clock(c) + " UTC"
-        else -> clock(c) + " local"
+        else -> clock(c) + " UTC"
     }
 
-    /** With the zone: "10:55 · UTC+01:00", "07:15+1 · UTC", "10:55 · local, UTC offset unknown". */
+    /** With the zone: "10:55 · UTC+01:00", "07:15+1 · UTC". */
     private fun clockDetail(c: FlightTimes.Clock?): String = when {
         c == null -> "—"
         c.utc -> clock(c) + " · UTC"
-        c.offsetMinutes == null -> clock(c) + " · local, UTC offset unknown"
-        else -> clock(c) + " · " + utcOffset(c.offsetMinutes)
+        else -> clock(c) + " · " + utcOffset(c.offsetMinutes ?: 0)
     }
 
     /** Words that already name a terminal or a part of one: a terminal whose value contains one is shown as typed. */

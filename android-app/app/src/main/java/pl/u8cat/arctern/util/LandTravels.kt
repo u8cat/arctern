@@ -5,6 +5,7 @@ import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.FlightTimes
 import pl.u8cat.arctern.data.LandTravel
 import pl.u8cat.arctern.data.ReferenceData
+import pl.u8cat.arctern.data.TaxiTimes
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
@@ -144,10 +145,10 @@ object LandTravels {
      * the airport [code] (IATA or ICAO) when one arrived there, else of any; null when none has arrived by then. A
      * journey by land most often starts from where a flight landed.
      */
-    fun startNear(flights: List<Flight>, code: String, now: Long): Long? {
+    fun startNear(flights: List<Flight>, code: String, now: Long, taxi: TaxiTimes = ReferenceData.loaded()?.taxiTimes ?: TaxiTimes()): Long? {
         // Left first: a flight with only a date would otherwise count as arrived in its date's first hours ([arrival]).
         val arrived = flights.filter { !it.cancelled && FlightTimes.departedBy(it, now) }
-            .mapNotNull { f -> arrival(f).takeIf { it <= now }?.let { f to it } }
+            .mapNotNull { f -> arrival(f, taxi).takeIf { it <= now }?.let { f to it } }
         val c = code.trim().uppercase(Locale.ROOT)
         val there = if (c.isEmpty()) emptyList() else arrived.filter { (f, _) ->
             f.arrivalIata.equals(c, ignoreCase = true) || f.arrivalIcao.equals(c, ignoreCase = true)
@@ -183,7 +184,10 @@ object LandTravels {
         else "This land travel ends at ${i.at}, but the $leg after it ${if (i.flight != null) "leaves from" else "starts at"} ${i.there}."
     }
 
-    /** When [f] arrived: at the gate, else landed, else as planned, else its departure plus its duration (as the passport has it). */
-    private fun arrival(f: Flight): Long =
-        f.actualArrUtc ?: f.landingUtc ?: f.arrUtc ?: (FlightTimes.departureOrDate(f) + f.durationMinutes * MINUTE)
+    /**
+     * When [f] arrived: at the gate, else landed, else as planned, else its departure plus its duration (a file's, else
+     * estimated from its distance: [FlightTimes.duration]; as the passport has it).
+     */
+    private fun arrival(f: Flight, taxi: TaxiTimes): Long =
+        f.actualArrUtc ?: f.landingUtc ?: f.arrUtc ?: (FlightTimes.departureOrDate(f) + (FlightTimes.duration(f, taxi)?.minutes ?: 0) * MINUTE)
 }

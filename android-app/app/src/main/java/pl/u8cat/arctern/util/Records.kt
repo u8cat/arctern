@@ -44,7 +44,6 @@ object Records {
 
     fun of(flights: List<Flight>, ref: ReferenceData?): All {
         val withDistance = flights.filter { it.distance > 0 }
-        val withTime = flights.filter { it.durationMinutes > 0 }
         // Average speed in the air: over the time from takeoff to landing, else estimated from the actual or (unless they
         // are only estimates) planned times, as on each flight's details. Along a track, the distance flown; without
         // one, the displacement with DESNZ's 8% for the longer route, as for CO₂ — an estimate either way.
@@ -69,7 +68,8 @@ object Records {
             }
         }
         val distances = withDistance.map { FlightRecord(it, it.distance) }
-        val times = withTime.map { FlightRecord(it, it.durationMinutes.toDouble(), FlightTimes.durationEstimated(it)) }
+        // Measured, else a file's, else estimated from the distance ("~"), as each flight shows it.
+        val times = flights.mapNotNull { f -> FlightTimes.duration(f, taxi)?.takeIf { it.minutes > 0 }?.let { FlightRecord(f, it.minutes.toDouble(), it.estimated) } }
         return All(
             longestDistance = distances.top(most = true),
             shortestDistance = distances.top(most = false),

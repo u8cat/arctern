@@ -400,12 +400,12 @@ private enum class Step(val label: String, val departing: Boolean) {
         AT_GATE -> f.actualArrUtc
     }
 
-    /** [f] with [t] as this time (null: none), its local clock waiting for a zone cleared. */
+    /** [f] with [t] as this time (null: none). */
     fun into(f: Flight, t: Long?): Flight = when (this) {
-        LEFT -> f.copy(actualDepUtc = t, actualDepLocal = null)
-        TOOK_OFF -> f.copy(takeoffUtc = t, takeoffLocal = null)
-        LANDED -> f.copy(landingUtc = t, landingLocal = null)
-        AT_GATE -> f.copy(actualArrUtc = t, actualArrLocal = null)
+        LEFT -> f.copy(actualDepUtc = t)
+        TOOK_OFF -> f.copy(takeoffUtc = t)
+        LANDED -> f.copy(landingUtc = t)
+        AT_GATE -> f.copy(actualArrUtc = t)
     }
 
     /** The UTC offset of the airport where it happens ([offsetOf]). */
@@ -574,7 +574,7 @@ private fun Departs(f: Flight, note: FlightNote?, departs: Long?, c: HeroColors,
     val late = shift != 0
     val tint = if (late) Color(0xFFFDE68A) else c.muted
     val text = when {
-        departs == null -> "Departs " + Format.dateShort(f.depLocalDate ?: f.flightDate)
+        departs == null -> "Departs " + Format.dateShort(f.flightDate)
         late -> "Departs ${clockAt(departs, offsetOf(f, true), f)} · " + Format.delay(shift)
         // A time only the user gave, with none planned: expected, not "as planned".
         planned == null && note?.departs != null -> "Departs ${clockAt(departs, offsetOf(f, true), f)} · expected"

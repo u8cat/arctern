@@ -79,7 +79,7 @@ data class StatsView(
                 yearCounts = Stats.yearCounts(flights),
                 monthlyCounts = if (year == 0) Stats.monthlyCountsAll(taken) else Stats.monthlyCounts(taken, year),
                 weekdayCounts = Stats.weekdayCounts(flights),
-                overall = Stats.overall(flights),
+                overall = Stats.overall(flights, taxi),
                 airTotal = TimeStats.airTotal(flights, taxi),
             )
         }
@@ -197,7 +197,7 @@ internal object StatsViews {
             yearCounts = if (counts.isEmpty()) emptyList() else (counts.keys.min()..counts.keys.max()).map { it to (counts[it] ?: 0) },
             monthlyCounts = monthly,
             weekdayCounts = weekdays,
-            overall = Stats.overall(flights),
+            overall = Stats.overall(flights, ref?.taxiTimes ?: TaxiTimes()),
             airTotal = air,
         )
     }

@@ -39,22 +39,27 @@ abstract class AppDatabase : RoomDatabase() {
         internal const val CONNECTIONS_PENDING = "connectionsPending"
 
         /**
-         * In [DATA_UPDATES]: the durations stored before v7, which don't say whether the app estimated them, wait to be
-         * judged once by their values (Enricher.refreshDerived with `legacy`, run by the view model's start-up pass).
+         * In [DATA_UPDATES], set by an earlier 0.1.8 build: its flags of the durations it estimated were still to be set by
+         * judging the older ones by value. The update ([UtcUpgrade]) then judges every duration by value, and removes it.
          */
         internal const val DURATIONS_PENDING = "durationsPending"
 
-        /** Flights' [Flight.durationEstimated], as Room declares it (no default of Room's own, so any is accepted). */
-        internal const val ADD_DURATION_ESTIMATED = "ALTER TABLE flights ADD COLUMN durationEstimated INTEGER NOT NULL DEFAULT 0"
+        /**
+         * In [DATA_UPDATES], from 0.1.8's update ([UtcUpgrade]) until the one-time message about it is closed: how many
+         * flights it took out, the name of their backup in `filesDir/`[UtcUpgrade.REMOVED_DIR], and their airports' codes
+         * the reference data doesn't know (", "-separated).
+         */
+        internal const val REMOVED_COUNT = "removedFlights"
+        internal const val REMOVED_FILE = "removedFlightsFile"
+        internal const val REMOVED_CODES = "removedFlightsAirports"
 
-        /** Sets [DURATIONS_PENDING], for the durations stored so far. */
-        private fun judgeDurations(context: Context) =
-            context.getSharedPreferences(DATA_UPDATES, Context.MODE_PRIVATE).edit(commit = true) { putBoolean(DURATIONS_PENDING, true) }
+        /** In [DATA_UPDATES]: the ids of the flights [UtcUpgrade] took out whose track files go once the database is open. */
+        internal const val REMOVED_TRACKS = "removedFlightsTracks"
 
         /**
-         * v2 (app 0.1.1): seat type and flight reason; times stored in UTC (existing local times stay in depHour/arrHour
-         * until the view model converts them with the airports' time zones, see FlightTimes.resolve, which needs the
-         * reference data); `confirmed`, the user's override of ⚠️ warnings; actual times, gates, terminals, runways, belt,
+         * v2 (app 0.1.1): seat type and flight reason; times stored in UTC (existing local times stayed in depHour/arrHour
+         * until the view model converted them with the airports' time zones, which needs the reference data; since v7
+         * [UtcUpgrade] does); `confirmed`, the user's override of ⚠️ warnings; actual times, gates, terminals, runways, belt,
          * booking, price, status, codeshare, estimated scheduled times, the date of a scheduled arrival still waiting
          * for its time zone; GPX/KML tracks; `purchaseDate`; `grouped`, a flight connected to the one before it (see
          * util/Groups). The connection rule needs the times in UTC, which they aren't yet, so the flights already logged
@@ -176,17 +181,15 @@ abstract class AppDatabase : RoomDatabase() {
         }
 
         /**
-         * v7 (app 0.1.8): `land_travels`, the journeys by land the user records (see [LandTravel]); `flights`'
-         * `durationEstimated`, whether the app estimated a flight's duration. Nothing said so before, so the durations
-         * already stored are judged once by their values ([DURATIONS_PENDING]). Any other change to the schema in 0.1.8
-         * goes in here too: one database version per app version. The table's statement is Room's own, the column is
-         * of the type Room gives it.
+         * v7 (app 0.1.8): `land_travels`, the journeys by land the user records (see [LandTravel]); every flight's times in
+         * UTC, its airports known, a duration kept only as given, and `flights` built anew without the local times'
+         * columns ([UtcUpgrade], which waits for the reference data). Any other change to the schema in 0.1.8 goes in here
+         * too: one database version per app version. The statements are Room's own.
          */
         private fun migration6To7(context: Context) = object : Migration(6, 7) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(CREATE_LAND_TRAVELS)
-                db.execSQL(ADD_DURATION_ESTIMATED)
-                judgeDurations(context)
+                UtcUpgrade.upgrade(context, supportSql(db))
             }
         }
 
@@ -241,9 +244,10 @@ abstract class AppDatabase : RoomDatabase() {
         }
 
         /**
-         * A v7 database whose flights lack `durationEstimated` gets the column and the one-time judging of its durations,
-         * as [migration6To7] gives them; Room then checks its schema anew instead of its recorded identity. Any other
-         * database is left as it is. True when the database is v7 with the column (now or already).
+         * A v7 database of an earlier 0.1.8 build, whose flights still have the columns of local times (and maybe the
+         * duration's flag), gets [UtcUpgrade] as [migration6To7] gives it (`land_travels` too, should it lack them); Room
+         * then checks its schema anew instead of its recorded identity. Any other database is left as it is. True when
+         * the database is v7 without those columns (now or already).
          */
         private fun upgradeV7(context: Context): Boolean {
             val file = context.getDatabasePath("arctern.db")
@@ -251,13 +255,15 @@ abstract class AppDatabase : RoomDatabase() {
             return runCatching {
                 android.database.sqlite.SQLiteDatabase.openDatabase(file.path, null, android.database.sqlite.SQLiteDatabase.OPEN_READWRITE).use { db ->
                     if (db.version != 7) return@use false
-                    val columns = db.rawQuery("PRAGMA table_info(`flights`)", null).use { c -> buildSet { while (c.moveToNext()) add(c.getString(1)) } }
-                    if (columns.isEmpty()) return@use false
-                    if ("durationEstimated" in columns) return@use true
-                    // Before the column: ended in between, the durations are still judged (once more, if need be: harmless).
-                    judgeDurations(context)
+                    val sql = object : Sql {
+                        override fun exec(sql: String, args: Array<Any?>) = if (args.isEmpty()) db.execSQL(sql) else db.execSQL(sql, args)
+                        override fun query(sql: String, args: Array<Any?>) = db.rawQuery(sql, args.map { it?.toString() }.toTypedArray())
+                    }
+                    if (sql.columns("flights").isEmpty()) return@use false
+                    if (!UtcUpgrade.needed(sql)) return@use true
                     db.transaction {
-                        execSQL(ADD_DURATION_ESTIMATED)
+                        execSQL(CREATE_LAND_TRAVELS)
+                        UtcUpgrade.upgrade(context, sql)
                         execSQL("DROP TABLE IF EXISTS room_master_table")
                     }
                     true
@@ -266,10 +272,11 @@ abstract class AppDatabase : RoomDatabase() {
         }
 
         /**
-         * In [DATA_UPDATES]: [upgradeV6] and [upgradeV7] found the database v7 with every column, so they aren't run
-         * again (each opens the database): it never goes back to v6, nor loses the column.
+         * In [DATA_UPDATES]: [upgradeV6] and [upgradeV7] found the database v7 with today's flights, so they aren't run
+         * again (each opens the database): it never goes back. Not the key of earlier 0.1.8 builds ("schemaChecked7"), set
+         * before their flights lost the local times.
          */
-        private const val SCHEMA_CHECKED = "schemaChecked7"
+        private const val SCHEMA_CHECKED = "schemaChecked7Utc"
 
         fun get(context: Context): AppDatabase =
             instance ?: synchronized(this) {
@@ -277,7 +284,7 @@ abstract class AppDatabase : RoomDatabase() {
                     val prefs = context.applicationContext.getSharedPreferences(DATA_UPDATES, Context.MODE_PRIVATE)
                     if (!prefs.getBoolean(SCHEMA_CHECKED, false)) {
                         upgradeV6(context.applicationContext)
-                        if (upgradeV7(context.applicationContext)) prefs.edit { putBoolean(SCHEMA_CHECKED, true) }
+                        if (upgradeV7(context.applicationContext)) prefs.edit { putBoolean(SCHEMA_CHECKED, true); remove("schemaChecked7") }
                     }
                     Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "arctern.db")
                         .addMigrations(
@@ -287,6 +294,11 @@ abstract class AppDatabase : RoomDatabase() {
                         .addCallback(object : Callback() {
                             override fun onCreate(db: SupportSQLiteDatabase) {
                                 Payee.INSERT_BUILT_IN.forEach(db::execSQL)
+                            }
+
+                            // After the update has taken flights out, their track files go (the backup keeps them).
+                            override fun onOpen(db: SupportSQLiteDatabase) {
+                                runCatching { UtcUpgrade.deleteRemovedTracks(context.applicationContext) }
                             }
                         })
                         .build()

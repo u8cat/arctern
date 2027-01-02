@@ -82,9 +82,7 @@ class LandTravel018Test {
         val text = impl.readText()
         assertTrue("Room makes land_travels otherwise", text.contains("connection.execSQL(\"${AppDatabase.CREATE_LAND_TRAVELS}\")"))
         assertTrue("the database isn't version 7", text.contains("RoomOpenDelegate(7,"))
-        // The same migration adds flights' durationEstimated, as Room declares it (DurationFlag018Test has the details).
-        assertTrue("Room declares durationEstimated otherwise", text.contains("`durationEstimated` INTEGER NOT NULL"))
-        assertTrue(AppDatabase.ADD_DURATION_ESTIMATED.startsWith("ALTER TABLE flights ADD COLUMN durationEstimated INTEGER NOT NULL "))
+        // The same migration builds flights anew (UtcUpgrade018Test has the details).
     }
 
     @Test

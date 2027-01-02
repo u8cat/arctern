@@ -34,40 +34,31 @@ object FlightFields {
     /** An instant to the minute: times written to the minute (exports) match those with seconds (tracks). */
     private fun minute(millis: Long): String = Math.floorDiv(millis, 60_000L).toString()
 
-    private fun departure(f: Flight): String =
-        f.depUtc?.let(::minute) ?: if (f.depHour >= 0) "local ${f.depLocalDate ?: f.flightDate} ${f.depHour}:${f.depMinute}" else ""
+    private fun departure(f: Flight): String = f.depUtc?.let(::minute) ?: ""
 
-    private fun arrival(f: Flight): String =
-        f.arrUtc?.let(::minute) ?: if (f.arrHour >= 0) "local ${f.arrLocalDate ?: ""} ${f.arrHour}:${f.arrMinute}" else ""
+    private fun arrival(f: Flight): String = f.arrUtc?.let(::minute) ?: ""
 
     /**
-     * With both times known the duration follows from them, so it is not compared on its own. Only its minutes are
-     * compared: the same duration estimated on one side and given on the other is no conflict, and the side that is
-     * kept keeps its mark ([Flight.durationEstimated], copied with the minutes).
+     * A duration a file gave: with both times known the duration follows from them, so it is not compared on its own
+     * (nor is the app's estimate from the distance, which is never kept).
      */
     private fun duration(f: Flight): String =
         if (FlightTimes.minutesBetween(f) != null) "" else f.durationMinutes.takeIf { it > 0 }?.toString() ?: ""
 
-    /** An actual time: its UTC instant, or the local date and time still waiting for the airport's zone. */
-    private fun time(utc: (Flight) -> Long?, local: (Flight) -> Long?, set: Flight.(Long?, Long?) -> Flight) =
-        Part({ utc(it)?.let(::minute) ?: local(it)?.let { m -> "local ${minute(m)}" } ?: "" }, { to, from -> to.set(utc(from), local(from)) })
+    /** An actual time: its UTC instant. */
+    private fun time(utc: (Flight) -> Long?, set: Flight.(Long?) -> Flight) =
+        Part({ utc(it)?.let(::minute) ?: "" }, { to, from -> to.set(utc(from)) })
 
     val all: List<Field> = listOf(
         Field(Key.DEPARTURE, "Scheduled departure", listOf(
-            Part(::departure) { to, from ->
-                to.copy(flightDate = from.flightDate, depHour = from.depHour, depMinute = from.depMinute,
-                    depLocalDate = from.depLocalDate, depUtc = from.depUtc, depUtcOffset = from.depUtcOffset)
-            },
+            Part(::departure) { to, from -> to.copy(flightDate = from.flightDate, depUtc = from.depUtc, depUtcOffset = from.depUtcOffset) },
             Part({ if (it.scheduledEstimated) "estimated" else "" }, { to, from -> to.copy(scheduledEstimated = from.scheduledEstimated) }),
         )),
-        Field(Key.ACTUAL_DEPARTURE, "Actual departure", listOf(time(Flight::actualDepUtc, Flight::actualDepLocal) { u, l -> copy(actualDepUtc = u, actualDepLocal = l) })),
-        Field(Key.TAKEOFF, "Takeoff", listOf(time(Flight::takeoffUtc, Flight::takeoffLocal) { u, l -> copy(takeoffUtc = u, takeoffLocal = l) })),
-        Field(Key.LANDING, "Landing", listOf(time(Flight::landingUtc, Flight::landingLocal) { u, l -> copy(landingUtc = u, landingLocal = l) })),
-        Field(Key.ARRIVAL, "Scheduled arrival", listOf(Part(::arrival) { to, from ->
-            to.copy(arrHour = from.arrHour, arrMinute = from.arrMinute, arrUtc = from.arrUtc, arrUtcOffset = from.arrUtcOffset,
-                arrLocalDate = from.arrLocalDate)
-        })),
-        Field(Key.ACTUAL_ARRIVAL, "Actual arrival", listOf(time(Flight::actualArrUtc, Flight::actualArrLocal) { u, l -> copy(actualArrUtc = u, actualArrLocal = l) })),
+        Field(Key.ACTUAL_DEPARTURE, "Actual departure", listOf(time(Flight::actualDepUtc) { copy(actualDepUtc = it) })),
+        Field(Key.TAKEOFF, "Takeoff", listOf(time(Flight::takeoffUtc) { copy(takeoffUtc = it) })),
+        Field(Key.LANDING, "Landing", listOf(time(Flight::landingUtc) { copy(landingUtc = it) })),
+        Field(Key.ARRIVAL, "Scheduled arrival", listOf(Part(::arrival) { to, from -> to.copy(arrUtc = from.arrUtc, arrUtcOffset = from.arrUtcOffset) })),
+        Field(Key.ACTUAL_ARRIVAL, "Actual arrival", listOf(time(Flight::actualArrUtc) { copy(actualArrUtc = it) })),
         Field(Key.FLIGHT_NUMBER, "Flight number", listOf(text(Flight::flightNumber, { copy(flightNumber = it) }, ::code))),
         Field(Key.AIRLINE, "Airline", listOf(
             text(Flight::airlineIata, { copy(airlineIata = it) }, ::code),
@@ -111,9 +102,7 @@ object FlightFields {
         )),
         Field(Key.NOTES, "Notes", listOf(text(Flight::notes, { copy(notes = it) }, String::trim))),
         Field(Key.DATA_SOURCE, "Data source", listOf(text(Flight::dataSource, { copy(dataSource = it) }, String::trim))),
-        Field(Key.DURATION, "Duration", listOf(Part(::duration) { to, from ->
-            to.copy(durationMinutes = from.durationMinutes, durationEstimated = from.durationEstimated)
-        })),
+        Field(Key.DURATION, "Duration", listOf(Part(::duration) { to, from -> to.copy(durationMinutes = from.durationMinutes) })),
     )
 
     /** Fields where the two flights differ at all, including where only one of them has a value. */

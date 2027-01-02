@@ -70,10 +70,8 @@ class LandTravelReview018Test {
         val dateOnly = flight("f", "AMS", "LHR", null, day = "2025-03-14")
         val train = byLand("l", "BRU", "AMS", "2025-03-14T08:00:00Z", "2025-03-14T10:00:00Z")
         assertEquals(emptyMap<String, Any>(), Connections.landIssues(listOf(dateOnly), listOf(train), ref))
-        // A day before counts too, and local times whose zone isn't known are no better than a date.
+        // A day before counts too.
         assertEquals(emptyMap<String, Any>(), Connections.landIssues(listOf(dateOnly.copy(flightDate = date("2025-03-13"))), listOf(train), ref))
-        val localOnly = dateOnly.copy(depHour = 9, depMinute = 0)
-        assertEquals(emptyMap<String, Any>(), Connections.landIssues(listOf(localOnly), listOf(train), ref))
         // Two days before, it came first: checked.
         val earlier = dateOnly.copy(flightDate = date("2025-03-12"))
         assertEquals(listOf(LandIssue(true, "BRU", "LHR", earlier)), Connections.landIssues(listOf(earlier), listOf(train)).getValue("l"))

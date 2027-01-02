@@ -3,6 +3,7 @@ package pl.u8cat.arctern.util
 import pl.u8cat.arctern.data.Flight
 import pl.u8cat.arctern.data.FlightTimes
 import pl.u8cat.arctern.data.ReferenceData
+import pl.u8cat.arctern.data.TaxiTimes
 import pl.u8cat.arctern.util.Format
 import java.util.Locale
 
@@ -25,7 +26,8 @@ data class OverallStats(
 
 object Stats {
 
-    fun overall(flights: List<Flight>): OverallStats {
+    /** [taxi]: the taxi times a duration estimated from the distance takes ([FlightTimes.duration]). */
+    fun overall(flights: List<Flight>, taxi: TaxiTimes = TaxiTimes()): OverallStats {
         val airlines = HashSet<String>()
         val countries = HashSet<String>()
         val airports = HashSet<String>()
@@ -39,7 +41,7 @@ object Stats {
             names.departure(f).takeIf { it.isNotEmpty() }?.let { airports.add(it) }
             names.arrival(f).takeIf { it.isNotEmpty() }?.let { airports.add(it) }
             distance += f.distance
-            duration += f.durationMinutes
+            duration += FlightTimes.duration(f, taxi)?.minutes ?: 0
         }
         return OverallStats(
             totalFlights = flights.size,
@@ -294,8 +296,8 @@ object Stats {
     fun averageDistance(flights: List<Flight>): Double =
         if (flights.isEmpty()) 0.0 else flights.sumOf { it.distance } / flights.size
 
-    fun averageDurationMinutes(flights: List<Flight>): Int =
-        if (flights.isEmpty()) 0 else flights.sumOf { it.durationMinutes } / flights.size
+    fun averageDurationMinutes(flights: List<Flight>, taxi: TaxiTimes = TaxiTimes()): Int =
+        if (flights.isEmpty()) 0 else flights.sumOf { FlightTimes.duration(it, taxi)?.minutes ?: 0 } / flights.size
 
     fun busiestYear(flights: List<Flight>): Pair<Int, Int>? {
         val m = HashMap<Int, Int>()

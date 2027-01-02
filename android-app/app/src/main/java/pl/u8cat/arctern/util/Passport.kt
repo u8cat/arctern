@@ -388,10 +388,13 @@ object Passport {
      * recorded), and at the last leg's arrival airport until [until] (the year's end or now). The legs themselves (in the
      * air, on the road) count nowhere. Only the book's own legs: no other year's change it.
      */
-    internal fun waits(flights: List<Flight>, names: Stats.AirportNames, from: Long, until: Long, land: List<LandTravel> = emptyList()): List<Wait> {
+    internal fun waits(
+        flights: List<Flight>, names: Stats.AirportNames, from: Long, until: Long, land: List<LandTravel> = emptyList(), taxi: TaxiTimes = TaxiTimes(),
+    ): List<Wait> {
         val legs = (flights.map { f ->
             val leftAt = FlightTimes.departureOrDate(f)
-            Leg(names.departure(f), leftAt, names.arrival(f), f.actualArrUtc ?: f.landingUtc ?: f.arrUtc ?: (leftAt + f.durationMinutes * 60_000L))
+            // Without an arrival, its duration after it left: a file's, else estimated from its distance ([taxi]).
+            Leg(names.departure(f), leftAt, names.arrival(f), f.actualArrUtc ?: f.landingUtc ?: f.arrUtc ?: (leftAt + (FlightTimes.duration(f, taxi)?.minutes ?: 0) * 60_000L))
         } + land.map { Leg(names.of(it.departureIata, it.departureIcao), it.departureUtc, names.of(it.arrivalIata, it.arrivalIcao), maxOf(it.departureUtc, it.arrivalUtc)) })
             .sortedBy { it.leaves }
         val first = legs.firstOrNull() ?: return emptyList()
@@ -450,7 +453,7 @@ object Passport {
             if (code.isNotEmpty() && end > start) stays[code] = (stays[code] ?: 0L) + (end - start)
         }
         val places = Places(ref)
-        val waits = withMinimalStays(withSameCityStays(waits(flights, names, from, until, land), places), places)
+        val waits = withMinimalStays(withSameCityStays(waits(flights, names, from, until, land, ref?.taxiTimes ?: TaxiTimes()), places), places)
         val share = splits(waits).share
         waits.forEachIndexed { i, w ->
             if (w.at == w.next) add(w.at, w.start, w.end)

@@ -74,7 +74,8 @@ internal fun fieldValue(key: FlightFields.Key, f: Flight): String {
         FlightFields.Key.REASON -> f.flightReason
         FlightFields.Key.NOTES -> f.notes
         FlightFields.Key.DATA_SOURCE -> f.dataSource
-        FlightFields.Key.DURATION -> Format.flightDuration(f).takeIf { it != "—" }.orEmpty() // "~" on an estimate
+        // The duration a file gave, as compared (the app's estimate is no value of the flight's).
+        FlightFields.Key.DURATION -> f.durationMinutes.takeIf { it > 0 && FlightTimes.minutesBetween(f) == null }?.let { Format.duration(it) }.orEmpty()
         FlightFields.Key.ACTUAL_DEPARTURE -> Format.timeShort(f, FlightTimes.Kind.ACTUAL_DEPARTURE).takeIf { it != "—" }.orEmpty()
         FlightFields.Key.TAKEOFF -> Format.timeShort(f, FlightTimes.Kind.TAKEOFF).takeIf { it != "—" }.orEmpty()
         FlightFields.Key.LANDING -> Format.timeShort(f, FlightTimes.Kind.LANDING).takeIf { it != "—" }.orEmpty()
