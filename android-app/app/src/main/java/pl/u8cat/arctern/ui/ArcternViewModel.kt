@@ -705,6 +705,17 @@ class ArcternViewModel(application: Application) : AndroidViewModel(application)
         combine(pastFlights, refData, snapshotFlow { CardSettings.codeshare }) { list, ref, codeshare -> Milestones.of(list, ref, codeshare) }
         .flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    /** The statistics' and passports' cache, kept up to date in the background after each change ([LogbookCache]). */
+    val logbookCache = pl.u8cat.arctern.util.LogbookCache(application)
+
+    /** What the statistics and passports are worked out from now; null until the reference data is read. */
+    val logbookInputs: StateFlow<pl.u8cat.arctern.util.LogbookInputs?> =
+        logbookCache.inputsOf(pastFlights, aircraft, refData, landTravels, now).stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    init {
+        logbookCache.follow(viewModelScope, logbookInputs)
+    }
+
     /**
      * Loads the kept exchange rates when prices are converted, and downloads new ones when the service is on and the
      * last download is old.

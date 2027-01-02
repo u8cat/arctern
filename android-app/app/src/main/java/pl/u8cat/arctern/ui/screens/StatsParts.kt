@@ -22,7 +22,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -44,15 +43,14 @@ import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Timeline
-import pl.u8cat.arctern.data.TaxiTimes
 import pl.u8cat.arctern.ui.CyclingStatTile
 import pl.u8cat.arctern.ui.StatTile
 import pl.u8cat.arctern.ui.rememberBeat
 import pl.u8cat.arctern.ui.PanelCard
 import pl.u8cat.arctern.ui.SectionHeader
-import pl.u8cat.arctern.util.CardSettings
 import pl.u8cat.arctern.util.Format
 import pl.u8cat.arctern.util.Milestones
+import pl.u8cat.arctern.util.OverallStats
 import pl.u8cat.arctern.util.Stats
 import pl.u8cat.arctern.util.TimeStats
 import kotlin.math.roundToInt
@@ -209,15 +207,14 @@ internal fun BreakdownPanel(
 internal const val SUN_KM = 149_597_870.7
 
 /**
- * The six totals of [flights]: flights; distance, then round the Earth, to the Moon and to the Sun, in turn (as
+ * The six totals: flights; distance, then round the Earth, to the Moon and to the Sun, in turn (as
  * myFlightradar24 shows it); time in the air in days, then hours and minutes, months and years (once there is one of them), in turn; airlines,
  * countries and airports; and a note on what was estimated. The two cycling tiles turn together. The Dashboard shows
- * them for every flight taken, Stats for the year picked.
+ * them for every flight taken, Stats for the year picked, from its cached view ([stats]: [Stats.overall], its airlines
+ * as Settings → Flight card picks; [air]: [TimeStats.airTotal]).
  */
 @Composable
-internal fun TotalsTiles(flights: List<Flight>, taxi: TaxiTimes) {
-    val stats = remember(flights, CardSettings.codeshare) { Stats.overall(flights) } // airlines: as Settings → Flight card picks
-    val air = remember(flights, taxi) { TimeStats.airTotal(flights, taxi) }
+internal fun TotalsTiles(stats: OverallStats, air: TimeStats.AirTotal) {
     val beat by rememberBeat()
     val colors = MaterialTheme.colorScheme
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {

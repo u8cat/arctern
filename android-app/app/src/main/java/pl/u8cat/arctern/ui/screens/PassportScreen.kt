@@ -109,14 +109,12 @@ import pl.u8cat.arctern.ui.ScreenTopBar
 import pl.u8cat.arctern.ui.isAppInDarkTheme
 import pl.u8cat.arctern.util.ExchangeRates
 import pl.u8cat.arctern.util.Format
-import pl.u8cat.arctern.util.LandTravels
 import pl.u8cat.arctern.util.Milestones
 import pl.u8cat.arctern.util.Money
 import pl.u8cat.arctern.util.Online
 import pl.u8cat.arctern.util.Passport
 import pl.u8cat.arctern.util.PassportMap
 import pl.u8cat.arctern.util.PassportSettings
-import pl.u8cat.arctern.util.Payments
 import pl.u8cat.arctern.util.RouteColors
 import pl.u8cat.arctern.util.TimeStats
 import pl.u8cat.arctern.util.Units
@@ -156,13 +154,8 @@ private object PassportLand {
 @Composable
 internal fun PassportScreen(vm: ArcternViewModel, year: Int?, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
-    val flights by vm.pastFlights.collectAsStateWithLifecycle()
-    val aircraft by vm.aircraft.collectAsStateWithLifecycle()
-    val ref by vm.refData.collectAsStateWithLifecycle()
-    val landTravels by vm.landTravels.collectAsStateWithLifecycle()
-    val now by vm.now.collectAsStateWithLifecycle()
-    // Where the time between flights was spent (home): the land travels that have left, as the flights taken have.
-    val landTaken = remember(landTravels, now) { landTravels.filter { LandTravels.departedBy(it, now) } }
+    // What the book is worked out from: the flights taken, the land travels that have left, the money settings...
+    val inputs by vm.logbookInputs.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val dark = isAppInDarkTheme()
@@ -170,11 +163,26 @@ internal fun PassportScreen(vm: ArcternViewModel, year: Int?, onBack: () -> Unit
     // The money page's currency, rates and payment methods, as on Stats (whose rates it loads, and downloads when due).
     val ratesOn = Online.isOn(Online.Service.EXCHANGE_RATES)
     LaunchedEffect(Units.currency, ratesOn) { vm.refreshExchangeRatesIfNeeded() }
-    val currency = Units.currency
-    val rates = ExchangeRates.current
-    val payments = Payments.book
-    val book = remember(flights, aircraft, ref, year, currency, rates, payments, landTaken) {
-        Passport.Book.of(flights, aircraft, ref, ref?.taxiTimes ?: TaxiTimes(), year, currency, rates, payments, landTravels = landTaken)
+    // From the cache (LogbookCache): at once when nothing changed, else brought up to date off the main thread; worked out
+    // afresh here only if that fails. Null while it isn't ready for what is now: the pages wait, nothing older shows.
+    var loaded by remember { mutableStateOf<Pair<Passport.Book, pl.u8cat.arctern.util.LogbookInputs>?>(null) }
+    LaunchedEffect(inputs, year) {
+        val given = inputs ?: return@LaunchedEffect
+        val book = try {
+            vm.logbookCache.result(given).books[year]
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        } ?: withContext(Dispatchers.Default) {
+            Passport.Book.of(given.flights, given.aircraft, given.ref, given.ref?.taxiTimes ?: TaxiTimes(), year, given.currency, given.rates, given.payments, given.now, given.landTravels)
+        }
+        loaded = book to given
+    }
+    val book = remember(inputs, loaded) {
+        val given = inputs
+        loaded?.takeIf { given != null && it.second.sameAs(given) }?.first
+            ?: vm.logbookCache.latest?.takeIf { given != null && it.inputs.sameAs(given) }?.books?.get(year)
     }
     // It opens on the data page; the cover is one page back.
     val pager = rememberPagerState(initialPage = 1) { PAGES.size + 1 }
@@ -265,7 +273,7 @@ internal fun PassportScreen(vm: ArcternViewModel, year: Int?, onBack: () -> Unit
                     // As wide as a page of the pager, taking no room: recorded, never shown.
                     Box(Modifier.offscreen().fillMaxWidth().padding(horizontal = 16.dp), contentAlignment = Alignment.TopCenter) {
                         Box(Modifier.widthIn(max = 480.dp).drawWithContent { offLayer.record { this@drawWithContent.drawContent() } }) {
-                            PassportPage(page, book, passportLook(year, inDark), year, inDark)
+                            book?.let { PassportPage(page, it, passportLook(year, inDark), year, inDark) }
                         }
                     }
                 }
@@ -283,7 +291,7 @@ internal fun PassportScreen(vm: ArcternViewModel, year: Int?, onBack: () -> Unit
                         Modifier.widthIn(max = 480.dp).verticalScroll(rememberScrollState())
                             .drawWithContent { redraw; layer.record { this@drawWithContent.drawContent() }; drawLayer(layer) },
                     ) {
-                        PassportPage(i, book, look, year, dark)
+                        if (book != null) PassportPage(i, book, look, year, dark) else PassportWaiting(i, year, dark)
                     }
                 }
             }

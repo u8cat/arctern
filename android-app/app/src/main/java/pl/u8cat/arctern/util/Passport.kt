@@ -72,7 +72,8 @@ object Passport {
         val most: Pair<List<Flight>, Double>?,
     )
 
-    class Book(
+    // A data class: the cached books ([LogbookEngine]) are checked against Book.of worked out afresh.
+    data class Book(
         /** The year of a year's book; null for all the flights. */
         val year: Int?,
         val flights: List<Flight>,

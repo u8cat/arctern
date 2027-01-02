@@ -36,8 +36,11 @@ object TimeStats {
         return Delay(f, minutes(landed + taxi.inMinutes(arrCode(f)) * MINUTE - scheduled), estimated = true)
     }
 
-    /** Delays of a set of flights (only those whose delay is known or can be estimated). */
-    class Delays(val delays: List<Delay>) {
+    /**
+     * Delays of a set of flights (only those whose delay is known or can be estimated). A data class: the cached
+     * statistics ([LogbookEngine]) are checked against these worked out afresh.
+     */
+    data class Delays(val delays: List<Delay>) {
         val count get() = delays.size
         val estimatedCount get() = delays.count { it.estimated }
         val totalLateMinutes get() = delays.sumOf { it.late }
@@ -121,7 +124,7 @@ object TimeStats {
         return Speed(km / (airMs / 3_600_000.0), estimated = gateToGate != null)
     }
 
-    class AirTotal(val minutes: Long, val flights: Int, val estimatedFlights: Int, val withoutTime: Int) {
+    data class AirTotal(val minutes: Long, val flights: Int, val estimatedFlights: Int, val withoutTime: Int) {
         val days: Double get() = minutes / 1440.0
     }
 

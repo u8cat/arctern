@@ -75,16 +75,18 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
-import pl.u8cat.arctern.data.TaxiTimes
 import pl.u8cat.arctern.ui.YearChip
 import pl.u8cat.arctern.util.ExchangeRates
 import pl.u8cat.arctern.util.Money
-import pl.u8cat.arctern.util.Payments
+import pl.u8cat.arctern.util.LogbookInputs
+import pl.u8cat.arctern.util.StatsView
 import pl.u8cat.arctern.util.Online
 import pl.u8cat.arctern.util.Records
 import pl.u8cat.arctern.util.TimeStats
 import pl.u8cat.arctern.util.Units
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import pl.u8cat.arctern.util.ClockStyle
 
 @Composable
@@ -400,28 +402,46 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
     val flights = remember(taken, year) { if (year == 0) taken else Stats.flightsForYear(taken, year) }
     val ratesOn = Online.isOn(Online.Service.EXCHANGE_RATES)
     LaunchedEffect(Units.currency, ratesOn) { vm.refreshExchangeRatesIfNeeded() }
-    val taxi = ref?.taxiTimes ?: TaxiTimes()
 
-    val aircraft = remember(flights) { Stats.topAircraft(flights) }
-    val airlines = remember(flights, CardSettings.codeshare) { Stats.topAirlines(flights) }
-    val routes = remember(flights) { Stats.topRoutes(flights) }
-    val airports = remember(flights) { Stats.topAirports(flights) }
-    val registrations = remember(flights) { Stats.topRegistrations(flights) }
-    val airportNames = remember(flights) { Stats.AirportNames(flights) }
-    val countries = remember(flights) { Stats.topCountries(flights) }
-    val early = remember(flights) { Stats.earlyFlightList(flights) }
-    val night = remember(flights) { Stats.nightFlightList(flights) }
-    val wideBody = remember(flights) { Stats.wideBodyFlights(flights) }
-    val busiestYear = remember(flights) { Stats.busiestYear(flights) }
-    val topMonth = remember(flights) { busiestMonth(flights) }
-    val delays = remember(flights, taxi) { TimeStats.delays(flights, taxi) }
-    val records = remember(flights, ref) { Records.of(flights, ref) }
-    val seatPositions = remember(flights) { Stats.seatPositions(flights) }
-    val classes = remember(flights) { Stats.cabinClasses(flights) }
-    val reasons = remember(flights) { Stats.reasons(flights) }
-    val scopes = remember(flights, ref) { Stats.scopes(flights, ref) }
-    val continents = remember(flights, ref) { Stats.continents(flights, ref) }
-    val spend = remember(flights, Units.currency, ExchangeRates.current, Payments.book) { Money.spend(flights, Units.currency, ExchangeRates.current, Payments.book) }
+    // The statistics from the cache (LogbookCache): at once when nothing changed, else brought up to date off the main
+    // thread; worked out afresh here only if that fails. Null while it isn't ready for what is now: nothing older shows.
+    val inputs by vm.logbookInputs.collectAsStateWithLifecycle()
+    var shown by remember { mutableStateOf<Pair<Map<Int, StatsView>, LogbookInputs>?>(null) }
+    LaunchedEffect(inputs, year) {
+        val given = inputs ?: return@LaunchedEffect
+        val views = try {
+            vm.logbookCache.result(given).views.takeIf { year in it }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        } ?: withContext(Dispatchers.Default) { mapOf(year to StatsView.of(given.flights, year, given.ref, given.currency, given.rates, given.payments)) }
+        shown = views to given
+    }
+    val view = remember(inputs, shown, year) {
+        val given = inputs
+        (shown?.takeIf { given != null && it.second.sameAs(given) }?.first ?: vm.logbookCache.latest?.takeIf { given != null && it.inputs.sameAs(given) }?.views)
+            ?.get(year)
+    }
+    val aircraft = view?.aircraft.orEmpty()
+    val airlines = view?.airlines.orEmpty()
+    val routes = view?.routes.orEmpty()
+    val airports = view?.airports.orEmpty()
+    val registrations = view?.registrations.orEmpty()
+    val countries = view?.countries.orEmpty()
+    val early = view?.early.orEmpty()
+    val night = view?.night.orEmpty()
+    val wideBody = view?.wideBody.orEmpty()
+    val busiestYear = view?.busiestYear
+    val topMonth = view?.topMonth
+    val delays = view?.delays ?: TimeStats.Delays(emptyList())
+    val records = view?.records ?: Records.of(emptyList(), null)
+    val seatPositions = view?.seatPositions.orEmpty()
+    val classes = view?.classes.orEmpty()
+    val reasons = view?.reasons.orEmpty()
+    val scopes = view?.scopes.orEmpty()
+    val continents = view?.continents.orEmpty()
+    val spend = view?.spend
 
     var detail by remember { mutableStateOf<Pair<String, List<Flight>>?>(null) }
     // The pages opened from here, kept in saved state (a flight by id, found again once the flights are read), so a tab
@@ -544,7 +564,7 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                if (!loaded) return@Column // a moment, while the flights are read: no "Flights show up here…" meanwhile
+                if (!loaded || view == null) return@Column // a moment, while the flights are read: no "Flights show up here…" meanwhile
                 if (taken.isEmpty()) {
                     Text("Flights show up here once they have left.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     return@Column
@@ -588,7 +608,7 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
                 }
 
                 // The totals, as on the dashboard, for the year picked.
-                TotalsTiles(flights, taxi)
+                TotalsTiles(view.overall, view.airTotal)
 
                 DelayPanel(delays, onFlightClick = { flightDetailId = it.id }, detailed = true, onFlightsClick = { title, list -> detail = title to list })
                 if (delays.mostDelayed.isNotEmpty()) {
@@ -602,9 +622,9 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
                     }
                 }
                 val groupClick = { title: String -> { g: TimeStats.DelayGroup -> detail = "$title · ${g.label}" to g.delays.delays.map { it.flight } } }
-                DelayGroupPanel("Delays by airline", remember(delays, CardSettings.codeshare) { TimeStats.delaysBy(delays) { CardSettings.airline(it) } }, groupClick("Delays"))
-                DelayGroupPanel("Delays by route", remember(delays, airportNames) { TimeStats.delaysBy(delays) { airportNames.route(it) } }, groupClick("Delays"))
-                DelayGroupPanel("Delays by departure airport", remember(delays, airportNames) { TimeStats.delaysBy(delays) { airportNames.departure(it) } }, groupClick("Delays"))
+                DelayGroupPanel("Delays by airline", view.delaysByAirline, groupClick("Delays"))
+                DelayGroupPanel("Delays by route", view.delaysByRoute, groupClick("Delays"))
+                DelayGroupPanel("Delays by departure airport", view.delaysByDeparture, groupClick("Delays"))
 
                 RecordsPanel(records, onFlightClick = { flightDetailId = it.id })
 
@@ -619,7 +639,7 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
                     PanelCard {
                         SectionHeader("Flights by year")
                         Spacer(Modifier.height(14.dp))
-                        val counts = remember(flights) { Stats.yearCounts(flights) }
+                        val counts = view.yearCounts
                         // Many years scroll sideways rather than squeeze their bars.
                         ColumnChart(counts.map { it.second }, counts.map { "'" + (it.first % 100).toString().padStart(2, '0') }, minColumnWidth = 32.dp) { i ->
                             val y = counts[i].first
@@ -630,14 +650,14 @@ fun StatsScreen(vm: ArcternViewModel = viewModel()) {
                 PanelCard {
                     SectionHeader("Flights by month")
                     Spacer(Modifier.height(14.dp))
-                    ColumnChart(remember(taken, year) { if (year == 0) Stats.monthlyCountsAll(taken) else Stats.monthlyCounts(taken, year) }, MONTHS) { m ->
+                    ColumnChart(view.monthlyCounts, MONTHS) { m ->
                         detail = "Flights in ${MONTH_NAMES[m]}${if (year == 0) "" else " $year"}" to Stats.flightsForMonth(flights, m)
                     }
                 }
                 PanelCard {
                     SectionHeader("Flights by weekday")
                     Spacer(Modifier.height(14.dp))
-                    ColumnChart(remember(flights) { Stats.weekdayCounts(flights) }, WEEKDAYS) { d ->
+                    ColumnChart(view.weekdayCounts, WEEKDAYS) { d ->
                         detail = "Flights on ${WEEKDAY_NAMES[d]}${if (year == 0) "" else " in $year"}" to Stats.flightsForWeekday(flights, d)
                     }
                 }
